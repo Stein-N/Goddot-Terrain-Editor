@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainAussehen" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_boden_typ.gd" id="1_2f38k"]
+[ext_resource type="Texture2D" path="res://beispiel/textur_holzweg.res" id="2_5etbe"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aussehen.gd" id="3_yuukd"]
+
+[sub_resource type="Resource" id="Resource_m22nr"]
+script = ExtResource("1_2f38k")
+name = "Holzweg (eigene Textur)"
+textur = ExtResource("2_5etbe")
+
+[resource]
+script = ExtResource("3_yuukd")
+textur_groessen = PackedFloat32Array(2, 2, 2, 2, 2, 2, 2, 2)
+eigene = Array[ExtResource("1_2f38k")]([SubResource("Resource_m22nr")])

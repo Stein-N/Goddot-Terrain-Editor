@@ -245,7 +245,7 @@ func _tupfe(p: Pinsel, orte: Array[Vector2]) -> void:
 	p.beende()
 
 
-func _strasse(pfad: Array[Vector2], boden: TerrainDaten.Boden, breite: float) -> void:
+func _strasse(pfad: Array[Vector2], boden: int, breite: float) -> void:
 	var p := _neu(W.STRASSE, breite)
 	p.boden = boden
 	p.beginne(d, pfad[0])
@@ -291,7 +291,7 @@ func _rund(pfad: Array[Vector2]) -> PackedVector2Array:
 	return k.get_baked_points()
 
 
-func _baue_szene(datei: String, start: Vector3) -> void:
+func _baue_szene(datei: String, start: Vector3, mehr := Callable()) -> void:
 	var wurzel := Node3D.new()
 	wurzel.name = datei.capitalize()
 	wurzel.set_script(load("res://beispiel/beispiel.gd"))
@@ -356,6 +356,8 @@ func _baue_szene(datei: String, start: Vector3) -> void:
 	kamera.fov = 60
 	_haenge(arm, kamera)
 	t.spieler = s
+	if mehr:
+		mehr.call(wurzel, t)
 
 	var ebene := CanvasLayer.new()
 	ebene.name = "Oberflaeche"

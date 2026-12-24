@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainFoliageTyp" format=3]
+
+[ext_resource type="Texture2D" path="res://beispiel/textur_tulpe.res" id="1_r0fng"]
+[ext_resource type="Texture2D" path="res://beispiel/textur_tulpe_gelb.res" id="2_ewqk6"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_foliage_typ.gd" id="3_lyxe5"]
+
+[resource]
+script = ExtResource("3_lyxe5")
+name = "Tulpen (eigenes Bild)"
+bilder = Array[Texture2D]([ExtResource("1_r0fng"), ExtResource("2_ewqk6")])
+dichte = 5.0

@@ -4,7 +4,7 @@ Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Ge
 
 ## Ausprobieren
 
-Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung.
+Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung. `beispiel/schau.tscn` zeigt alle Werkzeuge auf zwei verbundenen Karten, dort mit F6 starten.
 
 ## Installieren
 
@@ -183,6 +183,7 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
 godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
+godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```
 

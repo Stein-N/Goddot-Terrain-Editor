@@ -140,6 +140,8 @@ void fragment() {
 	vec2 pflaster = steine(weltort, vec2(0.56, 0.28), 0.014);
 	// Fels von der Seite betrachten, damit das Muster an Klippen nicht verzerrt.
 	float schichten = texture(rauschen, vec2((weltort.x + weltort.y) * 0.05, hoehe * 0.22)).r;
+	// Von oben gesehen gibt es keine Schichten, nur Flecken.
+	schichten = mix(schichten, texture(rauschen, weltort * 0.09).r, smoothstep(0.75, 0.95, n.y));
 	float brocken = texture(rauschen, vec2((weltort.x - weltort.y) * 0.19, hoehe * 0.31)).r;
 
 	for (int i = 0; i < 16; i++) {
