@@ -4,7 +4,7 @@ Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Ge
 
 ## Ausprobieren
 
-Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung. `beispiel/schau.tscn` zeigt alle Werkzeuge auf zwei verbundenen Karten, dort mit F6 starten. `beispiel/physikwasser.tscn` zeigt das optionale physikalische Wasser.
+Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung. `beispiel/schau.tscn` zeigt alle Werkzeuge auf zwei verbundenen Karten, dort mit F6 starten.
 
 ## Installieren
 
@@ -121,7 +121,7 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 ## Wasser und Brücken
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
 Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
 
@@ -139,34 +139,7 @@ func _physics_process(delta: float) -> void:
 	terrain.mache_spur(self) # Wellen, bei Monstern aus Spawn-Zonen nicht noetig.
 ```
 
-Das Wasser selbst bleibt dabei, wo du es gemalt hast. Wie es wirklich fließt, steht im nächsten Abschnitt. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
-
-## Physikalisches Wasser (optional)
-
-Zwei Nodes rechnen echtes Wasser auf der Grafikkarte. Ohne sie kostet das Addon nichts extra. Beide zeigen im Editor einen Rahmen und rechnen nur im Spiel. `beispiel/physikwasser.tscn` zeigt sie mit Schleuse, Wasserfall und Springbrunnen (öffnen und F6).
-
-| Node | Was er kann | Wofür |
-| --- | --- | --- |
-| **TerrainFliesswasser** | Wasser fließt bergab, füllt Becken, staut sich, läuft über und stürzt Klippen hinab | Schleusen, Dämme, Überschwemmungen, Rätsel, bis 64 × 64 m |
-| **TerrainFluessigkeit** | Echte Flüssigkeit aus Teilchen: spritzt, schwappt und weicht Figuren aus | Einzelne Wasserfälle, Springbrunnen, Rohre |
-
-**TerrainFliesswasser**
-
-1. Node hinzufügen und den Rahmen über einen gemalten Fluss oder See schieben. Dessen Wasser wird lebendig, vom Rand strömt es nach.
-2. Dämme und Tore sind Körper mit Kollision in der Gruppe `staut`. Sie dürfen sich bewegen, siehe `beispiel/schleuse.gd`.
-3. Weitere Quellen: eine **TerrainQuelle** als Kind anhängen. Mit negativer *Menge* wird sie zum Abfluss.
-
-Alle Abfragen wie `ist_wasser()`, `wasserhoehe_bei()` und `stroemung_bei()` kennen das neue Wasser, auch Schwimmer und Figuren. Im Spiel: `giesse(ort, 5.0)` schüttet 5 m³ hinein, `wassermenge()` misst, `aktualisiere_boden()` nach Änderungen am Gelände. Die unsichtbare Sperre am Ufer steht weiter dort, wo gemalt wurde. Soll die Figur überschwemmtes Land und den Fluss betreten, `wasser_sperrt` ausschalten.
-
-**TerrainFluessigkeit**
-
-1. Node hinzufügen und den Kasten so schieben, dass die Kante eines gemalten Wasserfalls und das Becken darin liegen. Im Spiel ersetzt die Flüssigkeit den Wasserfall.
-2. Oder eine **TerrainQuelle** als Kind anhängen. Mit *Druck* schießt das Wasser in Richtung ihrer blauen Rückseite (Minus-Z), etwa nach oben für einen Springbrunnen.
-3. Die Spielfigur und alles in der Gruppe `verdraengt` drückt das Wasser weg.
-
-*Zelle* und *Teilchen* bestimmen Feinheit und Rechenzeit. Reichen die Teilchen für einen breiten Fluss nicht, wird der Wasserfall dünner. Außerhalb der *Sichtweite* steht die Rechnung still.
-
-**Grenzen:** Beide brauchen Forward+ oder Mobile. Mit dem Compatibility-Renderer bleibt einfach das gemalte Wasser. Die Teilchen sind nur zu sehen, sie heben nichts an und Schwimmer reagieren nicht auf sie. Rechne mit ein bis zwei Kästen gleichzeitig, auf schwächeren Grafikkarten mit größerer *Zelle*.
+Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und läuft nicht aus. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
 
 ## Spawn-Zonen: sichtbare Monster in der offenen Welt
 
@@ -244,7 +217,6 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   
 godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Sprungkanten
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
-godot --fixed-fps 60 --path . --script res://tests/test_physikwasser.gd # Physikalisches Wasser, braucht ein Fenster und eine Grafikkarte
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
@@ -253,7 +225,6 @@ godot --headless --path . --script res://tools/release_bauen.gd    # release/god
 godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
 godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
 godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
-godot --headless --path . --script res://tools/physikwasser_bauen.gd # Szene mit physikalischem Wasser neu erzeugen
 godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```
