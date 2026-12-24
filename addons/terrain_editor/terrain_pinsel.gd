@@ -5,6 +5,7 @@ extends RefCounted
 ## Ablauf: beginne() -> beliebig oft tupfe() oder einmal linie() -> beende().
 
 const Daten := preload("terrain_daten.gd")
+const Flussnetz := preload("terrain_flussnetz.gd")
 
 enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG }
 enum Tiefe { FEST, VON_BIS, NATUERLICH }
@@ -19,7 +20,10 @@ const EINFLUSS := 100 ## So viele Punkte weit wirkt ein neues Ufer auf die Tiefe
 const MAX_TIEFE: Array[float] = [5.0, 15.0, 30.0] ## Je Wasserart, siehe TerrainDaten.Wasserart.
 const MIN_TIEFE := 1.0
 const WASSERFALL_AB := 0.7 ## Ab dieser Hoehe wird ein steiler Abbruch zum Wasserfall.
+const KANTE_WEICH := 0.9 ## So weit wird der Umriss eines Plateaus nach dem Absetzen beruhigt.
+const KANTE_BREIT := 1.0 ## Breiter wird die Boeschung eines Plateaus nicht.
 const KANTEN_FALL := 0.5 ## Auf dieser Strecke faellt eine Sprungkante ab.
+const KANTEN_PLATTE := 1.7 ## So weit hinter der Kante bleibt der Boden auf voller Hoehe.
 
 var werkzeug := Werkzeug.HOEHER
 var radius := 3.0
@@ -244,6 +248,8 @@ func beende() -> Dictionary:
 		return {}
 	if werkzeug in [Werkzeug.SEE, Werkzeug.MEER]:
 		_forme_grund()
+	elif werkzeug == Werkzeug.PLATEAU:
+		_glaette_kante()
 	var nachher := _d.lies(bereich, ebenen)
 	var h := _d.hoehen
 	var a := _d.boden_a
@@ -373,6 +379,66 @@ func _ebne(r: Rect2i, ort: Vector2) -> void:
 			if plateau and (alt < _ziel_hoehe if umkehren else alt > _ziel_hoehe):
 				continue
 			h[i] = lerpf(alt, _ziel_hoehe, f)
+
+
+## Beim Malen springt das Plateau auf einer Zelle hoch, schraeg zum Raster gibt das Treppen und Zacken.
+## Nach dem Absetzen bekommt es eine ruhige Umrisslinie und eine gleichmaessige, weiterhin steile Boeschung.
+func _glaette_kante() -> void:
+	var n := _d.punkte()
+	# So weit wird der Umriss gemittelt, in Zellen. Kleine und eckige Plateaus sollen ihre Form behalten.
+	var weich := minf(KANTE_WEICH * (0.4 if eckig else 1.0), radius * 0.35) / Daten.ZELLE
+	var reicht := ceili(weich * 2.2)
+	var gewichte := PackedFloat32Array()
+	for k in range(-reicht, reicht + 1):
+		gewichte.append(exp(-k * k / (2.0 * weich * weich)))
+	# Alle Punkte rund um den Umriss.
+	var band := {}
+	var weit := reicht + ceili(KANTE_BREIT / Daten.ZELLE)
+	for z in range(bereich.position.y, bereich.end.y):
+		for x in range(bereich.position.x, bereich.end.x):
+			var i := z * n + x
+			var f := _maske[i]
+			if not ((f > 0.0 and f < 1.0) or (x < n - 1 and _maske[i + 1] != f) or (z < n - 1 and _maske[i + n] != f)):
+				continue
+			for dz in range(maxi(z - weit, 0), mini(z + weit, n - 1) + 1):
+				for dx in range(maxi(x - weit, 0), mini(x + weit, n - 1) + 1):
+					band[dz * n + dx] = 0.0
+	# Weichzeichnen, erst laengs, dann quer.
+	var laengs := {}
+	for i: int in band:
+		var x := i % n
+		for k in range(-reicht, reicht + 1):
+			var z := i / n + k
+			if z < 0 or z >= n or laengs.has(z * n + x):
+				continue
+			var summe := 0.0
+			var gewicht := 0.0
+			for j in range(maxi(-reicht, -x), mini(reicht, n - 1 - x) + 1):
+				summe += _maske[z * n + x + j] * gewichte[j + reicht]
+				gewicht += gewichte[j + reicht]
+			laengs[z * n + x] = summe / gewicht
+	for i: int in band:
+		var summe := 0.0
+		var gewicht := 0.0
+		for k in range(maxi(-reicht, -(i / n)), mini(reicht, n - 1 - i / n) + 1):
+			summe += laengs[i + k * n] * gewichte[k + reicht]
+			gewicht += gewichte[k + reicht]
+		band[i] = summe / gewicht
+	# Aus dem weichen Bild wird der Abstand zum Umriss und daraus die Boeschung. Oben bleibt das Plateau so gross wie gemalt.
+	var gesamt := Rect2i()
+	for i: int in band:
+		var alt := _alt_h[i]
+		if alt < _ziel_hoehe if umkehren else alt > _ziel_hoehe:
+			continue
+		var g: float = band[i]
+		var steigung := Vector2(band.get(i + 1, g) - band.get(i - 1, g), band.get(i + n, g) - band.get(i - n, g)).length() / (2.0 * Daten.ZELLE)
+		var innen := (g - 0.5) / maxf(steigung, 0.0001)
+		var breit := clampf(absf(_ziel_hoehe - alt) * 0.5, Daten.ZELLE, KANTE_BREIT) # Niedrige Stufen bleiben steil.
+		var f := clampf((innen - 0.25) / breit + 1.0, 0.0, 1.0)
+		_d.hoehen[i] = lerpf(alt, _ziel_hoehe, f)
+		var ort := Vector2i(i % n, i / n)
+		gesamt = gesamt.expand(ort).expand(ort + Vector2i.ONE) if gesamt.has_area() else Rect2i(ort, Vector2i.ONE)
+	_merke(gesamt)
 
 
 ## Zieht das Gelaende auf die Hoehen "soll" entlang des Pfades. "rand" ist die Breite der Boeschung.
@@ -827,7 +893,13 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 		_forme_ufer(i, e, hier, true, tiefer)
 	for k in orte.size():
 		_merke_fall(orte[k], richtungen[k], (pfad[faelle[k] + 1] - pfad[faelle[k]]).normalized())
-	return naechster.bereich
+	# Haengt er mit anderen Fluessen zusammen, muss das ganze Netz zueinander passen.
+	var gelaufen := PackedInt32Array()
+	for i: int in naechster.punkte:
+		if naechster.abstand[i] < Daten.ZELLE:
+			gelaufen.append(i)
+	var geordnet := Flussnetz.ordne(_d, gelaufen, PackedVector2Array([pfad[0], pfad[-1]]), radius)
+	return (naechster.bereich as Rect2i).merge(geordnet) if geordnet.has_area() else naechster.bereich
 
 
 ## Stroemung an jedem Punkt des Laufs. An Haengen schneller, in Seen und im Meer laeuft sie nach wenigen Metern aus.
@@ -971,27 +1043,62 @@ func _kante(pfad: PackedVector2Array) -> Rect2i:
 	ebenen |= Daten.Ebene.HOEHE | Daten.Ebene.KANTEN
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
-	var anlauf := maxf(kanten_hoehe * 5.0, 2.0)
+	var anlauf := maxf(kanten_hoehe * 4.0, 2.5)
 	var weg := PackedFloat32Array([0.0])
 	for s in range(1, pfad.size()):
 		weg.append(weg[-1] + pfad[s - 1].distance_to(pfad[s]))
 		_d.kanten.append_array(PackedFloat32Array([pfad[s - 1].x, pfad[s - 1].y, pfad[s].x, pfad[s].y]))
-	var naechster := _entlang(pfad, anlauf + 0.5)
+	# Zu den Enden hin laeuft sie sanft aus, dort kommt man auch wieder hinauf.
+	var auslauf := minf(maxf(kanten_hoehe * 3.0, 1.5), weg[-1] * 0.35)
+	var naechster := _entlang(pfad, KANTEN_PLATTE + anlauf + 2.5)
+	var hub := {} # Um so viel hebt sich jeder Punkt.
+	var frei := PackedInt32Array() # Der Anstieg dahinter, er darf noch geglaettet werden.
+	var platte := PackedInt32Array()
 	for i: int in naechster.punkte:
 		var s: int = naechster.strecke[i]
 		var p := Vector2((i % n) * Daten.ZELLE - halb, (i / n) * Daten.ZELLE - halb)
-		var seite := (p - pfad[s - 1]).dot(Daten.sprungrichtung(pfad[s - 1], pfad[s]))
-		if seite > KANTEN_FALL:
-			continue
-		# Zu den Enden hin auslaufen lassen, dort kommt man auch wieder hinauf.
+		# Der echte Abstand zur Linie, sonst springt die Hoehe an jeder Biegung.
+		var vorn := Daten.sprungrichtung(pfad[s - 1], pfad[s])
+		var am := pfad[s - 1].lerp(pfad[s], naechster.anteil[i])
+		# Genau an einer Biegung entscheidet die mittlere Richtung, sonst laege ein Keil davor auf der falschen Seite.
+		if naechster.anteil[i] < 0.001 and s > 1:
+			vorn += Daten.sprungrichtung(pfad[s - 2], pfad[s - 1])
+		elif naechster.anteil[i] > 0.999 and s + 1 < pfad.size():
+			vorn += Daten.sprungrichtung(pfad[s], pfad[s + 1])
+		var seite: float = naechster.abstand[i] * signf((p - am).dot(vorn))
 		var ort := lerpf(weg[s - 1], weg[s], naechster.anteil[i])
-		var f := clampf(minf(ort, weg[-1] - ort), 0.0, 1.0)
-		if f <= 0.0:
+		var f := smoothstep(0.0, auslauf, minf(ort, weg[-1] - ort))
+		if seite < -KANTEN_PLATTE or (f <= 0.0 and naechster.abstand[i] > 1.0):
+			frei.append(i)
+		elif seite < -0.9:
+			platte.append(i)
+		if seite > KANTEN_FALL or f <= 0.0:
+			hub[i] = 0.0
 			continue
-		# Der Boden bricht kurz vor der Linie ab, die Felskante des Terrains verdeckt das Raster.
-		seite += KANTEN_FALL * 0.6
-		var profil := 1.0 - seite / KANTEN_FALL if seite > 0.0 else 1.0 + seite / anlauf
-		_d.hoehen[i] = _alt_h[i] + kanten_hoehe * f * clampf(profil, 0.0, 1.0)
+		# Hinter der Linie bleibt der Boden ein Stueck auf voller Hoehe, dort liegt die Felskante des Terrains auf. Dahinter
+		# faellt er ohne Knick ab. Vorn bricht er kurz vor der Linie ab, die Felskante verdeckt das Raster.
+		var profil := 1.0 - smoothstep(KANTEN_PLATTE, KANTEN_PLATTE + anlauf, -seite)
+		if seite > KANTEN_FALL * -0.6:
+			profil = clampf(1.0 - (seite + KANTEN_FALL * 0.6) / KANTEN_FALL, 0.0, 1.0)
+		hub[i] = kanten_hoehe * f * profil
+	# In Innenkurven und hinter den Enden liegen Punkte nebeneinander, die zu ganz verschiedenen Stellen der Linie gehoeren.
+	# Die Platte selbst bleibt eben, ausser wo sie dadurch einen Sprung haette.
+	for durchgang in 14:
+		if durchgang == 6:
+			for i in platte:
+				if absf(hub.get(i - 1, 0.0) + hub.get(i + 1, 0.0) - 2.0 * hub[i]) + absf(hub.get(i - n, 0.0) + hub.get(i + n, 0.0) - 2.0 * hub[i]) > kanten_hoehe * 0.12:
+					frei.append(i)
+		var glatt := PackedFloat32Array()
+		for i in frei:
+			var summe: float = hub[i] * 2.0
+			for k: int in [i - 1, i + 1, i - n, i + n]:
+				summe += hub.get(k, 0.0)
+			glatt.append(summe / 6.0)
+		for k in frei.size():
+			hub[frei[k]] = glatt[k]
+	for i: int in hub:
+		if hub[i] > 0.0005:
+			_d.hoehen[i] = _alt_h[i] + hub[i]
 	return naechster.bereich
 
 
@@ -1014,6 +1121,8 @@ func _setze_reihe(pfad: PackedVector2Array) -> void:
 		return
 	var neu := PackedFloat32Array()
 	var kette := typ.art == TerrainObjektTyp.Art.KETTE
+	if kette:
+		pfad = _schliesse_reihe_an(pfad)
 	var laenge := 0.0
 	for s in range(1, pfad.size()):
 		laenge += pfad[s - 1].distance_to(pfad[s])
@@ -1040,6 +1149,29 @@ func _setze_reihe(pfad: PackedVector2Array) -> void:
 				_objekt(neu, p + ab, _zufall.randf() * TAU if typ.zufaellig_drehen else 0.0, 1.0)
 	if neu:
 		_haenge_an(typ, neu)
+
+
+## Wer nah am Ende einer Reihe ansetzt oder aufhoert, baut sie weiter. Trifft der Strich sich selbst, schliesst er sich.
+func _schliesse_reihe_an(pfad: PackedVector2Array) -> PackedVector2Array:
+	pfad = pfad.duplicate()
+	var weite := clampf(abstand * 0.6, 0.4, 1.2)
+	var nr := _d.typen.find(typ)
+	var liste := _d.objekte[nr] if nr >= 0 else PackedFloat32Array()
+	for stelle: int in [0, pfad.size() - 1]:
+		var naechstes := weite
+		var hier := pfad[stelle]
+		for i in range(0, liste.size(), Daten.SCHRITT):
+			var halb := Vector2.from_angle(liste[i + 2]) * liste[i + 4] * 0.5
+			for ende: Vector2 in [Vector2(liste[i], liste[i + 1]) - halb, Vector2(liste[i], liste[i + 1]) + halb]:
+				if ende.distance_to(hier) < naechstes:
+					naechstes = ende.distance_to(hier)
+					pfad[stelle] = ende
+	var laenge := 0.0
+	for s in range(1, pfad.size()):
+		laenge += pfad[s - 1].distance_to(pfad[s])
+	if laenge > abstand * 3.0 and pfad[0].distance_to(pfad[-1]) < weite:
+		pfad[-1] = pfad[0]
+	return pfad
 
 
 func _haenge_an(was: TerrainObjektTyp, neu: PackedFloat32Array) -> void:

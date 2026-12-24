@@ -1,7 +1,7 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_back;
 // Wasserfall als Koerper: Er beginnt als Teil des Flusses, woelbt sich ueber die Kante, zieht sich im Fallen zu
-// dicken Straehnen und bauscht sich am Fuss auf. Vorder- und Rueckseite schliessen sich an den Raendern.
+// dicken Straehnen, bauscht sich am Fuss auf und taucht unter die Oberflaeche des Beckens. Vorder- und Rueckseite schliessen sich an den Raendern.
 // UV: Bahn der Stroemung, siehe wasser_gemeinsam. UV2: Wassertiefe am Fluss und Hoehe ueber dem Becken in Metern.
 // COLOR: r Einblenden ueber dem Fluss, g Schaum, b wie weit schon gefallen (0 bis 1), a Abstand zum Rand.
 // CUSTOM0: xy Richtung quer zum Fall, z Dicke in Metern, w 1 vorn und -1 hinten.
@@ -30,8 +30,7 @@ void vertex() {
 	vec2 bahn = UV + vec2(hinten * 11.3, 0.0);
 	VERTEX += NORMAL * CUSTOM0.w * dick * (0.25 + 1.9 * wulst(bahn));
 	quer = (MODELVIEW_MATRIX * vec4(q, 0.0)).xyz;
-	abwaerts = (MODELVIEW_MATRIX * vec4(cross(NORMAL, q), 0.0)).xyz;
-	abwaerts *= sign((MODEL_MATRIX * vec4(cross(NORMAL, q), 0.0)).y) * -1.0;
+	abwaerts = (MODELVIEW_MATRIX * vec4(cross(q, NORMAL), 0.0)).xyz; // Mit dem Wasser, auch wo es noch waagerecht fliesst.
 	NORMAL *= CUSTOM0.w;
 }
 
@@ -105,9 +104,9 @@ void fragment() {
 
 	vec3 weiss = mix(schaumfarbe(muster + 0.12), vec3(0.93, 0.97, 0.98) * (0.84 + 0.18 * h), im_fall);
 	ALBEDO = mix(farbe, weiss, schaum);
-	// So dickes Wasser ist kaum durchsichtig. Oben schneidet das Ufer den Koerper zu, unten loest er sich in Zacken auf.
+	// So dickes Wasser ist kaum durchsichtig. Oben schneidet das Ufer den Koerper zu, unten die Wasserflaeche: Sie
+	// schreibt Tiefe und wird vorher gezeichnet.
 	ALPHA = mix(0.97, 1.0, im_fall) * COLOR.r * mix(smoothstep(0.0, 0.06, ufer), 1.0, im_fall);
-	ALPHA *= 1.0 - (1.0 - stufe(wert, 0.60)) * (1.0 - smoothstep(0.0, 0.35, hoch)) * im_fall;
 	ROUGHNESS = mix(0.18, 0.7, schaum);
 	SPECULAR = 0.5;
 	NORMAL = normalize(n + (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz * 0.85);

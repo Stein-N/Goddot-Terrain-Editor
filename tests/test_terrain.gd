@@ -56,6 +56,51 @@ func _ziehe(p: Pinsel, d: TerrainDaten, a: Vector2, b: Vector2) -> Dictionary:
 	return p.beende()
 
 
+## Wie unruhig die Kante eines schraeg gezogenen Plateaus verlaeuft, in Metern. Misst, wo sie auf halber Hoehe liegt.
+func _unruhe(d: TerrainDaten, laengs: Vector2) -> float:
+	var quer := Vector2(-laengs.y, laengs.x)
+	var kante := PackedFloat32Array()
+	for i in range(-60, 61):
+		var weg := 0.0
+		while d.hoehe_bei(laengs * i * 0.13 + quer * weg) > 1.0:
+			weg += 0.01
+		kante.append(weg)
+	# Lange Boegen sind gewollt, nur kurze Spruenge zaehlen.
+	var summe := 0.0
+	for i in range(3, kante.size() - 3):
+		summe = maxf(summe, absf(kante[i] - (kante[i - 3] + kante[i + 3]) * 0.5))
+	return summe
+
+
+func _pruefe_kante() -> void:
+	for winkel: float in [0.0, 25.0, 45.0, -45.0, 70.0]:
+		var d := TerrainDaten.neu(64)
+		var laengs := Vector2.from_angle(deg_to_rad(winkel))
+		var quer := Vector2(-laengs.y, laengs.x)
+		var p := _pinsel(W.PLATEAU, 4.0)
+		p.beginne(d, -laengs * 14.0)
+		for i in 21:
+			p.tupfe(laengs * (i - 10) * 1.4 + quer * sin(i * 1.7) * 0.25, 0.03)
+		var vorher := _unruhe(d, laengs)
+		var strich := p.beende()
+		var nachher := _unruhe(d, laengs)
+		# An jeder Stelle der Kante muss es irgendwo steiler als 45 Grad (1.0) werden, sonst koennte man hinauflaufen.
+		var steil := INF
+		for k in range(-60, 61):
+			var hier := 0.0
+			for i in 50:
+				var ort := laengs * k * 0.13 + quer * (2.75 + i * 0.05)
+				hier = maxf(hier, (d.hoehe_bei(ort) - d.hoehe_bei(ort + quer * 0.25)) / 0.25)
+			steil = minf(steil, hier)
+		_pruefe(nachher < 0.08 and nachher < vorher + 0.001 and steil > 1.25, "Kante in %d Grad: Zacken von %.2f auf %.2f m, ueberall steiler als %.1f" % [winkel, vorher, nachher, steil])
+		var fertig := d.hoehen.duplicate()
+		d.schreibe(strich.vorher)
+		var leer := d.hoehen.count(0.0) == d.hoehen.size()
+		d.schreibe(strich.nachher)
+		if not leer or d.hoehen != fertig:
+			_pruefe(false, "Rueckgaengig und Wiederholen der geglaetteten Kante")
+
+
 func _plateau(d: TerrainDaten, ort: Vector2, radius: float) -> Dictionary:
 	var p := _pinsel(W.PLATEAU, radius)
 	p.eckig = true
@@ -84,6 +129,7 @@ func _pruefe_hoehen() -> void:
 	d = TerrainDaten.neu(64)
 	_plateau(d, Vector2.ZERO, 6.0)
 	_pruefe(is_equal_approx(d.hoehe_bei(Vector2(4, 4)), 2.0) and d.hoehe_bei(Vector2(7, 0)) == 0.0, "Plateau ist genau eine Stufe hoch mit steiler Kante")
+	_pruefe_kante()
 	_plateau(d, Vector2.ZERO, 3.0)
 	_pruefe(is_equal_approx(d.hoehe_bei(Vector2.ZERO), 4.0) and is_equal_approx(d.hoehe_bei(Vector2(5, 0)), 2.0), "Zweites Plateau liegt eine Stufe darueber")
 	var p := _pinsel(W.PLATEAU, 3.0)

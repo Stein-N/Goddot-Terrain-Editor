@@ -30,7 +30,7 @@ const INFO := {
 	W.TIEFER: ["Tiefer", "tiefer", "Senkt den Boden ab, solange du die Maustaste hältst.\nUmschalt: höher.", 8, 40],
 	W.GLAETTEN: ["Glätten", "glaetten", "Macht Hügel und Kanten weicher.", 8, 50],
 	W.EBNEN: ["Ebnen", "ebnen", "Zieht alles auf die Höhe, an der du zu malen beginnst. Gut für Bauplätze.", 8, 100],
-	W.PLATEAU: ["Plateau", "plateau", "Hebt den Boden genau eine Stufe an, mit steiler Kante.\nUmschalt: eine Stufe hinab.", 8, 0],
+	W.PLATEAU: ["Plateau", "plateau", "Hebt den Boden genau eine Stufe an, mit steiler Kante. Beim Loslassen wird sie geglättet.\nUmschalt: eine Stufe hinab.", 8, 0],
 	W.RAMPE: ["Rampe", "rampe", "Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.", 4, 0],
 	W.BODEN: ["Bemalen", "boden", "Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.\nUmschalt: zurück zu Wiese.", 5, 100],
 	W.STRASSE: ["Straße", "strasse", "Weg ziehen und loslassen.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 3, 0],

@@ -10,6 +10,7 @@ func _laufe() -> void:
 	_pruefe_see()
 	_pruefe_fluss()
 	_pruefe_faelle()
+	_pruefe_kantenuebergang()
 	_pruefe_uebergang()
 	await _pruefe_felsen()
 	_pruefe_kante()
@@ -76,6 +77,66 @@ func _pruefe_fluss() -> void:
 
 
 var _splitter := 0
+
+
+func _pruefe_kantenuebergang() -> void:
+	print("Sprungkanten gehen sauber ins Gelaende ueber")
+	for fall: Array in [["eben", 0.8, 0.0], ["eben, hoch", 2.0, 0.0], ["huegelig", 0.8, 1.0], ["huegelig, hoch", 1.5, 1.0]]:
+		var d := TerrainDaten.neu(64)
+		for i in d.hoehen.size():
+			d.hoehen[i] = fall[2] * (0.9 * sin((i % 129) * 0.09) + 0.7 * sin((i / 129) * 0.11))
+		var vorher := d.hoehen.duplicate()
+		var pfad := PackedVector2Array()
+		for i in 40:
+			pfad.append(Vector2(-10 + i * 0.5, sin(i * 0.22) * 2.2))
+		var p := _pinsel(W.KANTE, 1.0)
+		p.kanten_hoehe = fall[1]
+		p.beginne(d, pfad[0])
+		p.linie(Pinsel.glaette_pfad(pfad))
+		p.beende()
+		var t := TerrainWelt.new()
+		t.daten = d
+		root.add_child(t)
+		var felder := (t._kanten.mesh as ArrayMesh).surface_get_arrays(0)
+		var orte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+		var ecken: PackedInt32Array = felder[Mesh.ARRAY_INDEX]
+		# Zeile 0 bis 4 der acht Zeilen je Schritt bilden die Platte. Dort darf das Gelaende nirgends durchstechen.
+		var stiche := 0
+		var hoechster := 0.0
+		var hinten := 0.0
+		for i in range(0, ecken.size(), 3):
+			var zeile := (i / 6) % 8
+			# Wo der Absatz zu den Enden hin fast verschwindet, taucht die Platte mit Absicht buendig in den Boden.
+			var reihe := ecken[i] / 10 * 10
+			if zeile > 4 or orte[reihe + 8].y - orte[reihe + 9].y < 0.3 or orte[mini(reihe + 18, orte.size() - 2)].y - orte[mini(reihe + 19, orte.size() - 1)].y < 0.3:
+				continue
+			for anteil: Vector2 in [Vector2(0.33, 0.33), Vector2(0.1, 0.1), Vector2(0.8, 0.1), Vector2(0.1, 0.8), Vector2(0.45, 0.45)]:
+				var a := orte[ecken[i]]
+				var o := a + (orte[ecken[i + 1]] - a) * anteil.x + (orte[ecken[i + 2]] - a) * anteil.y
+				var ueber := t._gezeichnete_hoehe(Vector2(o.x, o.z)) - o.y
+				# Die hinterste Zeile taucht aus dem Boden auf und darf darunter liegen, aber keine Stufe bilden.
+				if zeile == 0:
+					hinten = maxf(hinten, absf(ueber))
+				elif zeile > 1 and ueber > 0.0:
+					stiche += 1
+					hoechster = maxf(hoechster, ueber)
+		var anteil_stiche := stiche / (ecken.size() / 3.0 * 5.0)
+		# Keine Knicke im Anstieg: Die Steigung aendert sich von Punkt zu Punkt nur wenig.
+		var knick := 0.0
+		for i in range(260, 129 * 127):
+			var x := i % 129
+			if x < 2 or x > 126:
+				continue
+			var ort := Vector2(x, i / 129) * 0.5 - Vector2.ONE * 32.0
+			var nah := INF
+			for q in pfad:
+				nah = minf(nah, ort.distance_to(q))
+			if nah < 1.6 or nah > 12.0:
+				continue
+			var h := PackedFloat32Array([d.hoehen[i - 1] - vorher[i - 1], d.hoehen[i] - vorher[i], d.hoehen[i + 1] - vorher[i + 1], d.hoehen[i - 129] - vorher[i - 129], d.hoehen[i + 129] - vorher[i + 129]])
+			knick = maxf(knick, maxf(absf(h[0] - 2.0 * h[1] + h[2]), absf(h[3] - 2.0 * h[1] + h[4])))
+		_pruefe(anteil_stiche < 0.003 and hinten < 0.06 and knick < 0.15 * fall[1], "%s: Durchstiche %.1f %% (%.3f m), hinten %.3f m, groesster Knick %.3f m" % [fall[0], anteil_stiche * 100.0, hoechster, hinten, knick])
+		t.free()
 
 
 ## Zahl der Wasserfaelle, die wirklich angezeigt werden.
@@ -170,7 +231,7 @@ func _pruefe_kante() -> void:
 	var d := TerrainDaten.neu(64)
 	var strich := _kante_von(d, Vector2(-8, 0), Vector2(8, 0))
 	_pruefe(d.hoehe_bei(Vector2(0, -0.5)) > 0.72 and absf(d.hoehe_bei(Vector2(0, 0.5))) < 0.01, "Der Boden faellt an der Linie 0,8 m ab")
-	_pruefe(d.hoehe_bei(Vector2(0, -2)) < 0.8 and d.hoehe_bei(Vector2(0, -5)) == 0.0, "Dahinter steigt er sanft an")
+	_pruefe(d.hoehe_bei(Vector2(0, -2)) < 0.8 and d.hoehe_bei(Vector2(0, -5)) < 0.1 and d.hoehe_bei(Vector2(0, -8)) < 0.001, "Dahinter steigt er sanft an")
 	d.schreibe(strich.vorher)
 	_pruefe(d.kanten.is_empty() and d.hoehe_bei(Vector2.ZERO) == 0.0, "Rueckgaengig entfernt Kante und Anstieg")
 	_kante_von(d, Vector2(-8, 0), Vector2(8, 0), true)
@@ -315,6 +376,42 @@ func _stroemung(t: TerrainWelt, kanal: int) -> Array:
 	return aus
 
 
+## Hoehen der sichtbaren Wasserflaeche an diesem Ort.
+func _wasserflaeche(t: TerrainWelt, ort: Vector2) -> Array[float]:
+	var aus: Array[float] = []
+	for w in t._wasser:
+		if w.mesh == null or not w.mesh.get_aabb().grow(0.1).intersects_segment(Vector3(ort.x, 50, ort.y), Vector3(ort.x, -50, ort.y)):
+			continue
+		var felder := (w.mesh as ArrayMesh).surface_get_arrays(0)
+		var punkte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+		var ecken: PackedInt32Array = felder[Mesh.ARRAY_INDEX]
+		for i in range(0, ecken.size(), 3):
+			var treffer: Variant = Geometry3D.segment_intersects_triangle(Vector3(ort.x, 50, ort.y), Vector3(ort.x, -50, ort.y), punkte[ecken[i]], punkte[ecken[i + 1]], punkte[ecken[i + 2]])
+			if treffer != null:
+				aus.append(treffer.y)
+	return aus
+
+
+## Wie weit die Unterkante der Wasserfaelle hoechstens ueber dem Wasser haengt. Unter 0 ist sie eingetaucht.
+## Rechnet mit der groessten Woelbung, die der Shader dort erzeugt.
+func _luft_am_fuss(t: TerrainWelt) -> float:
+	var felder := (t._faelle.mesh as ArrayMesh).surface_get_arrays(0)
+	var orte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+	var bahnen: PackedVector2Array = felder[Mesh.ARRAY_TEX_UV]
+	var luft := -INF
+	for i in orte.size():
+		# Letzte Reihe eines Falls: Danach faengt die Zeit von vorn an oder das Mesh ist zu Ende.
+		var j := i
+		while j < orte.size() and bahnen[j].y == bahnen[i].y:
+			j += 1
+		if j < orte.size() and bahnen[j].y > bahnen[i].y:
+			continue
+		var hub: float = felder[Mesh.ARRAY_NORMAL][i].y * felder[Mesh.ARRAY_CUSTOM0][i * 4 + 2] * 2.4
+		var spiegel := t.daten.wasser_bei(Vector2(orte[i].x, orte[i].z))
+		luft = maxf(luft, orte[i].y + hub - maxf(spiegel, t.daten.hoehe_bei(Vector2(orte[i].x, orte[i].z))))
+	return luft
+
+
 func _pruefe_uebergang() -> void:
 	print("Uebergang vom Fluss zum Wasserfall")
 	var d := TerrainDaten.neu(64)
@@ -389,6 +486,7 @@ func _pruefe_uebergang() -> void:
 
 	# Je mehr Wasser der Fluss bringt, desto dicker faellt es.
 	var dicken: Array[float] = []
+	var luft: Array[float] = []
 	for fluss: Array in [[1.2, 1.0, 0.8], [2.0, 1.5, 1.0], [4.5, 3.0, 2.0]]:
 		var e := TerrainDaten.neu(64)
 		var q := _pinsel(W.PLATEAU, 14.0)
@@ -415,7 +513,12 @@ func _pruefe_uebergang() -> void:
 				if hinten_[i].y < e.hoehe_bei(Vector2(hinten_[i].x, hinten_[i].z)):
 					im_fels += 1
 		_pruefe(dickste > f.dick * 0.5 and im_fels == 0, "Fluss %.0f m breit: %.2f m dicker Wasserfall, frei vor dem Fels (%d)" % [fluss[0] * 2, dickste, im_fels])
+		for dicke: float in [0.3, 1.0, 3.0]:
+			w.wasserfall_dicke = dicke
+			w._baue_faelle()
+			luft.append(snappedf(_luft_am_fuss(w), 0.01))
 		w.free()
+	_pruefe(luft.all(func(l: float) -> bool: return l < -0.05 and l > -0.8), "Der Fall endet knapp unter Wasser, auch wo ihn der Shader hebt %s" % [luft])
 	_pruefe(dicken[0] < dicken[1] and dicken[1] < dicken[2], "Mehr Fluss gibt einen dickeren Fall %s" % [dicken])
 
 	# Mehrere Faelle am Steilhang werden nach unten nicht breiter.
@@ -429,7 +532,29 @@ func _pruefe_uebergang() -> void:
 	root.add_child(u)
 	var breiten := u._fall_liste.map(func(f: Dictionary) -> float: return snappedf(f.a.distance_to(f.b), 0.01))
 	_pruefe(breiten.size() >= 2 and breiten.max() - breiten[0] < 0.2, "Faelle hintereinander bleiben gleich breit %s" % [breiten])
+	_pruefe(_luft_am_fuss(u) < 0.0, "Auch am Steilhang endet jeder unter Wasser (%.2f m)" % _luft_am_fuss(u))
 	u.free()
+
+	# Hat der Fluss vor der Kante Gefaelle, liegt das Tuch trotzdem ueberall knapp auf dem Wasser.
+	for schraeg: float in [0.0, 5.0]:
+		var e := TerrainDaten.neu(64)
+		for i in e.hoehen.size():
+			var m := (i % 129) * 0.5 - 32.0
+			e.hoehen[i] = 6.0 if m < -10 else (3.5 - (m + 10) * 0.09 if m < 8 else 0.0)
+		_ziehe(_pinsel(W.FLUSS, 2.5), e, Vector2(-28, -schraeg), Vector2(28, schraeg))
+		var w := TerrainWelt.new()
+		w.daten = e
+		root.add_child(w)
+		var f: Dictionary = w._fall_liste[1]
+		var gefaelle: float = e.wasser_bei(f.mitte - f.vorn * 2.0) - f.oben
+		var abstand := [INF, -INF]
+		for o: Vector3 in (w._faelle.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+			var ab := Vector2(o.x, o.z) - f.mitte as Vector2
+			if ab.dot(f.vorn) < -0.8 and ab.dot(f.vorn) > -2.3 and e.wasser_bei(Vector2(o.x, o.z)) > LEER:
+				for flaeche: float in _wasserflaeche(w, Vector2(o.x, o.z)):
+					abstand = [minf(abstand[0], o.y - flaeche), maxf(abstand[1], o.y - flaeche)]
+		_pruefe(gefaelle > 0.04 and abstand[0] > 0.005 and abstand[1] < 0.06, "Zweiter Fall bei Gefaelle (%.2f m auf 2 m): Tuch liegt %.3f bis %.3f m ueber dem Wasser" % [gefaelle, abstand[0], abstand[1]])
+		w.free()
 
 	# Neben dem Fall bleiben keine einzelnen Zacken stehen, egal wie schraeg der Fluss ankommt.
 	var zacken := 0

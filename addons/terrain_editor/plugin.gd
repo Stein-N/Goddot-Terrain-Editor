@@ -4,11 +4,13 @@ extends EditorPlugin
 
 const Pinsel := preload("terrain_pinsel.gd")
 const Leiste := preload("leiste.gd")
+const Bauplatz := preload("terrain_bauplatz.gd")
 const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS]
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
 
 var _leiste: Leiste
+var _bauplatz: Button ## In der Leiste ueber der 3D-Ansicht, sichtbar, sobald ein Gebaeude markiert ist.
 var _terrain: TerrainWelt
 var _pinsel := Pinsel.new()
 var _malt := false
@@ -41,6 +43,17 @@ func _enter_tree() -> void:
 	_leiste.aufkleber_gewuenscht.connect(_aendere_eigenes)
 	_leiste.anschluss_gewuenscht.connect(_schliesse_an)
 	_leiste.neue_karte_gewuenscht.connect(_lege_nachbar_an)
+	_bauplatz = Button.new()
+	_bauplatz.text = "Boden anpassen"
+	_bauplatz.icon = _leiste._symbol("bauplatz")
+	_bauplatz.add_theme_constant_override(&"icon_max_width", int(16 * EditorInterface.get_editor_scale()))
+	_bauplatz.theme_type_variation = &"FlatButton"
+	_bauplatz.tooltip_text = "Ebnet das Terrain unter den markierten Gebäuden und entfernt dort Gras, Blumen, Bäume und Büsche.\nDas Gebäude bleibt, wo es ist. Hecken, Zäune und Mauern bleiben stehen."
+	_bauplatz.visible = false
+	_bauplatz.pressed.connect(_passe_boden_an)
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, _bauplatz)
+	EditorInterface.get_selection().selection_changed.connect(_zeige_bauplatz)
+	scene_changed.connect(func(_szene: Node) -> void: _zeige_bauplatz())
 	scene_saved.connect(func(_datei: String) -> void: _raeume_zonen_auf())
 	scene_closed.connect(_szene_geschlossen)
 	set_process(false)
@@ -50,6 +63,9 @@ func _exit_tree() -> void:
 	_lass_los()
 	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, _leiste)
 	_leiste.queue_free()
+	EditorInterface.get_selection().selection_changed.disconnect(_zeige_bauplatz)
+	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, _bauplatz)
+	_bauplatz.queue_free()
 
 
 func _handles(object: Object) -> bool:
@@ -551,7 +567,7 @@ func _szene_geschlossen(_datei: String) -> void:
 
 func _karten_in(szene: Node) -> Array[TerrainWelt]:
 	var aus: Array[TerrainWelt] = []
-	if szene is TerrainWelt:
+	if szene is TerrainWelt and (szene as TerrainWelt).daten:
 		aus.append(szene)
 	for n in szene.find_children("*", "Node3D", true, false):
 		if n is TerrainWelt and n.daten:
@@ -673,6 +689,49 @@ func _lege_nachbar_an(seite: TerrainDaten.Seite, uebergang: float) -> void:
 	u.add_undo_method(eltern, &"remove_child", neu)
 	u.commit_action()
 	_leiste.zeige_spaeter()
+
+#endregion
+
+#region Bauplatz
+
+## Alles Markierte, was ein Gebaeude sein kann: sichtbare 3D-Szenen, die nicht selbst ein Terrain enthalten.
+func _markierte_gebaeude() -> Array[Node3D]:
+	var aus: Array[Node3D] = []
+	for node in EditorInterface.get_selection().get_top_selected_nodes():
+		var g := node as Node3D
+		if g and not g is TerrainWelt and not g is Camera3D and not g is Light3D and _karten_in(g).is_empty():
+			aus.append(g)
+	return aus
+
+
+func _zeige_bauplatz() -> void:
+	var szene := EditorInterface.get_edited_scene_root()
+	_bauplatz.visible = szene != null and not _markierte_gebaeude().is_empty() and not _karten_in(szene).is_empty()
+
+
+func _passe_boden_an() -> void:
+	var gebaeude := _markierte_gebaeude()
+	var fertig := []
+	var hinweise := PackedStringArray()
+	for t in _karten_in(EditorInterface.get_edited_scene_root()):
+		var e := Bauplatz.passe_an(t, gebaeude)
+		if e.hinweis and not hinweise.has(e.hinweis):
+			hinweise.append(e.hinweis)
+		if e.zahl:
+			fertig.append([t, e])
+	for hinweis in hinweise:
+		_leiste._melde(hinweis)
+	if fertig.is_empty():
+		if hinweise.is_empty():
+			_leiste._melde("Das Markierte steht auf keinem Terrain oder hat kein sichtbares Modell.")
+		return
+	var u := get_undo_redo()
+	u.create_action("Terrain: Boden anpassen", UndoRedo.MERGE_DISABLE, fertig[0][0])
+	for paar: Array in fertig:
+		(paar[0] as TerrainWelt).aktualisiere(paar[1].bereich, paar[1].ebenen)
+		u.add_do_method(paar[0], &"wende_an", paar[1].nachher)
+		u.add_undo_method(paar[0], &"wende_an", paar[1].vorher)
+	u.commit_action(false)
 
 #endregion
 

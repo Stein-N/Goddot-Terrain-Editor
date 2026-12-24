@@ -15,6 +15,7 @@ func _init() -> void:
 
 func _teste() -> void:
 	_pruefe_daten()
+	_pruefe_netz()
 	await _pruefe_figur()
 	await _pruefe_schwimmer()
 	await _pruefe_wellen()
@@ -105,6 +106,82 @@ func _pruefe_daten() -> void:
 	t.rotation.y = PI / 2
 	_pruefe(t.stroemung_bei(t.to_global(Vector3(-16, 0, 0))).distance_to(Vector3(0, 0, -1)) < 0.1, "Gedrehte Karten liefern die Weltrichtung")
 	t.free()
+
+
+## Stellen, an denen Wasser im Abstand von einem Meter gegeneinander laeuft.
+func _gegenstellen(d: TerrainDaten) -> int:
+	var n := d.punkte()
+	var zahl := 0
+	for i in n * n - 2 * n - 2:
+		var v := d.stroemung_an(i)
+		if v.length() < 0.15 or d.wasser[i] <= d.hoehen[i]:
+			continue
+		for k: int in [i + 2, i + 2 * n, i + 2 * n + 2, i + 2 * n - 2]:
+			var u := d.stroemung_an(k)
+			if d.wasser[k] > d.hoehen[k] and absf(d.wasser[k] - d.wasser[i]) < 0.45 and u.length() > 0.15 and u.normalized().dot(v.normalized()) < -0.5:
+				zahl += 1
+	return zahl
+
+
+func _pruefe_netz() -> void:
+	print("Verbundene Fluesse")
+	# Drei Wasserfaelle, ein gemeinsamer Ausgang. Jeder Strich mal hin, mal zurueck gezogen, in zwei Reihenfolgen.
+	var falsch := []
+	var laengste := 0
+	for muster in 12:
+		var d := TerrainDaten.neu(64)
+		_ziehe(d, W.PLATEAU, 32.0, [Vector2(0, -50)], { eckig = true, stufe = 2.0 })
+		var striche := [[Vector2(0, -28), Vector2(0, 24)], [Vector2(-18, -28), Vector2(-18, -8)], [Vector2(18, -28), Vector2(18, -8)],
+				[Vector2(-18, -8), Vector2(-14, 3), Vector2(0, 8)], [Vector2(18, -8), Vector2(14, 3), Vector2(0, 8)]]
+		if muster % 3 == 2:
+			striche = [striche[3], striche[4], striche[1], striche[0], striche[2]]
+		for k in striche.size():
+			var pfad: Array[Vector2] = []
+			pfad.assign(striche[k])
+			if (muster * 7) >> k & 1:
+				pfad.reverse()
+			var zeit := Time.get_ticks_msec()
+			_ziehe(d, W.FLUSS, 2.5, pfad)
+			laengste = maxi(laengste, Time.get_ticks_msec() - zeit)
+		var hinab := [Vector2(0, 16), Vector2(0, -5), Vector2(-18, -9), Vector2(18, -9)].all(func(o: Vector2) -> bool: return d.stroemung_bei(o).y > 0.4)
+		if _gegenstellen(d) > 0 or not hinab or d.stroemung_bei(Vector2(-9, 5)).x < 0.3 or d.stroemung_bei(Vector2(9, 5)).x > -0.3:
+			falsch.append([muster, _gegenstellen(d)])
+	_pruefe(falsch.is_empty(), "Drei Wasserfaelle laufen zusammen, egal wie gezogen wird %s (laengster Strich %d ms)" % [falsch, laengste])
+
+	# Ein Arm, der gegen die Richtung nach aussen gezogen wird, ist eine Gabelung und bleibt es.
+	var d := TerrainDaten.neu(64)
+	_ziehe(d, W.FLUSS, 2.5, [Vector2(-28, 0), Vector2(28, 0)])
+	var strich := _ziehe(d, W.FLUSS, 2.5, [Vector2(0, 0), Vector2(14, 20)])
+	_pruefe(d.stroemung_bei(Vector2(8, 11.4)).y > 0.5 and d.stroemung_bei(Vector2(-15, 0)).x > 0.8 and d.stroemung_bei(Vector2(15, 0)).x > 0.8 and _gegenstellen(d) == 0, "Eine Gabelung fliesst in beide Arme")
+	_ziehe(d, W.FLUSS, 2.5, [Vector2(-14, -22), Vector2(-10, 0)])
+	_pruefe(d.stroemung_bei(Vector2(-12, -11)).y > 0.5 and _gegenstellen(d) == 0, "Ein Zufluss muendet ein")
+
+	# Zwei Fluesse laufen aufeinander zu: Der neue Strich gibt nach, das alte Wasser fliesst durch ihn ab.
+	d = TerrainDaten.neu(64)
+	_ziehe(d, W.FLUSS, 2.5, [Vector2(-28, 0), Vector2(0, 0)])
+	strich = _ziehe(d, W.FLUSS, 2.5, [Vector2(28, 0), Vector2(0, 0)])
+	_pruefe(d.stroemung_bei(Vector2(-15, 0)).x > 0.8 and d.stroemung_bei(Vector2(15, 0)).x > 0.8 and _gegenstellen(d) == 0, "Gegeneinander gezogen: Es fliesst durch")
+	var fertig := d.gesamt()
+	d.schreibe(strich.vorher)
+	_pruefe(d.stroemung_bei(Vector2(-15, 0)).x > 0.8 and d.stroemung_bei(Vector2(15, 0)) == Vector2.ZERO, "Rueckgaengig")
+	d.schreibe(strich.nachher)
+	_pruefe(d.stroemung_x == fertig.stroemung_x and d.stroemung_z == fertig.stroemung_z, "Wiederholen")
+
+	# Der Wasserfall liefert, der See nimmt auf. Das Stueck dazwischen wird falsch herum gezogen.
+	d = TerrainDaten.neu(64)
+	_ziehe(d, W.PLATEAU, 14.0, [Vector2(-18, 0)], { eckig = true, stufe = 4.0 })
+	_ziehe(d, W.SEE, 7.0, [Vector2(22, 0)], { tiefe = 3.0 })
+	_ziehe(d, W.FLUSS, 2.5, [Vector2(-28, 0), Vector2(4, 0)])
+	_ziehe(d, W.FLUSS, 2.5, [Vector2(22, 0), Vector2(3, 0)])
+	_pruefe(d.stroemung_bei(Vector2(9, 0)).x > 0.5 and _gegenstellen(d) == 0, "Vom Wasserfall in den See, auch rueckwaerts gezogen (%s)" % d.stroemung_bei(Vector2(9, 0)))
+
+	# Um eine Insel herum.
+	d = TerrainDaten.neu(64)
+	_ziehe(d, W.FLUSS, 2.0, [Vector2(-28, 0), Vector2(-10, 0)])
+	_ziehe(d, W.FLUSS, 2.0, [Vector2(10, 0), Vector2(28, 0)])
+	_ziehe(d, W.FLUSS, 2.0, [Vector2(-10, 0), Vector2(0, -10), Vector2(10, 0)])
+	_ziehe(d, W.FLUSS, 2.0, [Vector2(10, 0), Vector2(0, 10), Vector2(-10, 0)])
+	_pruefe(d.stroemung_bei(Vector2(0, -8.6)).x > 0.3 and d.stroemung_bei(Vector2(0, 8.6)).x > 0.3 and _gegenstellen(d) == 0, "Um eine Insel fliesst es auf beiden Seiten in gleicher Richtung (%s, %s, %d)" % [d.stroemung_bei(Vector2(0, -8.6)), d.stroemung_bei(Vector2(0, 8.6)), _gegenstellen(d)])
 
 
 func _neue_figur(ort: Vector3) -> CharacterBody3D:

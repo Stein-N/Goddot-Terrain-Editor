@@ -8,6 +8,7 @@ func _laufe() -> void:
 	_pruefe_modelltausch()
 	_pruefe_kollision()
 	_pruefe_mauern()
+	_pruefe_boegen()
 	_pruefe_vorlage()
 	_pruefe_alte_karte()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -175,8 +176,104 @@ func _pruefe_mauern() -> void:
 				for k in block.get_children():
 					if k is StaticBody3D:
 						formen += k.get_shape_owners().size()
-		_pruefe(formen == liste.size() / 6, "%s: jedes Teil haelt auf" % typ.name)
+		_pruefe(formen >= liste.size() / 6, "%s: jedes Teil haelt auf" % typ.name)
 		t.free()
+
+
+## Groesster Abstand zwischen den Endquerschnitten benachbarter Glieder, gemessen an den gebogenen Modellen.
+func _fuge(t: TerrainWelt, typ: TerrainObjektTyp) -> Array:
+	var liste := t.daten.objekte[t.daten.typen.find(typ)]
+	var v := t._hole_vorlage(typ.szenen[0])
+	var form := TerrainWelt.Kette.bereite_vor(v, t._folgt_x(typ, v))
+	var glieder := TerrainWelt.Kette.verbinde(liste, typ.senkrecht, t._auflage.bind(typ.schwimmt), true)
+	var enden := []
+	for i: int in glieder:
+		var stellen := TerrainWelt.Kette.rahmen(glieder[i], 0.0, 1.0, form.stuecke)
+		for k: int in [0, form.stuecke * 4]:
+			# Vier Ecken des Querschnitts.
+			var ecken := PackedVector3Array()
+			for quer: float in [-0.4, 0.4]:
+				for hoch: float in [0.0, 1.0]:
+					ecken.append(stellen[k] + stellen[k + 1] * quer + stellen[k + 2] * hoch)
+			enden.append(ecken)
+	var groesste := 0.0
+	var freie := 0
+	for e in enden.size():
+		var naechste := INF
+		for f in enden.size():
+			if e == f:
+				continue
+			var ab := 0.0
+			for ecke: Vector3 in enden[e]:
+				var nah := INF
+				for andere: Vector3 in enden[f]:
+					nah = minf(nah, ecke.distance_to(andere))
+				ab = maxf(ab, nah)
+			naechste = minf(naechste, ab)
+		if naechste > 0.5:
+			freie += 1
+		else:
+			groesste = maxf(groesste, naechste)
+	return [groesste, freie, glieder.size()]
+
+
+func _pruefe_boegen() -> void:
+	print("Reihen haengen in Kurven zusammen")
+	for name_: String in ["1_hecke", "2_zaun", "2b_ziegelmauer", "2c_stadtmauer", "6_steg"]:
+		var typ := _typ(name_)
+		for hang: float in [0.0, 0.35]:
+			var d := TerrainDaten.neu(64)
+			for i in d.hoehen.size():
+				d.hoehen[i] = clampf((i % 129) * 0.5 - 24.0, 0.0, 16.0) * hang
+			var t := TerrainWelt.new()
+			t.daten = d
+			root.add_child(t)
+			var bogen := PackedVector2Array()
+			for i in 25:
+				bogen.append(Vector2.from_angle(PI - i * PI / 24.0) * 3.0)
+			# Ein enger Bogen, eine Ecke und ein Strich, der das Ende knapp verfehlt, einmal rueckwaerts gezogen.
+			for pfad: PackedVector2Array in [bogen, PackedVector2Array([Vector2(-3, -8), Vector2(-3, 0)]), PackedVector2Array([Vector2(3.1, -0.2), Vector2(3, -8)]), PackedVector2Array([Vector2(3, -8), Vector2(12, -8)])]:
+				var p := _reihe(typ, t.laenge_von(typ))
+				p.beginne(d, pfad[0])
+				p.linie(pfad)
+				p.beende()
+			var f := _fuge(t, typ)
+			_pruefe(f[0] < 0.005 and f[1] <= 2, "%s%s: groesste Fuge %.4f m, %d freie Enden" % [typ.name, " am Hang" if hang else "", f[0], f[1]])
+			t.free()
+	# Ein rechter Winkel aus zwei Strichen bleibt eckig, eine gerade Reihe bleibt unveraendert gebuendelt.
+	var typ := _typ("1_hecke")
+	var d := TerrainDaten.neu(64)
+	_ziehe(_reihe(typ, 2.0), d, Vector2(-10, 0), Vector2(0, 0))
+	var gerade := TerrainWelt.Kette.verbinde(d.objekte[0], false, func(_o: Vector2) -> float: return 0.0)
+	_ziehe(_reihe(typ, 2.0), d, Vector2(0, 0), Vector2(0, 10))
+	var ecke := TerrainWelt.Kette.verbinde(d.objekte[0], false, func(_o: Vector2) -> float: return 0.0)
+	_pruefe(gerade.is_empty() and ecke.size() == 2 and ecke.values().all(func(g: TerrainWelt.Kette.Glied) -> bool: return g.kruemmung() < 0.001 and absf(absf(g.ka) + absf(g.kb) - 1.0) < 0.01), "Ein rechter Winkel wird auf Gehrung geschnitten")
+	# Ein Kreis schliesst sich.
+	d = TerrainDaten.neu(64)
+	var kreis := PackedVector2Array()
+	for i in 40:
+		kreis.append(Vector2.from_angle(i * TAU / 40.0) * 6.0)
+	var p := _reihe(typ, 2.0)
+	p.beginne(d, kreis[0])
+	p.linie(kreis)
+	p.beende()
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	var f := _fuge(t, typ)
+	_pruefe(f[0] < 0.005 and f[1] == 0, "Ein Kreis schliesst sich (Fuge %.4f m, %d freie Enden)" % [f[0], f[1]])
+	# Alle Ecken der gebogenen Kollision liegen dort, wo auch das Modell steht.
+	var weit := 0.0
+	var boxen := 0
+	for block in t._objekte:
+		if block:
+			for k in block.get_children():
+				if k is StaticBody3D:
+					for wer in k.get_shape_owners():
+						boxen += 1
+						weit = maxf(weit, absf(Vector2(k.shape_owner_get_transform(wer).origin.x, k.shape_owner_get_transform(wer).origin.z).length() - 6.0))
+	_pruefe(boxen > d.objekte[0].size() / 6 and weit < 0.12, "Die Kollision folgt der Kurve (%d Boxen, hoechstens %.2f m daneben)" % [boxen, weit])
+	t.free()
 
 
 func _pruefe_vorlage() -> void:

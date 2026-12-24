@@ -32,14 +32,14 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Höher / Tiefer | Boden anheben oder absenken, solange du drückst | umgekehrt |
 | Glätten | Hügel und Kanten weicher machen | |
 | Ebnen | Alles auf die Höhe des ersten Klicks bringen | |
-| Plateau | Genau eine Stufe hinauf, mit steiler Kante | eine Stufe hinab |
+| Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
 | Rampe | Von unten nach oben ziehen | |
 | Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies | zurück zu Wiese |
 | Straße | Weg ziehen, der Boden darunter wird geebnet | |
 | See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
-| Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines | |
+| Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines. Hecken, Zäune und Mauern biegen sich mit und schließen an vorhandene Enden an | |
 | Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie | gewählte entfernen |
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
 | Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
@@ -66,6 +66,15 @@ Mitgeliefert sind Hecke, Zaun, Steinmauer, Ziegelmauer, Stadtmauer mit Zinnen, B
 - **Original wiederherstellen** holt das mitgelieferte Modell zurück.
 - **+ Neuer Typ …** legt einen eigenen Eintrag an, zum Beispiel Laterne oder Mauer.
 - **Weitere Einstellungen …** öffnet Name, Zufall und Kollision im Inspektor.
+
+## Gebäude
+
+Gebäude setzt du als normale Szenen in Godot, so behalten sie Türen, Skripte und Licht. Danach das Gebäude markieren und über der 3D-Ansicht auf **Boden anpassen** klicken:
+
+- Der Boden wird unter der Grundfläche eben und läuft ringsum weich aus. Das Gebäude bleibt, wo es ist.
+- Gras, Blumen, Bäume und Büsche auf dem Platz verschwinden. Hecken, Zäune und Mauern bleiben stehen.
+- Als Höhe zählt der Ursprung des Gebäudes, wenn er nahe der Unterkante liegt, sonst die Unterkante. Ein Fundament darf also in den Boden reichen.
+- Mehrere markierte Gebäude gehen auf einmal. **Strg + Z** nimmt alles zurück.
 
 ## Eigene Straßen, Wege und Böden
 
@@ -128,7 +137,7 @@ Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. 
 
 ## Strömung, Auftrieb und Wellen
 
-- **Strömung:** Ein Fluss merkt sich beim Ziehen, wohin er fließt. Der Regler **Strömung** stellt das Tempo ein, an Hängen und vor Wasserfällen fließt er von selbst schneller, in Seen läuft die Strömung aus. Auf ebenem Boden zählt die Richtung, in der du ziehst. Flüsse aus älteren Karten einmal nachziehen, dann strömen sie auch.
+- **Strömung:** Ein Fluss merkt sich beim Ziehen, wohin er fließt. Der Regler **Strömung** stellt das Tempo ein, an Hängen und vor Wasserfällen fließt er von selbst schneller, in Seen läuft die Strömung aus. Auf ebenem Boden zählt die Richtung, in der du ziehst. Verbundene Flüsse stimmen sich beim Ziehen ab: Das Wasser läuft von Wasserfällen und Flussanfängen zum nächsten Wasserfall, See oder Flussende, auch wenn du einen Arm rückwärts ziehst. Flüsse aus älteren Karten einmal nachziehen, dann strömen sie auch.
 - **Spielfigur:** Steht sie tiefer als bis zu den Knien im Wasser, nimmt der Fluss sie mit. Das klappt mit jedem `CharacterBody3D` und lässt sich im Inspektor unter **Wasser** mit *Strömung schiebt* abschalten. Ins tiefe Wasser kommt sie nur mit `terrain.wasser_sperrt = false`. Wie eine Figur schwimmt, zeigt `beispiel/spieler.gd`.
 - **Treibende Dinge:** Einem `RigidBody3D` einen **TerrainSchwimmer** als Kind geben. Dann schwimmt es, treibt mit und stürzt Wasserfälle hinab. *Eintauchen* bestimmt, wie tief es im Wasser liegt. Beispiel: `beispiel/treibgut.gd`.
 - **Wellen:** Spielfigur, Monster und treibende Dinge ziehen Ringe und Kielwasser. Eigene Wellen, etwa für einen Angelhaken: `terrain.mache_welle(ort, 0.8)`.
@@ -222,6 +231,7 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
+godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver

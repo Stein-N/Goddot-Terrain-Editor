@@ -2,6 +2,7 @@ shader_type spatial;
 // Formt ein flaches Gitter nach der Hoehenkarte und mischt acht eingebaute und acht eigene Boeden.
 
 const float RAND = 0.14; // Haerte der Uebergaenge zwischen zwei Boeden.
+const float RAND_FELS = 0.6; // Dasselbe zwischen Fels und dem Boden darunter und darueber.
 
 uniform sampler2D hoehenkarte : filter_nearest, repeat_disable;
 uniform sampler2D boden_a : filter_linear, repeat_disable;
@@ -50,19 +51,37 @@ float lies_hoehe(ivec2 p) {
 	return texelFetch(hoehenkarte, clamp(p, ivec2(0), ivec2(punkte - 1)), 0).r;
 }
 
+// Hoehe zwischen den Rasterpunkten, ohne Knick an den Dreiecken.
+float lies_glatt(vec2 p) {
+	ivec2 i = ivec2(floor(p));
+	vec2 f = fract(p);
+	return mix(mix(lies_hoehe(i), lies_hoehe(i + ivec2(1, 0)), f.x), mix(lies_hoehe(i + ivec2(0, 1)), lies_hoehe(i + ivec2(1, 1)), f.x), f.y);
+}
+
 void vertex() {
 	ort = VERTEX.xz + kachel;
 	if (frei) {
 		hoehe = VERTEX.y;
 		steigung = NORMAL;
 	} else {
-		ivec2 p = ivec2(round(ort / zelle));
-		hoehe = lies_hoehe(p);
-		vec2 gefaelle = vec2(
-				lies_hoehe(p - ivec2(1, 0)) - lies_hoehe(p + ivec2(1, 0)),
-				lies_hoehe(p - ivec2(0, 1)) - lies_hoehe(p + ivec2(0, 1)));
-		// Am Kartenrand fehlt ein Nachbar, die halbe Strecke zaehlt dort doppelt.
-		gefaelle *= vec2(p.x == 0 || p.x == punkte - 1 ? 2.0 : 1.0, p.y == 0 || p.y == punkte - 1 ? 2.0 : 1.0);
+		ivec2 p = ivec2(floor(ort / zelle + 0.25));
+		vec2 gefaelle;
+		if (ort.x / zelle - float(p.x) > 0.25) {
+			// Mitte einer Zelle: Sie liegt auf der Diagonale mit dem kleineren Hoehenunterschied und teilt die Zelle dort.
+			float a = lies_hoehe(p);
+			float b = lies_hoehe(p + ivec2(1, 0));
+			float c = lies_hoehe(p + ivec2(0, 1));
+			float d = lies_hoehe(p + ivec2(1, 1));
+			hoehe = abs(a - d) < abs(b - c) ? (a + d) * 0.5 : (b + c) * 0.5;
+			gefaelle = vec2(a + c - b - d, a + b - c - d);
+		} else {
+			hoehe = lies_hoehe(p);
+			gefaelle = vec2(
+					lies_hoehe(p - ivec2(1, 0)) - lies_hoehe(p + ivec2(1, 0)),
+					lies_hoehe(p - ivec2(0, 1)) - lies_hoehe(p + ivec2(0, 1)));
+			// Am Kartenrand fehlt ein Nachbar, die halbe Strecke zaehlt dort doppelt.
+			gefaelle *= vec2(p.x == 0 || p.x == punkte - 1 ? 2.0 : 1.0, p.y == 0 || p.y == punkte - 1 ? 2.0 : 1.0);
+		}
 		NORMAL = normalize(vec3(gefaelle.x, 2.0 * zelle, gefaelle.y));
 		steigung = NORMAL;
 		VERTEX.y += hoehe; // Der Rand des Gitters haengt mit y < 0 als Schuerze herab.
@@ -134,11 +153,28 @@ void fragment() {
 	w[0] = max(0.0, 1.0 - belegt);
 
 	// Steile Haenge werden zu Fels.
-	float steil = smoothstep(fels_ab + 0.05, fels_ab - 0.05, n.y + (mittel - 0.5) * 0.12);
-	// Klippen sind nur eine Zelle breit. Dort zaehlt die echte Neigung der Flaeche, sonst ragen Zacken hinein.
-	vec3 stelle = vec3(ort.x, hoehe, ort.y);
-	float flaeche = abs(normalize(cross(dFdx(stelle), dFdy(stelle))).y);
-	steil = fels_ab > 0.0 ? max(steil, smoothstep(0.55, 0.45, flaeche)) : 0.0;
+	// Klippen sind nur ein, zwei Zellen breit. Die Neigung kommt deshalb aus den Hoehen rund um diesen Punkt und nicht
+	// vom einzelnen Dreieck, sonst saehe man dessen Zacken an der Grenze zur Wiese.
+	float neigung = n.y;
+	float klippe = n.y;
+	float saum = 0.0; // Knapp neben einer Klippe 1, auf der Wiese und mitten im Hang 0.
+	if (!frei && n.y < 0.985) {
+		vec2 p = ort / zelle;
+		float hier = lies_glatt(p);
+		vec4 rundum = vec4(lies_glatt(p - vec2(1.0, 0.0)), lies_glatt(p + vec2(1.0, 0.0)), lies_glatt(p - vec2(0.0, 1.0)), lies_glatt(p + vec2(0.0, 1.0))) - hier;
+		// Knapp neben hohen Klippen zaehlt die steilere Seite: Der Fels greift ueber die Kante und deckt ihre Knicke zu.
+		vec2 steilste = max(abs(rundum.xz), abs(rundum.yw)) / zelle;
+		klippe = 1.0 / sqrt(1.0 + dot(steilste, steilste));
+		vec2 nah = vec2(lies_glatt(p - vec2(0.6, 0.0)) - lies_glatt(p + vec2(0.6, 0.0)), lies_glatt(p - vec2(0.0, 0.6)) - lies_glatt(p + vec2(0.0, 0.6))) / (1.2 * zelle);
+		neigung = 1.0 / sqrt(1.0 + dot(nah, nah));
+		saum = smoothstep(0.1, 0.9, length(steilste) - length(nah));
+	}
+	float unruhe = (mittel - 0.5) * 0.12;
+	// An den Kanten waechst das Gras ein Stueck in den Fels, und einzelne Steine liegen davor.
+	float steil = smoothstep(fels_ab + 0.05, fels_ab - mix(0.05, 0.16, saum), neigung + unruhe);
+	steil = max(steil, smoothstep(0.50, mix(0.40, 0.34, saum), klippe + unruhe));
+	steil = fels_ab > 0.0 ? max(steil, saum * smoothstep(0.25, 0.75, fein * 0.6 + mittel * 0.4) * 0.45) : 0.0;
+	float mischt = smoothstep(0.0, 0.25, steil) * smoothstep(1.0, 0.75, steil);
 	for (int i = 0; i < 16; i++) {
 		w[i] *= 1.0 - steil;
 	}
@@ -159,12 +195,13 @@ void fragment() {
 	}
 	float groesster = 0.0;
 	for (int i = 0; i < 16; i++) {
-		hoch[i] = w[i] > 0.0 ? w[i] + (hoch[i] - 0.5) * 0.35 * min(w[i] * 4.0, 1.0) : 0.0;
+		hoch[i] = w[i] > 0.0 ? w[i] + (hoch[i] - 0.5) * mix(0.35, 0.8, mischt) * min(w[i] * 4.0, 1.0) : 0.0;
 		groesster = max(groesster, hoch[i]);
 	}
+	float rand = mix(RAND, RAND_FELS, mischt);
 	float summe = 0.0;
 	for (int i = 0; i < 16; i++) {
-		w[i] = w[i] > 0.0 ? max(hoch[i] - groesster + RAND, 0.0) : 0.0;
+		w[i] = w[i] > 0.0 ? max(hoch[i] - groesster + rand, 0.0) : 0.0;
 		summe += w[i];
 	}
 
@@ -174,10 +211,8 @@ void fragment() {
 	vec2 dx = dFdx(ort);
 	vec2 dy = dFdy(ort);
 	// Fels wird aus drei Richtungen aufgetragen, damit er an Klippen nicht verzerrt.
-	vec3 seiten = pow(abs(n), vec3(4.0));
-	if (flaeche < 0.6) {
-		seiten = pow(abs(normalize(cross(dFdx(stelle), dFdy(stelle)))), vec3(4.0));
-	}
+	// Die Normale ist zwischen Klippe und Wiese gemittelt, an steilen Stellen zaehlt die Richtung von oben darum weniger.
+	vec3 seiten = pow(abs(normalize(n * vec3(1.0, mix(1.0, 0.45, smoothstep(0.92, 0.75, n.y)), 1.0))), vec3(4.0));
 	seiten /= seiten.x + seiten.y + seiten.z;
 	vec3 ddx = dFdx(vec3(ort.x, hoehe, ort.y));
 	vec3 ddy = dFdy(vec3(ort.x, hoehe, ort.y));

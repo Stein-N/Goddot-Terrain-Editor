@@ -30,7 +30,7 @@ Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funkti
 
 ## Ketten: Hecke, Zaun, Mauer
 
-Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt.
+Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt. In Kurven biegt das Addon jedes Teil mit, ein einzelner Knick ab 30° wird als Ecke auf Gehrung geschnitten.
 
 **Muss**
 - **Beide Enden passen aneinander.** Das linke Ende eines Teils stößt direkt an das rechte des nächsten.
@@ -41,9 +41,10 @@ Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt.
 
 **Empfohlen**
 - **Pfosten nur an einem Ende oder in der Mitte.** Stehen sie an beiden Enden, verdoppeln sie sich an jeder Naht.
-- **2 m lang.** Kürzere Teile (1 m) folgen Kurven und Hügeln besser.
+- **2 m lang.** Kürzere Teile (1 m) folgen engen Kurven und Hügeln besser.
 - **Mehrere Varianten gleich lang** bauen. Die Länge des ersten Modells bestimmt die Einteilung.
-- **Leicht abgerundete Enden** kaschieren den Spalt außen an engen Kurven.
+- **Gerade abschließende Enden** mit gleichem Querschnitt. In Kurven treffen sie genau aufeinander.
+- **Höchstens 40.000 Ecken und keine Knochen.** Sonst wird das Teil nicht gebogen und bleibt in Kurven gerade.
 
 Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht angepasst. Tauschst du ein Modell aus, füllt das neue die vorhandenen Plätze. Kürzere Teile werden wiederholt, deutlich längere gestaucht. Ist das neue Modell länger als etwa 3 m, die Reihe besser neu ziehen. Eigene Eck- oder Endstücke gibt es nicht.
 

@@ -20,6 +20,7 @@ signal monster_verschwunden(monster: Node3D, zone: TerrainSpawnZone)
 signal sprungkante(richtung: Vector3)
 
 const Vorlage := preload("terrain_vorlage.gd")
+const Kette := preload("terrain_kette.gd")
 const Spawner := preload("terrain_spawner.gd")
 const Foliage := preload("terrain_foliage.gd")
 const Aufkleber := preload("terrain_aufkleber.gd")
@@ -124,6 +125,8 @@ var _textur_zonen: ImageTexture
 var _koerper: StaticBody3D
 var _form: CollisionShape3D
 var _vorlagen := {}
+var _biegbar := {} ## Vorlage und Laufrichtung -> Kette.Form oder null.
+var _gebogen := {} ## Schon gebogene Glieder, damit ein neuer Strich nur die neuen rechnet.
 var _boxen := {}
 var _bereit := false
 var _typen_offen := false
@@ -541,6 +544,8 @@ func baue_neu() -> void:
 		return
 	_raeume_auf()
 	_vorlagen.clear()
+	_biegbar.clear()
+	_gebogen.clear()
 	_boxen.clear()
 	_stelle_fassung_um()
 	_nutze_eigene_typen()
@@ -704,6 +709,8 @@ func _foliage_geaendert() -> void:
 func _baue_alle_objekte() -> void:
 	_typen_offen = false
 	_vorlagen.clear()
+	_biegbar.clear()
+	_gebogen.clear()
 	_baue_objekte(range(_objekte.size()))
 
 
@@ -1156,44 +1163,11 @@ func _baue_wasser(block: int) -> void:
 ## Sie nutzen das Material des Gelaendes, dadurch passen Wiese und Fels von selbst.
 func _baue_kanten() -> void:
 	_kanten.mesh = null
-	var k := daten.kanten
 	var orte := PackedVector3Array()
 	var normalen := PackedVector3Array()
 	var indizes := PackedInt32Array()
-	for i in range(0, k.size(), 4):
-		var a := Vector2(k[i], k[i + 1])
-		var b := Vector2(k[i + 2], k[i + 3])
-		if _kanten_fall(a, b) < 0.15:
-			continue
-		var vorn := TerrainDaten.sprungrichtung(a, b)
-		var vorn_a := vorn
-		var vorn_b := vorn
-		# An Knicken die Richtung mitteln, damit keine Luecke klafft.
-		if i > 0 and a.is_equal_approx(Vector2(k[i - 2], k[i - 1])):
-			vorn_a = (vorn + TerrainDaten.sprungrichtung(Vector2(k[i - 4], k[i - 3]), a)).normalized()
-		if i + 4 < k.size() and b.is_equal_approx(Vector2(k[i + 4], k[i + 5])):
-			vorn_b = (vorn + TerrainDaten.sprungrichtung(b, Vector2(k[i + 6], k[i + 7]))).normalized()
-		for teil in 3:
-			var p := a.lerp(b, teil * 0.5)
-			var v := vorn_a.lerp(vorn_b, teil * 0.5).normalized()
-			var zufall := sin(p.x * 5.3 + p.y * 3.1) * 0.05 + sin(p.x * 11.7 - p.y * 9.1) * 0.03
-			var hinten := p - v * 0.6
-			var rand := p + v * (0.5 + zufall)
-			var y := daten.hoehe_bei(hinten) + 0.01
-			var fuss := minf(daten.hoehe_bei(rand + v * 0.1), y) - 0.15
-			var v3 := Vector3(v.x, 0, v.y)
-			var r3 := Vector3(rand.x, y, rand.y)
-			orte.append_array(PackedVector3Array([
-				Vector3(hinten.x, y, hinten.y), r3 - v3 * 0.1, r3 - v3 * 0.1,
-				r3 + Vector3.DOWN * 0.08, Vector3(rand.x, fuss, rand.y) - v3 * 0.05]))
-			normalen.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, (Vector3.UP + v3 * 0.4).normalized(), (v3 + Vector3.UP * 0.6).normalized(), v3]))
-			if teil == 0:
-				continue
-			var n := orte.size() - 5
-			for zeile: int in [0, 2, 3]:
-				var links := n - 5 + zeile
-				var rechts := n + zeile
-				indizes.append_array(PackedInt32Array([links, rechts, links + 1, rechts, rechts + 1, links + 1]))
+	for linie in _kanten_linien():
+		_baue_kante(linie, orte, normalen, indizes)
 	if indizes.is_empty():
 		return
 	var felder := []
@@ -1204,6 +1178,94 @@ func _baue_kanten() -> void:
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
 	_kanten.mesh = mesh
+
+
+## Fasst die einzelnen Strecken zu Linien zusammen. Ganz eingeebnete fallen weg.
+func _kanten_linien() -> Array[PackedVector2Array]:
+	var aus: Array[PackedVector2Array] = []
+	var k := daten.kanten
+	var hoch := false
+	for i in range(0, k.size(), 4):
+		var a := Vector2(k[i], k[i + 1])
+		var b := Vector2(k[i + 2], k[i + 3])
+		if aus.is_empty() or not aus[-1][-1].is_equal_approx(a):
+			if aus and not hoch:
+				aus.pop_back()
+			aus.append(PackedVector2Array([a]))
+			hoch = false
+		aus[-1].append(b)
+		hoch = hoch or _kanten_fall(a, b) >= 0.15
+	if aus and not hoch:
+		aus.pop_back()
+	return aus
+
+
+## Hoehe des Gelaendes, wie man es sieht: Der Shader teilt jede Zelle auf der Diagonale mit dem kleineren Unterschied.
+func _gezeichnete_hoehe(ort: Vector2) -> float:
+	var g := (ort + Vector2.ONE * daten.groesse * 0.5) / ZELLE
+	var n := daten.punkte()
+	var e := Vector2i(g.floor()).clampi(0, n - 2)
+	var t := (g - Vector2(e)).clampf(0.0, 1.0)
+	var i := e.y * n + e.x
+	var a := daten.hoehen[i]
+	var b := daten.hoehen[i + 1]
+	var c := daten.hoehen[i + n]
+	var d := daten.hoehen[i + n + 1]
+	if absf(a - d) < absf(b - c):
+		return a + (b - a) * t.x + (d - b) * t.y if t.x > t.y else a + (d - c) * t.x + (c - a) * t.y
+	return a + (b - a) * t.x + (c - a) * t.y if t.x + t.y < 1.0 else d + (c - d) * (1.0 - t.x) + (b - d) * (1.0 - t.y)
+
+
+func _baue_kante(linie: PackedVector2Array, orte: PackedVector3Array, normalen: PackedVector3Array, indizes: PackedInt32Array) -> void:
+	# Quer zur Kante, von hinten nach vorn. Hinten steckt die Platte knapp im Boden und taucht unsichtbar daraus auf. Ab
+	# 0,8 m vor der Linie sinkt das Gelaende auf dem Raster schon ab, dort liegt sie deutlich darueber.
+	const QUER: Array[float] = [-1.7, -1.4, -1.1, -0.8, -0.4, 0.0]
+	const HUB: Array[float] = [-0.03, 0.0, 0.015, 0.025, 0.025, 0.025]
+	const JE_REIHE := 10
+	var schritte := 4 # Je Meter, damit Biegungen rund werden.
+	var lang := (linie.size() - 1) * schritte
+	for i in lang + 1:
+		var s := mini(i / schritte, linie.size() - 2)
+		var t := i / float(schritte) - s
+		var vor := linie[s - 1] if s > 0 else linie[0] * 2.0 - linie[1]
+		var nach := linie[s + 2] if s + 2 < linie.size() else linie[-1] * 2.0 - linie[-2]
+		var p := linie[s].cubic_interpolate(linie[s + 1], vor, nach, t)
+		var weg := linie[s].bezier_derivative(linie[s] + (linie[s + 1] - vor) / 6.0, linie[s + 1] - (nach - linie[s]) / 6.0, linie[s + 1], t)
+		var v := TerrainDaten.sprungrichtung(Vector2.ZERO, weg)
+		var v3 := Vector3(v.x, 0, v.y)
+		# So liefe der Boden ohne den Abbruch weiter.
+		var h := daten.hoehe_bei(p - v * 0.95)
+		var steigung := clampf((h - daten.hoehe_bei(p - v * 1.55)) / 0.6, -1.0, 0.35)
+		var davor := daten.hoehe_bei(p + v * 0.7)
+		var eigentlich := func(quer: float) -> float:
+			if quer <= -0.95:
+				return daten.hoehe_bei(p + v * quer)
+			return h + steigung * (minf(quer, -0.3) + 0.95) + minf(steigung, steigung * 0.5) * maxf(quer + 0.3, 0.0)
+		# Wo der Fall aufhoert, zieht sie sich in den Boden zurueck, statt als Platte abzubrechen.
+		var fall: float = eigentlich.call(0.0) - davor
+		var da := smoothstep(0.02, 0.1, fall) * smoothstep(0.0, 2.0, minf(i, lang - i) as float)
+		var hinten := p - v * 1.4
+		var oben := Vector3(daten.hoehe_bei(hinten - Vector2(ZELLE, 0)) - daten.hoehe_bei(hinten + Vector2(ZELLE, 0)), 2.0 * ZELLE,
+				daten.hoehe_bei(hinten - Vector2(0, ZELLE)) - daten.hoehe_bei(hinten + Vector2(0, ZELLE))).normalized()
+		for q in QUER.size():
+			var ort := p + v * QUER[q]
+			var boden := _gezeichnete_hoehe(ort)
+			orte.append(Vector3(ort.x, lerpf(boden - 0.035, maxf(eigentlich.call(QUER[q]), boden) + HUB[q], da), ort.y))
+			normalen.append(oben)
+		# Die Vorderkante ist leicht unregelmaessig und oben gerundet.
+		var zufall := (sin(p.x * 1.9 + p.y * 1.3) + sin(p.x * 3.1 - p.y * 2.3) * 0.6) * 0.04
+		var rand := p + v * (0.5 + zufall) * smoothstep(0.0, 0.35, fall) # Zu den Enden hin laeuft sie spitz zu.
+		var kante := Vector3(rand.x, lerpf(daten.hoehe_bei(rand) - 0.035, eigentlich.call(0.5) + 0.025, da), rand.y)
+		var fuss := minf(daten.hoehe_bei(rand + v * 0.1), kante.y) - 0.15
+		orte.append_array(PackedVector3Array([kante - v3 * 0.1 * da, kante - v3 * 0.1 * da, kante + Vector3.DOWN * 0.08 * da, Vector3(rand.x, fuss, rand.y) - v3 * 0.05]))
+		normalen.append_array(PackedVector3Array([oben, (oben + v3 * 0.4).normalized(), (v3 + Vector3.UP * 0.6).normalized(), v3]))
+		if i == 0:
+			continue
+		var n := orte.size() - JE_REIHE
+		for zeile: int in [0, 1, 2, 3, 4, 5, 7, 8]:
+			var links := n - JE_REIHE + zeile
+			var rechts := n + zeile
+			indizes.append_array(PackedInt32Array([links, rechts, links + 1, rechts, rechts + 1, links + 1]))
 
 
 ## Springt der Wasserspiegel innerhalb einer Zelle?
@@ -1265,8 +1327,13 @@ func _suche_faelle() -> PackedInt32Array:
 		var tempo := maxf(daten.stroemung_bei(mitte - vorn * 2.0).length(), 0.5)
 		var dick := clampf(tiefe * 0.85 * pow(tempo, 0.35), 0.25, 2.6) * wasserfall_dicke
 		dick = minf(dick, maxf((oben - unten) * 0.45, 0.3)) # Kleine Stufen bleiben flach.
-		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten, dick = dick,
-			weit = 0.85 + minf((oben - unten) * 0.07, 0.45) + dick * 0.8 })
+		var weit := 0.85 + minf((oben - unten) * 0.07, 0.45) + dick * 0.8
+		# Am Steilhang ist das Becken kurz. Er landet darin und nicht erst hinter der naechsten Kante.
+		var becken := 1.0
+		while becken < weit + 0.6 and daten.wasser_bei(mitte + vorn * becken) > unten - STUFE:
+			becken += 0.1
+		weit = clampf(becken - 0.6, minf(weit, 1.0), weit)
+		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten, dick = dick, weit = weit })
 	var aus := PackedInt32Array()
 	for f in vorher + _fall_liste:
 		if f in vorher and f in _fall_liste:
@@ -1341,6 +1408,44 @@ static func _fuege_stroemung_an(davor: PackedFloat32Array, danach: PackedFloat32
 	danach.append_array(n)
 
 
+## Hoehe der sichtbaren Wasserflaeche vor der Kante, x nach vorn und quer in Metern. Neben dem Wasser gilt die naechste
+## Stelle zur Mitte hin. Rechnet mit denselben Dreiecken und ergaenzten Ecken wie _baue_wasser.
+func _spiegel_vor_kante(f: Dictionary, quer: float, x: float) -> float:
+	var laengs := Vector2(f.vorn.y, -f.vorn.x)
+	var n := daten.punkte()
+	for anteil: float in [1.0, 0.85, 0.7, 0.5, 0.25, 0.0]:
+		var ort: Vector2 = (f.mitte + laengs * quer * anteil + f.vorn * x) / ZELLE + Vector2.ONE * (n - 1) * 0.5
+		var ecke := Vector2i(ort.floor())
+		if not Rect2i(0, 0, n - 1, n - 1).has_point(ecke):
+			continue
+		var i := ecke.y * n + ecke.x
+		var w := [daten.wasser[i], daten.wasser[i + 1], daten.wasser[i + n], daten.wasser[i + n + 1]]
+		var ersatz: float = w.max()
+		w = w.map(func(y: float) -> float: return y if y > KEIN_WASSER else ersatz)
+		if w.any(func(y: float) -> bool: return absf(y - f.oben) >= STUFE):
+			continue
+		var t := ort - Vector2(ecke)
+		if t.x + t.y <= 1.0:
+			return w[0] + (w[1] - w[0]) * t.x + (w[2] - w[0]) * t.y
+		return w[3] + (w[2] - w[3]) * (1.0 - t.x) + (w[1] - w[3]) * (1.0 - t.y)
+	return f.oben
+
+
+## Hoehe, auf der ein Wasserfall endet: knapp unter dem tiefsten Wasserspiegel an seinem Fuss.
+func _tauchtiefe(f: Dictionary) -> float:
+	var laengs := Vector2(f.vorn.y, -f.vorn.x)
+	var halb: float = f.a.distance_to(f.b) * 0.5
+	var spiegel: float = f.unten
+	for x: float in [f.weit, f.weit + 0.7]:
+		for quer: float in [-0.9, -0.45, 0.0, 0.45, 0.9]:
+			var w := daten.wasser_bei(f.mitte + laengs * halb * quer + f.vorn * x)
+			if w > f.unten - STUFE: # Tiefer beginnt schon der naechste Fall.
+				spiegel = minf(spiegel, w)
+	# Der Shader schiebt die Wuelste schraeg nach oben heraus, umso mehr, je flacher das Wasser auftrifft.
+	var schraeg: float = (f.weit - 0.55) / (2.0 * (f.oben - f.unten))
+	return spiegel - 0.2 - 0.82 * minf(f.dick / 0.56, 1.0) * schraeg / sqrt(1.0 + schraeg * schraeg)
+
+
 ## Baut die Wasserfaelle: ein Tuch, das schon auf dem Fluss beginnt, sich ueber die Kante legt und frei faellt.
 func _baue_faelle() -> void:
 	_faelle.mesh = null
@@ -1386,13 +1491,13 @@ func _baue_faelle() -> void:
 		for x: float in [0.1, 0.35, LIPPE]:
 			schnitt.append(Vector2(x, oben + 0.02 - 0.12 * pow((x + 0.2) / (LIPPE + 0.2), 2.0)))
 		var ab := schnitt[-1].y
-		var stufen := clampi(ceili(fall / 0.28), 8, 40)
+		# Die Wurfbahn geht durch die Oberflaeche hindurch und endet darunter, die Wasserflaeche schneidet sie ab.
+		var ende := _tauchtiefe(f)
+		var stufen := clampi(ceili((ab - ende) / 0.28), 8, 40)
+		var auftreffen := sqrt((ab - unten) / (ab - ende))
 		for k in range(1, stufen + 1):
 			var t := k / float(stufen)
-			schnitt.append(Vector2(LIPPE + (weit - LIPPE) * t, lerpf(ab, unten + 0.10, t * t)))
-		# Der Fuss laeuft flach auf dem Becken aus, damit keine gerade Schnittkante bleibt.
-		schnitt.append(Vector2(weit + 0.15, unten + 0.05))
-		schnitt.append(Vector2(weit + 0.65, unten + 0.03))
+			schnitt.append(Vector2(LIPPE + (weit - LIPPE) * t / auftreffen, lerpf(ab, ende, t * t)))
 		var teile := clampi(ceili(breite / 0.17) + 6, 12, 120)
 		var zeit := 0.0
 		for z in schnitt.size():
@@ -1415,12 +1520,14 @@ func _baue_faelle() -> void:
 				var q := lerpf(anteil, sin(anteil * PI * 0.5), 0.8) * halb
 				var bauch := cos(clampf(q / (breite * 0.5), -1.0, 1.0) * PI * 0.5) * 0.14 * smoothstep(0.0, 1.0, p.x)
 				var ort: Vector2 = f.mitte + laengs * q + vorn * (p.x + bauch)
-				orte.append(Vector3(ort.x, p.y, ort.y))
+				# Hat der Fluss Gefaelle, liegt das Tuch mit ihm schraeg. Sonst taucht es unter und reisst hart ab.
+				var spiegel := _spiegel_vor_kante(f, q, minf(p.x, -0.8)) if p.x < LIPPE else oben
+				orte.append(Vector3(ort.x, p.y + (spiegel - oben) * (1.0 - smoothstep(0.0, LIPPE, p.x)), ort.y))
 				uvs.append(Vector2(q + f.mitte.x, zeit))
 				# Die Tiefe kurz vor der Kante gilt auch dahinter, dort ist der Boden ja weg.
 				var grund: Vector2 = f.mitte + laengs * q + vorn * minf(p.x, -1.0)
-				masse.append(Vector2(lerpf(oben - daten.hoehe_bei(grund), 1.0, smoothstep(0.0, LIPPE, p.x)), maxf(p.y - unten, 0.0)))
-				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x) if z < schnitt.size() - 1 else 0.0, lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
+				masse.append(Vector2(lerpf(spiegel - daten.hoehe_bei(grund), 1.0, smoothstep(0.0, LIPPE, p.x)), maxf(p.y - unten, 0.0)))
+				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x), lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
 						gefallen, clampf((halb - absf(q)) / 0.6, 0.0, 1.0)))
 				normalen.append(v3 * -hang.y + Vector3.UP * hang.x)
 				# Querschnitt: ein flacher, an den Seiten runder Wulst. Hinter der Kante reicht er bis zum Grund des
@@ -1428,8 +1535,6 @@ func _baue_faelle() -> void:
 				var rund := sqrt(maxf(1.0 - pow(absf(q) / halb, 4.0), 0.0))
 				var duenner := sqrt(FALL_TEMPO / sqrt(FALL_TEMPO * FALL_TEMPO + 6.0 * gefallen * fall))
 				var dick: float = f.dick * smoothstep(-0.4, LIPPE, p.x) * maxf(duenner, 0.62) * (1.0 + 0.35 * smoothstep(0.8, 1.0, gefallen))
-				if z >= schnitt.size() - 2:
-					dick *= 0.4
 				# Die Straehnen woelben sich erst im Fallen, an der Kante bleibt die Flaeche ruhig.
 				var wulst := minf(dick * 0.45, 0.34) * (0.2 + 0.8 * smoothstep(0.0, minf(1.6 / fall, 0.6), gefallen)) * rund
 				orte[-1] -= normalen[-1] * dick * 0.5 * (1.0 - rund)
@@ -1862,9 +1967,13 @@ func _folgt_x(typ: TerrainObjektTyp, vorlage: Vorlage) -> bool:
 
 
 func _baue_objekte(bloecke: Variant) -> void:
+	if _gebogen.size() > 3000: # Beim langen Bearbeiten sammeln sich laengst geloeschte an.
+		_gebogen.clear()
 	var gemeint := {}
+	var boegen := {}
 	for i: int in bloecke:
 		gemeint[i] = {}
+		boegen[i] = {}
 		if _objekte[i]:
 			remove_child(_objekte[i])
 			_objekte[i].queue_free()
@@ -1876,6 +1985,7 @@ func _baue_objekte(bloecke: Variant) -> void:
 		if typ == null or typ.szenen.is_empty():
 			continue
 		var liste := daten.objekte[nr]
+		var glieder := Kette.verbinde(liste, typ.senkrecht, _auflage.bind(typ.schwimmt)) if typ.art == TerrainObjektTyp.Art.KETTE else {}
 		for i in range(0, liste.size(), TerrainDaten.SCHRITT):
 			var bx := clampi(int((liste[i] + halb) / BLOCK), 0, letzte)
 			var bz := clampi(int((liste[i + 1] + halb) / BLOCK), 0, letzte)
@@ -1891,25 +2001,58 @@ func _baue_objekte(bloecke: Variant) -> void:
 			var teile := maxi(1, roundi(meter / laenge_von(typ)))
 			var weg := Vector2.from_angle(liste[i + 2]) * meter / teile
 			for k in teile:
+				if glieder.has(i) and _merke_bogen(boegen[block], typ, int(liste[i + 5]) + k, glieder[i], k / float(teile), (k + 1.0) / teile):
+					continue
 				var mitte := ort + weg * (k - (teile - 1) * 0.5)
 				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile))
 	for block: int in gemeint:
 		_treffbar.erase(block)
-		if not gemeint[block].is_empty():
+		if gemeint[block] or boegen[block]:
 			if merke_treffbar:
-				_treffbar[block] = gemeint[block]
-			_objekte[block] = _baue_objekt_block(gemeint[block])
+				_treffbar[block] = gemeint[block].duplicate()
+				for vorlage: Vorlage in boegen[block]:
+					# Zum Bekleben genuegt das gerade Glied an derselben Stelle.
+					_treffbar[block][vorlage] = _treffbar[block].get(vorlage, []) + boegen[block][vorlage].map(func(b: Dictionary) -> Transform3D: return b.lage)
+			_objekte[block] = _baue_objekt_block(gemeint[block], boegen[block])
 			add_child(_objekte[block], false, INTERNAL_MODE_BACK)
 
 
-func _merke_objekt(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, lage: Callable) -> void:
+func _waehle_vorlage(typ: TerrainObjektTyp, zufall: int) -> Vorlage:
 	var szene := typ.szenen[zufall % typ.szenen.size()]
 	if szene == null:
-		return
+		return null
 	var vorlage := _hole_vorlage(szene)
 	if typ.auto_kollision and not typ.schwimmt:
 		vorlage.ergaenze_kollision(typ.art == TerrainObjektTyp.Art.KETTE)
 	vorlage.sichtweite = typ.sichtweite
+	return vorlage
+
+
+## Merkt ein Glied, das sich zwischen den Anteilen von und bis biegt. false, wenn das Modell gerade bleiben muss.
+func _merke_bogen(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied: Kette.Glied, von: float, bis: float) -> bool:
+	var vorlage := _waehle_vorlage(typ, zufall)
+	if vorlage == null:
+		return false
+	var entlang_x := _folgt_x(typ, vorlage)
+	var schluessel := [vorlage, entlang_x]
+	if not _biegbar.has(schluessel):
+		_biegbar[schluessel] = Kette.bereite_vor(vorlage, entlang_x)
+	if _biegbar[schluessel] == null:
+		return false
+	var enden := Kette.rahmen(glied, von, bis, 1)
+	var a := Vector2(enden[0].x, enden[0].z)
+	var b := Vector2(enden[4].x, enden[4].z)
+	if not gruppen.has(vorlage):
+		gruppen[vorlage] = []
+	gruppen[vorlage].append({ form = _biegbar[schluessel], glied = glied, von = von, bis = bis, entlang_x = entlang_x,
+			lage = _lage_kette(vorlage, typ, (a + b) * 0.5, (b - a).angle(), a.distance_to(b)) })
+	return true
+
+
+func _merke_objekt(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, lage: Callable) -> void:
+	var vorlage := _waehle_vorlage(typ, zufall)
+	if vorlage == null:
+		return
 	if not gruppen.has(vorlage):
 		gruppen[vorlage] = []
 	gruppen[vorlage].append(lage.call(vorlage))
@@ -1949,9 +2092,19 @@ func _lage_kette(vorlage: Vorlage, typ: TerrainObjektTyp, ort: Vector2, drehung:
 	return Transform3D(basis_, (von + bis) * 0.5 - basis_ * ausgleich)
 
 
-func _baue_objekt_block(gruppen: Dictionary) -> Node3D:
+func _baue_objekt_block(gruppen: Dictionary, boegen := {}) -> Node3D:
 	var block := Node3D.new()
 	var koerper: StaticBody3D
+	for vorlage: Vorlage in boegen:
+		_biege_glieder(block, vorlage, boegen[vorlage])
+		if Engine.is_editor_hint():
+			continue
+		for f in vorlage.formen.size():
+			if koerper == null:
+				koerper = _neuer_koerper()
+				block.add_child(koerper)
+			for bogen: Dictionary in boegen[vorlage]:
+				_fuege_gebogene_form_hinzu(koerper, vorlage, f, bogen)
 	for vorlage: Vorlage in gruppen:
 		var lagen: Array = gruppen[vorlage]
 		for m in vorlage.meshes.size():
@@ -1979,6 +2132,96 @@ func _baue_objekt_block(gruppen: Dictionary) -> Node3D:
 	return block
 
 
+## Zeichnet alle gebogenen Glieder eines Modells in einem Rutsch.
+func _biege_glieder(block: Node3D, vorlage: Vorlage, boegen: Array) -> void:
+	var form: Kette.Form = boegen[0].form
+	var fehlt := []
+	for b: Dictionary in boegen:
+		b.schluessel = [vorlage, b.entlang_x, b.von, b.bis] + (b.glied as Kette.Glied).werte()
+		if not _gebogen.has(b.schluessel):
+			_gebogen[b.schluessel] = []
+			fehlt.append(b)
+	if fehlt:
+		# Jedes Glied rechnet fuer sich, das verteilt sich gut auf alle Prozessorkerne.
+		var fertig := []
+		fertig.resize(fehlt.size())
+		var rechne := func(i: int) -> void:
+			var stellen := Kette.rahmen(fehlt[i].glied, fehlt[i].von, fehlt[i].bis, form.stuecke)
+			fertig[i] = form.flaechen.map(func(teil: Dictionary) -> Array: return Kette.biege(teil, stellen))
+		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(rechne, fehlt.size(), -1, true))
+		for i in fehlt.size():
+			_gebogen[fehlt[i].schluessel] = fertig[i]
+	var mesh := ArrayMesh.new()
+	for f in form.flaechen.size():
+		var teil := form.flaechen[f]
+		var felder := []
+		felder.resize(Mesh.ARRAY_MAX)
+		var punkte := PackedVector3Array()
+		var normalen := PackedVector3Array()
+		var tangenten := PackedFloat32Array()
+		var ecken := PackedInt32Array()
+		var vorlage_ecken: PackedInt32Array = teil.felder[Mesh.ARRAY_INDEX]
+		var alte: Variant = teil.felder[Mesh.ARRAY_TANGENT]
+		for b: Dictionary in boegen:
+			var ab := punkte.size()
+			var gebogen: Array = _gebogen[b.schluessel][f]
+			punkte.append_array(gebogen[0])
+			normalen.append_array(gebogen[1])
+			for i in (gebogen[2] as PackedVector3Array).size():
+				var t: Vector3 = gebogen[2][i]
+				tangenten.append_array(PackedFloat32Array([t.x, t.y, t.z, alte[i * 4 + 3]]))
+			for e in vorlage_ecken:
+				ecken.append(ab + e)
+			for was: int in [Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
+				if teil.felder[was] != null:
+					if felder[was] == null:
+						felder[was] = teil.felder[was].duplicate()
+					else:
+						felder[was].append_array(teil.felder[was])
+		felder[Mesh.ARRAY_VERTEX] = punkte
+		felder[Mesh.ARRAY_INDEX] = ecken
+		if normalen:
+			felder[Mesh.ARRAY_NORMAL] = normalen
+		if tangenten:
+			felder[Mesh.ARRAY_TANGENT] = tangenten
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+		mesh.surface_set_material(f, vorlage.meshes[teil.mesh].surface_get_material(teil.flaeche))
+	var anzeige := MeshInstance3D.new()
+	anzeige.mesh = mesh
+	anzeige.layers |= Aufkleber.EBENE
+	if vorlage.sichtweite > 0.0:
+		anzeige.visibility_range_end = vorlage.sichtweite
+		anzeige.visibility_range_end_margin = 4.0
+	block.add_child(anzeige)
+
+
+## Boxen folgen der Kurve in kurzen Stuecken. Andere Formen lassen sich nicht biegen und bleiben gerade.
+func _fuege_gebogene_form_hinzu(koerper: StaticBody3D, vorlage: Vorlage, f: int, bogen: Dictionary) -> void:
+	var box := vorlage.formen[f] as BoxShape3D
+	var lage := vorlage.form_lagen[f]
+	var kruemmung: float = (bogen.glied as Kette.Glied).kruemmung() * (bogen.bis - bogen.von)
+	if box == null or kruemmung < 0.15 or not lage.basis.is_equal_approx(Basis.IDENTITY):
+		_fuege_form_hinzu(koerper, vorlage.formen[f], bogen.lage * lage)
+		return
+	var achse := 0 if bogen.entlang_x else 2
+	var anfang := vorlage.masse.position[achse]
+	var lang := maxf(vorlage.masse.size[achse], 0.1)
+	var stuecke := clampi(ceili(kruemmung / 0.2), 2, 5)
+	for k in stuecke:
+		var von: float = (lage.origin[achse] + box.size[achse] * (k / float(stuecke) - 0.5) - anfang) / lang
+		var bis: float = von + box.size[achse] / stuecke / lang
+		var r := Kette.rahmen(bogen.glied, lerpf(bogen.von, bogen.bis, von), lerpf(bogen.von, bogen.bis, bis), 2)
+		var vorn := (r[8] - r[0]).normalized()
+		var seite := Vector3.UP.cross(vorn).normalized()
+		var oben: Vector3 = Vector3.UP if (bogen.glied as Kette.Glied).senkrecht else vorn.cross(seite)
+		var gross := box.size
+		gross[achse] = r[0].distance_to(r[8]) + 0.04
+		var stueck := BoxShape3D.new()
+		stueck.size = gross
+		var quer := -lage.origin.z if bogen.entlang_x else lage.origin.x
+		_fuege_form_hinzu(koerper, stueck, Transform3D(Basis(vorn, oben, -seite) if bogen.entlang_x else Basis(seite, oben, vorn), r[4] + seite * quer + oben * lage.origin.y))
+
+
 func _fuege_form_hinzu(koerper: StaticBody3D, form: Shape3D, lage: Transform3D) -> void:
 	var skala := lage.basis.get_scale()
 	var box := form as BoxShape3D
@@ -2004,7 +2247,7 @@ func _fuege_form_hinzu(koerper: StaticBody3D, form: Shape3D, lage: Transform3D) 
 static func _erzeuge_gemeinsames() -> void:
 	if _gitter_fein:
 		return
-	_gitter_fein = _baue_gitter(ZELLE)
+	_gitter_fein = _baue_gitter(ZELLE, true)
 	_gitter_grob = _baue_gitter(ZELLE * 2.0)
 	_gras_mesh = _baue_grasbueschel()
 	var rauschen := FastNoiseLite.new()
@@ -2017,7 +2260,9 @@ static func _erzeuge_gemeinsames() -> void:
 
 
 ## Ein flaches Gitter von einem Block Groesse mit herabhaengender Schuerze gegen Ritzen.
-static func _baue_gitter(zelle: float) -> ArrayMesh:
+## Mit "mitte" bekommt jede Zelle einen Punkt in der Mitte. Der Shader legt ihn auf die passendere Diagonale, so
+## verlaufen Klippen in allen Richtungen gleich glatt.
+static func _baue_gitter(zelle: float, mitte := false) -> ArrayMesh:
 	var n := roundi(BLOCK / zelle) + 1
 	var punkte := PackedVector3Array()
 	var indizes := PackedInt32Array()
@@ -2027,7 +2272,12 @@ static func _baue_gitter(zelle: float) -> ArrayMesh:
 	for z in n - 1:
 		for x in n - 1:
 			var i := z * n + x
-			indizes.append_array(PackedInt32Array([i, i + 1, i + n, i + 1, i + n + 1, i + n]))
+			if mitte:
+				var m := punkte.size()
+				punkte.append(Vector3(x + 0.5, 0, z + 0.5) * zelle)
+				indizes.append_array(PackedInt32Array([i, i + 1, m, i + 1, i + n + 1, m, i + n + 1, i + n, m, i + n, i, m]))
+			else:
+				indizes.append_array(PackedInt32Array([i, i + 1, i + n, i + 1, i + n + 1, i + n]))
 	# Rand im Uhrzeigersinn (von oben gesehen) umlaufen.
 	var rand := PackedInt32Array()
 	for x in n - 1: rand.append(x)
