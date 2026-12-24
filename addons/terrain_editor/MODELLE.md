@@ -77,6 +77,7 @@ Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht 
 - **Oberkante:** An Wänden zeigt sie nach oben, bei *Folgt Strich* in Zugrichtung.
 - **Mehrere Varianten** eines Motivs fallen weniger als Wiederholung auf.
 - **Ohne Schatten und Glanz** zeichnen, das Licht kommt aus der Szene.
+- **Normal Maps** lassen sich im Inspektor unter *Normalbilder* in derselben Reihenfolge ergänzen.
 
 **Eigene Modelle bekleben:** Häuser und andere Szenen brauchen einen `StaticBody3D` mit `CollisionShape3D`.
 
@@ -123,7 +124,7 @@ Hecken und Zäune am besten höher als die Sprunghöhe deiner Figur machen.
 **Muss**
 - **Nahtlos kachelbar** in beide Richtungen.
 - **Quadratisch.** Andere Formate werden verzerrt.
-- **Nur Farbe** (Albedo, sRGB). Normal- und Roughness-Maps nutzt das Gelände nicht.
+- **Farbe** (Albedo, sRGB) als Grundlage. Roughness-Maps nutzt das Gelände nicht.
 - **Keine Laufrichtung.** Die Textur liegt von oben auf der Karte und dreht sich nicht mit der Straße. Mittelstreifen, Fahrspuren oder Schienen gehen daher nicht. Bretter und Platten schon, sie zeigen aber überall in dieselbe Richtung.
 
 **Empfohlen**
@@ -132,6 +133,13 @@ Hecken und Zäune am besten höher als die Sprunghöhe deiner Figur machen.
 - **Gleichmäßig:** Auffällige Flecken oder einzelne Blumen wiederholen sich sichtbar.
 - **Motiv passend zur Kachel:** Ein 25 cm breiter Pflasterstein ist bei 2 m Kachel und 1024 Pixeln 128 Pixel breit.
 - **Transparenz** weglassen, sie wird ignoriert.
+
+**Normal Map und Höhenkarte** (optional)
+- **Benennung:** `name_color`, `name_normal` und `name_height` im selben Ordner werden zusammen erkannt. Auch `_albedo`, `_nor` und `_disp` gehen.
+- **Normal Map im OpenGL-Format:** Grün zeigt nach oben. Bei DirectX-Karten wirken Beulen wie Dellen, dann im Import *Invert Y* einschalten.
+- **Höhenkarte:** Graustufen, hell ist oben. Sie steuert den Parallax-Effekt. Weiche Übergänge wirken besser als harte Stufen.
+- **Gleiche Kachelung** wie die Farbtextur. Intern werden beide auf 512 × 512 Pixel verkleinert.
+- **Ohne beide** zählt die Helligkeit der Farbtextur. Das klappt gut bei hellen Steinen mit dunklen Fugen und schlecht bei dunklen Steinen mit hellen Fugen.
 
 Mipmaps schaltet das Addon beim Auswählen selbst ein. Kachelgröße (0,5 bis 16 m), Rand und Randstein stellst du in der Werkzeugleiste ein. Je Aussehen sind acht eigene Typen möglich.
 

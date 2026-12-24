@@ -2,7 +2,7 @@
 
 [ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/foliage_wildblume_2.res" id="1_kqrdx"]
 
-[node name="FoliageWildblume2" type="StaticBody3D" unique_id=1516005016]
+[node name="FoliageWildblume2" type="StaticBody3D" unique_id=681912225]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=598636390]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1947912501]
 mesh = ExtResource("1_kqrdx")

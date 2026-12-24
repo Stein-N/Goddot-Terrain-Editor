@@ -1,12 +1,15 @@
 [gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
 
-[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_1.res" id="1_fdicd"]
-[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_2.res" id="2_688e8"]
-[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="3_0nsdx"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_1.res" id="1_0nsdx"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_2.res" id="2_lyx02"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_1_normal.res" id="3_cw8jk"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/moos_2_normal.res" id="4_bdgdn"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="5_dw3vt"]
 
 [resource]
-script = ExtResource("3_0nsdx")
+script = ExtResource("5_dw3vt")
 name = "Moos"
-bilder = Array[Texture2D]([ExtResource("1_fdicd"), ExtResource("2_688e8")])
+bilder = Array[Texture2D]([ExtResource("1_0nsdx"), ExtResource("2_lyx02")])
+normalbilder = Array[Texture2D]([ExtResource("3_cw8jk"), ExtResource("4_bdgdn")])
 groesse = 1.2
 abstand = 0.7

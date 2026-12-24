@@ -1,12 +1,15 @@
 [gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
 
-[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_1.res" id="1_y87ot"]
-[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_2.res" id="2_typpx"]
-[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="3_do3rc"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_1.res" id="1_do3rc"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_2.res" id="2_narp0"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_1_normal.res" id="3_la3vf"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/laub_2_normal.res" id="4_peipk"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="5_75p65"]
 
 [resource]
-script = ExtResource("3_do3rc")
+script = ExtResource("5_75p65")
 name = "Laub"
-bilder = Array[Texture2D]([ExtResource("1_y87ot"), ExtResource("2_typpx")])
+bilder = Array[Texture2D]([ExtResource("1_do3rc"), ExtResource("2_narp0")])
+normalbilder = Array[Texture2D]([ExtResource("3_la3vf"), ExtResource("4_peipk")])
 groesse = 1.3
 abstand = 0.7

@@ -5,11 +5,11 @@
 [sub_resource type="CylinderShape3D" id="CylinderShape3D_wjouf"]
 height = 0.9
 
-[node name="Busch" type="StaticBody3D" unique_id=1854947852]
+[node name="Busch" type="StaticBody3D" unique_id=1409767629]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=461212516]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1258086066]
 mesh = ExtResource("1_ktynr")
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=411452864]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=586745999]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.45, 0)
 shape = SubResource("CylinderShape3D_wjouf")

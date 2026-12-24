@@ -70,6 +70,12 @@ Mitgeliefert sind Hecke, Zaun, Steinmauer, Ziegelmauer, Stadtmauer mit Zinnen, B
 
 Bei **Straße** oder **Bemalen** einen Boden anklicken und unter **Textur** austauschen. **+ Eigener Typ …** legt aus einer Textur einen neuen Belag an, zum Beispiel Holzweg oder Schotter, mit Name, Kachelgröße, Rand und Randstein. Acht eigene Typen sind möglich.
 
+**Relief:** Alle Böden haben eine Normal Map und in der Nähe einen Parallax-Effekt, der Steine und Fugen räumlich wirken lässt. Der Regler **Relief** stellt die Stärke je Boden ein, 0 ist glatt.
+
+- Wählst du `stein_color.jpg`, nimmt das Addon `stein_normal.jpg` und `stein_height.jpg` aus demselben Ordner automatisch dazu.
+- Fehlen sie, berechnet es das Relief aus der Helligkeit der Textur: hell ist oben, dunkel ist unten. Passt das nicht, lassen sich **Normal** und **Höhe** einzeln wählen.
+- Im Inspektor des Terrains lassen sich *Relief* und *Parallax* unter **Leistung** abschalten, *Parallax Weite* bestimmt, wie weit der Effekt reicht.
+
 Alles Eigene liegt in `res://terrain_objekte/` und bleibt bei einem Update des Addons erhalten. Das Aussehen gilt für alle Karten, die `terrain_objekte/aussehen.tres` benutzen. Neue Karten tun das automatisch, bei älteren weist du es im Inspektor unter **Aussehen** zu.
 
 Was Modelle und Texturen erfüllen müssen, steht im **[Spec-Sheet](addons/terrain_editor/MODELLE.md)**.
@@ -157,7 +163,7 @@ Das Signal `sprungkante(richtung)` meldet, dass die Figur an der Kante ist. `bei
 
 ## Farben
 
-Im Inspektor unter **Aussehen** lassen sich auch Farben von Boden, Gras und Wasser ändern sowie der Winkel, ab dem Hänge zu Fels werden.
+Im Inspektor unter **Aussehen** lassen sich auch Farben von Boden, Gras und Wasser ändern. Die mitgelieferten Bodentexturen werden dabei umgefärbt. Dort steht auch der Winkel, ab dem Hänge zu Fels werden.
 
 ## Karten und Dateien
 
@@ -196,10 +202,11 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
-godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber und Tönung
+godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
 godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
+godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
 godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
 godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)

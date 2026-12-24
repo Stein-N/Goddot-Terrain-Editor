@@ -40,6 +40,8 @@ static func richte_ein(decal: Decal, typ: TerrainAufkleberTyp, bild_nr: int, ort
 	if bild == null:
 		return
 	decal.texture_albedo = bild
+	var nr := bild_nr % typ.bilder.size()
+	decal.texture_normal = typ.normalbilder[nr] if nr < typ.normalbilder.size() else null
 	decal.texture_orm = _nasse_flaeche() if typ.nass else null
 	decal.modulate = Color(typ.farbe, typ.farbe.a * typ.deckkraft)
 	var seiten := Vector2(bild.get_width(), bild.get_height())

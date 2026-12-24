@@ -420,9 +420,10 @@ func _aendere_boden(boden: int, was: StringName, wert: Variant) -> void:
 	if a == null:
 		return
 	# Beim Ziehen am Regler entsteht nur ein Schritt, und die Leiste baut sich nicht unter der Maus neu auf.
-	var regler := was == &"groesse"
+	var regler := was in [&"groesse", &"relief"]
 	var u := get_undo_redo()
-	u.create_action("Terrain: Boden anpassen", UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
+	# Der Name nennt Boden und Eigenschaft: Godot fasst gleichnamige Schritte zusammen, die schnell aufeinander folgen.
+	u.create_action("Terrain: %s anpassen (%s)" % [a.lies(boden, &"name"), was], UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
 	u.add_do_method(a, &"setze", boden, was, wert)
 	u.add_undo_method(a, &"setze", boden, was, a.lies(boden, was))
 	if not regler:
@@ -470,7 +471,7 @@ func _setze_modelle(typ: TerrainObjektTyp, szenen: Array[PackedScene]) -> void:
 func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft"]
 	var u := get_undo_redo()
-	u.create_action("Terrain: %s anpassen" % was_.name, UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
+	u.create_action("Terrain: %s anpassen (%s)" % [was_.name, was], UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
 	u.add_do_method(self, &"_setze_eigenes", was_, was, wert)
 	u.add_undo_method(self, &"_setze_eigenes", was_, was, was_.get(was))
 	if not regler and was != &"farbe":

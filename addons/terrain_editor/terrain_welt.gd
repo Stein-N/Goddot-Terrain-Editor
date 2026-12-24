@@ -23,10 +23,19 @@ const Vorlage := preload("terrain_vorlage.gd")
 const Spawner := preload("terrain_spawner.gd")
 const Foliage := preload("terrain_foliage.gd")
 const Aufkleber := preload("terrain_aufkleber.gd")
+const Relief := preload("terrain_relief.gd")
 const SHADER := preload("shader/terrain.gdshader")
 const GRAS_SHADER := preload("shader/gras.gdshader")
 const WASSER_SHADER := preload("shader/wasser.gdshader")
 const FALL_SHADER := preload("shader/wasserfall.gdshader")
+## Mitgelieferte Texturen in der Reihenfolge von TerrainDaten.Boden, dazu ihre Kachelgroesse in Metern.
+const BODEN_TEXTUREN: Array[Texture2D] = [preload("boeden/wiese.res"), preload("boeden/erde.res"), preload("boeden/sand.res"), preload("boeden/fels.res"), preload("boeden/waldboden.res"), preload("boeden/pflaster.res"), preload("boeden/asphalt.res"), preload("boeden/kies.res")]
+const BODEN_KACHELN: Array[float] = [5.0, 4.0, 4.0, 5.0, 4.0, 2.4, 4.0, 2.4]
+## So tief reicht ihr Relief in Metern.
+const BODEN_TIEFEN: Array[float] = [0.025, 0.02, 0.022, 0.12, 0.035, 0.04, 0.008, 0.035]
+const EIGENE_TIEFE := 0.03
+## Mittlere Farbe dieser Texturen, gemessen von tools/boeden_bauen.gd.
+const MITTEL: Array[Color] = [Color(0.47, 0.70, 0.30), Color(0.77, 0.64, 0.47), Color(0.90, 0.82, 0.65), Color(0.54, 0.50, 0.45), Color(0.36, 0.39, 0.21), Color(0.72, 0.67, 0.56), Color(0.43, 0.43, 0.45), Color(0.63, 0.58, 0.49)]
 const BLOCK := TerrainDaten.BLOCK
 const ZELLE := TerrainDaten.ZELLE
 const FERN_AB := 70.0 ## Ab hier zeichnet ein groeberes Gitter.
@@ -51,6 +60,11 @@ const KEIN_WASSER := TerrainDaten.KEIN_WASSER
 @export_range(-60.0, 12.0, 0.5, "suffix:dB") var wasserfall_lautstaerke := -8.0
 @export var wasserfall_bus := &"Master"
 @export_group("Leistung")
+## Normal Maps auf dem Boden.
+@export var relief := true: set = _setze_relief
+## Raeumliche Tiefe von Steinen und Fugen in der Naehe. Braucht das Relief.
+@export var parallax := true: set = _setze_parallax
+@export_range(3.0, 60.0, 1.0, "suffix:m") var parallax_weite := 18.0: set = _setze_parallax_weite
 @export_range(10.0, 300.0, 1.0, "suffix:m") var gras_sichtweite := 80.0: set = _setze_gras_sichtweite
 @export var gras_schatten := false: set = _setze_gras_schatten
 @export_group("Kollision")
@@ -100,6 +114,8 @@ static var _gitter_grob: ArrayMesh
 static var _gras_mesh: ArrayMesh
 static var _rauschen: ImageTexture
 static var _mittelwerte := {}
+static var merke_relief := Engine.is_editor_hint() ## Berechnete Reliefs im Aussehen speichern.
+static var _relief_ebenen := {} ## Zusammenstellung der Bilder -> Texture2DArray
 static var _nebel_mesh: QuadMesh
 static var _klang: AudioStreamWAV
 
@@ -298,6 +314,21 @@ func _setze_spieler(wert: Node3D) -> void:
 	set_physics_process(wert != null and not Engine.is_editor_hint())
 
 
+func _setze_relief(wert: bool) -> void:
+	relief = wert
+	_aktualisiere_aussehen()
+
+
+func _setze_parallax(wert: bool) -> void:
+	parallax = wert
+	_aktualisiere_aussehen()
+
+
+func _setze_parallax_weite(wert: float) -> void:
+	parallax_weite = wert
+	_aktualisiere_aussehen()
+
+
 func _setze_gras_sichtweite(wert: float) -> void:
 	gras_sichtweite = wert
 	for g in _gras:
@@ -349,16 +380,30 @@ func _aktualisiere_aussehen() -> void:
 	var randsteine: Array = []
 	var lose: Array = []
 	var vorhanden: Array = []
+	var faktoren := PackedVector3Array()
 	for i in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
 		var da := i < TerrainAussehen.FEST or a.eigener(i) != null
-		var t: Texture2D = a.lies(i, &"textur") if da else null
+		var eigene: Texture2D = a.lies(i, &"textur") if da else null
+		var t := eigene if eigene else (BODEN_TEXTUREN[i] if i < TerrainAussehen.FEST else null)
+		var farbe: Color = a.lies(i, &"farbe") if da else Color.WHITE
+		var faktor := Vector3.ONE
+		if eigene:
+			farbe = _mittlere_farbe(t) if daten.toenung else farbe
+		elif t:
+			# Die Farbe im Inspektor faerbt die mitgelieferte Textur um.
+			var ist := MITTEL[i].srgb_to_linear()
+			var soll := farbe.srgb_to_linear()
+			faktor = Vector3(soll.r / ist.r, soll.g / ist.g, soll.b / ist.b)
 		vorhanden.append(da)
 		texturen.append(t)
 		mit_textur.append(t != null)
-		farben.append(_mittlere_farbe(t) if t and daten.toenung else (a.lies(i, &"farbe") if da else Color.WHITE))
-		groessen.append(maxf(a.lies(i, &"groesse"), 0.1) if da else 1.0)
+		farben.append(farbe)
+		faktoren.append(faktor)
+		groessen.append(maxf(a.lies(i, &"groesse"), 0.1) if eigene else (BODEN_KACHELN[i] if t else 1.0))
 		randsteine.append(da and a.lies(i, &"randstein"))
 		lose.append(da and a.lies(i, &"lose"))
+	_material.set_shader_parameter(&"faktoren", faktoren)
+	_stelle_relief_ein(a)
 	_material.set_shader_parameter(&"farben", farben)
 	_material.set_shader_parameter(&"texturen", texturen)
 	_material.set_shader_parameter(&"mit_textur", mit_textur)
@@ -724,6 +769,82 @@ func _lade_toenung(n: int) -> void:
 	_material.set_shader_parameter(&"toenung", _textur_toenung)
 	if erste and _textur_toenung:
 		_aktualisiere_aussehen() # Erst jetzt werden die Durchschnittsfarben eigener Texturen gebraucht.
+
+
+## Stellt die Reliefkarten zusammen: erst die acht mitgelieferten, dahinter die eigener Texturen.
+func _stelle_relief_ein(a: TerrainAussehen) -> void:
+	var lagen := PackedInt32Array()
+	var tiefen := PackedFloat32Array()
+	var eigene := []
+	for i in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
+		var da := i < TerrainAussehen.FEST or a.eigener(i) != null
+		var textur: Texture2D = a.lies(i, &"textur") if da else null
+		var staerke: float = a.lies(i, &"relief") if da and relief else 0.0
+		if staerke <= 0.0 or (i >= TerrainAussehen.FEST and textur == null):
+			lagen.append(-1)
+			tiefen.append(0.0)
+		elif textur:
+			lagen.append(TerrainAussehen.FEST + eigene.size())
+			tiefen.append(EIGENE_TIEFE * staerke)
+			eigene.append([i, textur, a.lies(i, &"normalbild"), a.lies(i, &"hoehenbild")])
+		else:
+			lagen.append(i)
+			tiefen.append(BODEN_TIEFEN[i] * staerke)
+	if merke_relief: # Reliefs entfernter Texturen nicht weiter mitspeichern.
+		for boden: int in a.reliefdaten.keys():
+			if (boden >= TerrainAussehen.FEST and a.eigener(boden) == null) or a.lies(boden, &"textur") == null:
+				a.reliefdaten.erase(boden)
+				a.geaendert = true
+	var staerken := PackedFloat32Array()
+	for i in lagen.size():
+		staerken.append(tiefen[i] / (EIGENE_TIEFE if lagen[i] >= TerrainAussehen.FEST else BODEN_TIEFEN[mini(i, 7)]) if lagen[i] >= 0 else 0.0)
+	_material.set_shader_parameter(&"relief_lagen", lagen)
+	_material.set_shader_parameter(&"relief_tiefen", tiefen)
+	_material.set_shader_parameter(&"relief_staerken", staerken)
+	_material.set_shader_parameter(&"parallax_weite", parallax_weite if parallax and relief else 0.0)
+	_material.set_shader_parameter(&"relief", _hole_relief(eigene, a) if relief else null)
+
+
+static func _hole_relief(eigene: Array, a: TerrainAussehen) -> Texture2DArray:
+	if _relief_ebenen.has(eigene):
+		return _relief_ebenen[eigene]
+	if _relief_ebenen.size() > 6: # Beim Ausprobieren im Editor nicht endlos sammeln.
+		_relief_ebenen.clear()
+	var karte: Relief = load("res://addons/terrain_editor/boeden/relief.res")
+	var bilder: Array[Image] = []
+	for i in TerrainAussehen.FEST:
+		bilder.append(karte.lies(i))
+	for bild: Array in eigene:
+		var fertig := _relief_von(bild, a)
+		if fertig == null:
+			fertig = Image.create_empty(Relief.N, Relief.N, true, Image.FORMAT_RGBA8)
+			fertig.fill(Color(0.5, 0.5, 1.0))
+		bilder.append(fertig)
+	var ebenen := Texture2DArray.new()
+	if ebenen.create_from_images(bilder) != OK:
+		return null
+	_relief_ebenen[eigene.duplicate(true)] = ebenen
+	return ebenen
+
+
+## Nimmt das gespeicherte Relief einer eigenen Textur oder berechnet es. Der Editor merkt es sich im Aussehen.
+static func _relief_von(bild: Array, a: TerrainAussehen) -> Image:
+	var kennung := ""
+	for k in range(1, 4):
+		kennung += (bild[k].resource_path if bild[k] else "") + "|"
+	var da: Array = a.reliefdaten.get(bild[0], ["", PackedByteArray()])
+	if kennung.length() > 3 and da[0] == kennung:
+		var fertig := Relief.aus_bytes(da[1])
+		if fertig:
+			return fertig
+	var neu := Relief.aus_bildern(bild[1], bild[2], bild[3])
+	if neu and merke_relief and kennung.length() > 3:
+		var klein := neu.duplicate() as Image
+		klein.clear_mipmaps()
+		klein.convert(Image.FORMAT_RGB8)
+		a.reliefdaten[bild[0]] = [kennung, klein.save_webp_to_buffer(true, 0.93)]
+		a.geaendert = true
+	return neu
 
 
 ## Mittlere Farbe einer Textur. Die Toenung vergleicht damit, wo das Muster heller oder dunkler ist.

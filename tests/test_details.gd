@@ -8,6 +8,7 @@ func _laufe() -> void:
 	await _pruefe_flaechen()
 	_pruefe_kleben()
 	_pruefe_typen()
+	_pruefe_relief()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
 
@@ -198,3 +199,67 @@ func _pruefe_typen() -> void:
 	var e: TerrainDaten = ResourceLoader.load(pfad, "", ResourceLoader.CACHE_MODE_IGNORE)
 	_pruefe(e.ist_gueltig() and e.aufkleber == d.aufkleber and e.aufkleber[0].size() == TerrainDaten.AUFKLEBER_SCHRITT, "Groesse aendern, speichern und laden")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(pfad))
+
+
+func _pruefe_relief() -> void:
+	print("Normal Maps und Parallax")
+	const Relief := preload("res://addons/terrain_editor/terrain_relief.gd")
+	# Eine einzelne Beule: links davon neigt sich die Flaeche nach links, oben nach oben.
+	var n := 64
+	var h := PackedFloat32Array()
+	h.resize(n * n)
+	for i in n * n:
+		h[i] = exp(-Vector2(i % n - 32, i / n - 32).length_squared() / 60.0)
+	var b := Relief.aus_hoehen(h, 12.0)
+	_pruefe(b.get_pixel(24, 32).r < 0.4 and b.get_pixel(40, 32).r > 0.6, "Neigung stimmt links und rechts")
+	_pruefe(b.get_pixel(32, 24).g > 0.6 and b.get_pixel(32, 40).g < 0.4, "und oben und unten (OpenGL-Format)")
+	_pruefe(b.get_pixel(32, 32).b > 0.99 and absf(b.get_pixel(32, 32).r - 0.5) < 0.02, "Hoehe steht in Blau")
+	var karte: Relief = load("res://addons/terrain_editor/boeden/relief.res")
+	var gut := 0
+	for i in 8:
+		var bild := karte.lies(i)
+		if bild and bild.get_size() == Vector2i(512, 512) and bild.has_mipmaps():
+			gut += 1
+	_pruefe(gut == 8, "Alle acht Boeden haben ein Relief")
+	var naht := 0.0
+	for i in 8:
+		var bild := karte.lies(i)
+		var rand := 0.0
+		var innen := 0.0
+		for y in 512:
+			rand += absf(bild.get_pixel(511, y).b - bild.get_pixel(0, y).b) / 512.0
+			innen += absf(bild.get_pixel(255, y).b - bild.get_pixel(256, y).b) / 512.0
+		naht = maxf(naht, rand - innen * 2.0)
+	_pruefe(naht < 0.02, "und kachelt ohne Naht (%.3f)" % naht)
+
+	var t := TerrainWelt.new()
+	t.daten = TerrainDaten.neu(64)
+	var a := TerrainAussehen.new()
+	t.aussehen = a
+	root.add_child(t)
+	var lagen: PackedInt32Array = t._material.get_shader_parameter(&"relief_lagen")
+	_pruefe(lagen[5] == 5 and lagen[8] == -1, "Mitgelieferte Boeden nutzen es sofort")
+	var bild := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	bild.fill_rect(Rect2i(0, 0, 32, 64), Color.WHITE)
+	var typ := TerrainBodenTyp.new()
+	typ.textur = ImageTexture.create_from_image(bild)
+	a.setze_eigenen(9, typ)
+	lagen = t._material.get_shader_parameter(&"relief_lagen")
+	var ebenen: Texture2DArray = t._material.get_shader_parameter(&"relief")
+	_pruefe(lagen[9] == 8 and ebenen.get_layers() == 9, "Eine eigene Textur bekommt ihre eigene Lage")
+	a.setze(9, &"relief", 0.0)
+	a.setze(3, &"relief", 2.0)
+	lagen = t._material.get_shader_parameter(&"relief_lagen")
+	var tiefen: PackedFloat32Array = t._material.get_shader_parameter(&"relief_tiefen")
+	_pruefe(lagen[9] == -1 and is_equal_approx(tiefen[3], TerrainWelt.BODEN_TIEFEN[3] * 2.0), "Staerke je Boden einstellbar, 0 ist glatt")
+	t.parallax = false
+	_pruefe(t._material.get_shader_parameter(&"parallax_weite") == 0.0 and t._material.get_shader_parameter(&"relief") != null, "Parallax einzeln abschaltbar")
+	t.relief = false
+	_pruefe(t._material.get_shader_parameter(&"relief_lagen")[5] == -1, "Relief ganz abschaltbar")
+	a.setze(5, &"textursatz", { textur = typ.textur, normalbild = typ.textur, hoehenbild = null })
+	_pruefe(a.lies(5, &"textur") == typ.textur and a.lies(5, &"normalbild") == typ.textur, "Textur und Normal Map lassen sich zusammen setzen")
+	t.free()
+	for name_: String in ["1_moos", "2_risse", "3_laub", "6_fussspuren"]:
+		if _aufkleber_typ(name_).normalbilder.size() != _aufkleber_typ(name_).bilder.size():
+			_pruefe(false, "Normal Maps fuer Aufkleber " + name_)
+	_pruefe(_aufkleber_typ("5_pfuetze").normalbilder.is_empty(), "Aufkleber haben Normal Maps, die Pfuetze bleibt glatt")

@@ -397,6 +397,8 @@ func _eigene_boeden() -> Dictionary:
 ## Kleines Vorschaubild: die eigene Textur oder die Farbe des Bodens.
 func _boden_bild(i: int, groesse: int) -> Texture2D:
 	var t: Texture2D = _lies_boden(i, &"textur")
+	if t == null and i < TerrainAussehen.FEST:
+		t = TerrainWelt.BODEN_TEXTUREN[i]
 	# Kopie: get_image() kann im Editor Godots eigenen Zwischenspeicher liefern.
 	var bild: Image = t.get_image().duplicate() if t and t.get_image() else null
 	if bild and (not bild.is_compressed() or bild.decompress() == OK):
@@ -444,14 +446,33 @@ func _zeige_boden(i: int) -> void:
 	k.size_flags_horizontal = SIZE_EXPAND_FILL
 	k.tooltip_text = "Andere Textur wählen. Sie gilt auch für alles, was schon damit gemalt ist."
 	k.pressed.connect(func() -> void:
-		_waehle_textur("Textur wählen (nahtlos kachelbar)", func(neue: Texture2D) -> void: boden_gewuenscht.emit(i, &"textur", neue)))
+		_waehle_textur("Textur wählen (nahtlos kachelbar)", func(neue: Texture2D) -> void:
+			var satz := _finde_begleiter(neue.resource_path)
+			satz.textur = neue
+			boden_gewuenscht.emit(i, &"textursatz", satz)))
 	kasten.add_child(k)
 	if t and not eigen:
-		kasten.add_child(_kleiner_knopf("Remove", "Zurück zum eingebauten Aussehen", func() -> void: boden_gewuenscht.emit(i, &"textur", null)))
+		kasten.add_child(_kleiner_knopf("Remove", "Zurück zum eingebauten Aussehen", func() -> void: boden_gewuenscht.emit(i, &"textursatz", { textur = null, normalbild = null, hoehenbild = null })))
 	_optionen.add_child(_zeile("Textur", kasten))
 	if t:
 		var s := _regler("Kachel", 0.5, 16.0, 0.1, _lies_boden(i, &"groesse"), "m", func(w: float) -> void: boden_gewuenscht.emit(i, &"groesse", w), true)
 		s.tooltip_text = "So viele Meter deckt die Textur einmal ab."
+		for art: Array in [["Normal", &"normalbild", "Normal Map im OpenGL-Format, für Licht und Schatten auf der Oberfläche."], ["Höhe", &"hoehenbild", "Höhenkarte für den Parallax-Effekt, hell ist oben."]]:
+			var da: Texture2D = _lies_boden(i, art[1])
+			var reihe := HBoxContainer.new()
+			var b := Button.new()
+			b.text = da.resource_path.get_file() if da else "automatisch"
+			b.clip_text = true
+			b.size_flags_horizontal = SIZE_EXPAND_FILL
+			b.tooltip_text = art[2] + "\nAutomatisch: wird aus der Textur berechnet."
+			b.pressed.connect(func() -> void:
+				_waehle_textur("%s wählen" % art[0], func(neue: Texture2D) -> void: boden_gewuenscht.emit(i, art[1], neue)))
+			reihe.add_child(b)
+			if da:
+				reihe.add_child(_kleiner_knopf("Remove", "Wieder automatisch berechnen", func() -> void: boden_gewuenscht.emit(i, art[1], null)))
+			_optionen.add_child(_zeile(art[0], reihe))
+	if t or not eigen:
+		_regler("Relief", 0.0, 3.0, 0.05, _lies_boden(i, &"relief"), "×", func(w: float) -> void: boden_gewuenscht.emit(i, &"relief", w)).tooltip_text = "Stärke von Normal Map und Parallax. 0 lässt den Boden glatt."
 	if eigen:
 		_haken("Ausgefranster Rand", "An für Erde, Schotter oder Laub. Aus für Platten, Holz oder Asphalt.", _lies_boden(i, &"lose"), func(w: bool) -> void: boden_gewuenscht.emit(i, &"lose", w))
 		_haken("Randstein", "Heller Streifen am Rand wie bei Asphalt.", _lies_boden(i, &"randstein"), func(w: bool) -> void: boden_gewuenscht.emit(i, &"randstein", w))
@@ -467,10 +488,31 @@ func _waehle_textur(titel: String, danach: Callable) -> void:
 		func(pfade: PackedStringArray) -> void: _nimm_textur(pfade[0], danach))
 
 
+## Sucht neben "stein_color.jpg" nach "stein_normal.jpg" und "stein_height.jpg".
+func _finde_begleiter(pfad: String) -> Dictionary:
+	var satz := { normalbild = null, hoehenbild = null }
+	var stamm := pfad.get_file().get_basename()
+	for endung: String in ["_basecolor", "_albedo", "_diffuse", "_color", "_diff", "_col"]:
+		if stamm.to_lower().ends_with(endung):
+			stamm = stamm.left(-endung.length())
+			break
+	var gesucht := { normalbild = ["_normal", "_normal_gl", "_nor_gl", "_nor", "_nrm"], hoehenbild = ["_height", "_disp", "_displacement", "_bump"] }
+	for datei in ResourceLoader.list_directory(pfad.get_base_dir()):
+		var name_ := datei.get_basename()
+		for was: String in gesucht:
+			for endung: String in gesucht[was]:
+				if satz[was] == null and name_.nocasecmp_to(stamm + endung) == 0:
+					satz[was] = load(pfad.get_base_dir().path_join(datei)) as Texture2D
+	return satz
+
+
 func _erstelle_boden(textur: Texture2D) -> void:
 	var t := TerrainBodenTyp.new()
 	t.name = textur.resource_path.get_file().get_basename().capitalize()
 	t.textur = textur
+	var satz := _finde_begleiter(textur.resource_path)
+	t.normalbild = satz.normalbild
+	t.hoehenbild = satz.hoehenbild
 	var a := _aussehen()
 	var platz := a.freier_platz() if a else TerrainAussehen.FEST
 	if werkzeug == W.STRASSE:

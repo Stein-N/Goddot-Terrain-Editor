@@ -5,11 +5,11 @@
 [sub_resource type="BoxShape3D" id="BoxShape3D_ajkyi"]
 size = Vector3(1, 4.1, 0.84)
 
-[node name="MauerStadt" type="StaticBody3D" unique_id=767993148]
+[node name="MauerStadt" type="StaticBody3D" unique_id=882960566]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=6277732]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1185145853]
 mesh = ExtResource("1_pa1ca")
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=87285473]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=2086178475]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
 shape = SubResource("BoxShape3D_ajkyi")

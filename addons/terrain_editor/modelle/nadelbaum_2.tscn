@@ -6,11 +6,11 @@
 height = 2.4
 radius = 0.32
 
-[node name="Nadelbaum2" type="StaticBody3D" unique_id=1080692373]
+[node name="Nadelbaum2" type="StaticBody3D" unique_id=1754715220]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=1467498151]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1774427682]
 mesh = ExtResource("1_ep4b3")
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=346413993]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=1308369627]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
 shape = SubResource("CylinderShape3D_575hd")

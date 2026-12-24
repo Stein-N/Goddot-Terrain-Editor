@@ -4,6 +4,10 @@ extends SceneTree
 
 const ZIEL := "res://addons/terrain_editor/aufkleber/"
 const N := 256
+const Relief := preload("res://addons/terrain_editor/terrain_relief.gd")
+
+## Hoehe in Bildpunkten, negativ drueckt ein.
+const RELIEF := { "1_moos": 5.0, "2_risse": -5.0, "3_laub": 4.0, "6_fussspuren": -4.0 }
 
 var _r := FastNoiseLite.new()
 var _z := RandomNumberGenerator.new()
@@ -46,6 +50,21 @@ func _typ(datei: String, name_: String, bilder: Array[Image], groesse: float, ab
 			printerr("FEHLER: %s ist leer" % pfad)
 		texturen.append(load(pfad))
 	t.bilder = texturen
+	if RELIEF.has(datei):
+		var karten: Array[Texture2D] = []
+		for i in bilder.size():
+			var h := PackedFloat32Array()
+			h.resize(N * N)
+			for k in N * N:
+				var c := bilder[i].get_pixel(k % N, k / N)
+				h[k] = c.a * (0.6 + c.get_luminance() * 0.8) * RELIEF[datei]
+			var p := PortableCompressedTexture2D.new()
+			p.keep_compressed_buffer = true
+			p.create_from_image(Relief.aus_hoehen(h, 1.0), PortableCompressedTexture2D.COMPRESSION_MODE_LOSSY, false, 0.9)
+			var pfad := "%s%s_%d_normal.res" % [ZIEL, datei.substr(2), i + 1]
+			ResourceSaver.save(p, pfad, ResourceSaver.FLAG_COMPRESS)
+			karten.append(load(pfad))
+		t.normalbilder = karten
 	ResourceSaver.save(t, ZIEL + datei + ".tres")
 	return load(ZIEL + datei + ".tres")
 

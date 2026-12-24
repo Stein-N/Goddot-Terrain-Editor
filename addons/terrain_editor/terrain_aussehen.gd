@@ -10,19 +10,20 @@ const FEST := 8 ## So viele Boeden sind eingebaut.
 const EIGENE_MAX := 8
 
 @export_group("Farben")
-@export var wiese := Color(0.36, 0.60, 0.22): set = _setze_wiese
-@export var erde := Color(0.55, 0.40, 0.25): set = _setze_erde
-@export var sand := Color(0.86, 0.76, 0.53): set = _setze_sand
-@export var fels := Color(0.50, 0.46, 0.41): set = _setze_fels
-@export var waldboden := Color(0.21, 0.36, 0.15): set = _setze_waldboden
-@export var pflaster := Color(0.66, 0.62, 0.56): set = _setze_pflaster
-@export var asphalt := Color(0.29, 0.28, 0.28): set = _setze_asphalt
-@export var kies := Color(0.63, 0.59, 0.51): set = _setze_kies
-@export var hohes_gras := Color(0.20, 0.50, 0.16): set = _setze_hohes_gras
-@export var wasser_flach := Color(0.36, 0.74, 0.80): set = _setze_wasser_flach
-@export var wasser_tief := Color(0.10, 0.36, 0.66): set = _setze_wasser_tief
+## Faerben die mitgelieferten Texturen um. Bei eigenen Texturen ohne Wirkung.
+@export var wiese := Color(0.47, 0.70, 0.30): set = _setze_wiese
+@export var erde := Color(0.77, 0.64, 0.47): set = _setze_erde
+@export var sand := Color(0.90, 0.82, 0.65): set = _setze_sand
+@export var fels := Color(0.54, 0.50, 0.45): set = _setze_fels
+@export var waldboden := Color(0.36, 0.39, 0.21): set = _setze_waldboden
+@export var pflaster := Color(0.72, 0.67, 0.56): set = _setze_pflaster
+@export var asphalt := Color(0.43, 0.43, 0.45): set = _setze_asphalt
+@export var kies := Color(0.63, 0.58, 0.49): set = _setze_kies
+@export var hohes_gras := Color(0.30, 0.56, 0.22): set = _setze_hohes_gras
+@export var wasser_flach := Color(0.42, 0.78, 0.90): set = _setze_wasser_flach
+@export var wasser_tief := Color(0.13, 0.47, 0.80): set = _setze_wasser_tief
 ## Ab etwa zehn Metern Tiefe.
-@export var wasser_tiefsee := Color(0.03, 0.15, 0.38): set = _setze_wasser_tiefsee
+@export var wasser_tiefsee := Color(0.05, 0.22, 0.50): set = _setze_wasser_tiefsee
 
 @export_group("Eigene Texturen")
 ## Reihenfolge: Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies.
@@ -30,6 +31,11 @@ const EIGENE_MAX := 8
 @export var texturen: Array[Texture2D] = [null, null, null, null, null, null, null, null]: set = _setze_texturen
 ## Kantenlaenge einer Texturkachel in Metern, in derselben Reihenfolge.
 @export var textur_groessen := PackedFloat32Array([2, 2, 2, 2, 2, 2, 2, 2]): set = _setze_textur_groessen
+## Normal Maps (OpenGL-Format) und Hoehenkarten zu den eigenen Texturen, in derselben Reihenfolge.
+@export var normalbilder: Array[Texture2D] = [null, null, null, null, null, null, null, null]: set = _setze_normalbilder
+@export var hoehenbilder: Array[Texture2D] = [null, null, null, null, null, null, null, null]: set = _setze_hoehenbilder
+## Staerke von Normal Map und Parallax je Boden, 0 bis 3. Gilt auch fuer die mitgelieferten Texturen.
+@export var reliefs := PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1]): set = _setze_reliefs
 ## Heller Rand an Pflaster und Asphalt.
 @export var randstein := true: set = _setze_randstein
 
@@ -41,6 +47,9 @@ const EIGENE_MAX := 8
 ## Ab dieser Steigung wird der Boden automatisch zu Fels. 90 schaltet das aus.
 @export_range(10.0, 90.0, 1.0, "suffix:°") var fels_ab_winkel := 45.0: set = _setze_winkel
 
+
+## Fertig berechnete Reliefs eigener Texturen, damit das Spiel beim Laden nicht rechnen muss: Boden -> [Kennung, Daten].
+@export_storage var reliefdaten := {}
 
 var geaendert := false ## true, solange Aenderungen aus der Werkzeugleiste nicht gespeichert sind.
 
@@ -65,9 +74,9 @@ func freier_platz() -> int:
 	return -1
 
 
-## Liest eine Eigenschaft eines Bodens: name, textur, groesse, farbe, lose, randstein.
+## Liest eine Eigenschaft eines Bodens: name, textur, normalbild, hoehenbild, relief, groesse, farbe, lose, randstein.
 func lies(boden: int, was: StringName) -> Variant:
-	if boden >= FEST:
+	if boden >= FEST and was != &"textursatz":
 		var typ := eigener(boden)
 		return typ.get(was) if typ else null
 	match was:
@@ -75,6 +84,10 @@ func lies(boden: int, was: StringName) -> Variant:
 		&"textur": return texturen[boden] if boden < texturen.size() else null
 		&"groesse": return textur_groessen[boden] if boden < textur_groessen.size() else 2.0
 		&"farbe": return farben()[boden]
+		&"textursatz": return { textur = lies(boden, &"textur"), normalbild = lies(boden, &"normalbild"), hoehenbild = lies(boden, &"hoehenbild") }
+		&"normalbild": return normalbilder[boden] if boden < normalbilder.size() else null
+		&"hoehenbild": return hoehenbilder[boden] if boden < hoehenbilder.size() else null
+		&"relief": return reliefs[boden] if boden < reliefs.size() else 1.0
 		&"lose": return boden < 5 or boden == 7
 		&"randstein": return randstein and boden in [5, 6]
 	return null
@@ -82,6 +95,10 @@ func lies(boden: int, was: StringName) -> Variant:
 
 func setze(boden: int, was: StringName, wert: Variant) -> void:
 	geaendert = true
+	if was == &"textursatz":
+		for teil: StringName in wert:
+			setze(boden, teil, wert[teil])
+		return
 	if boden >= FEST:
 		if eigener(boden):
 			eigener(boden).set(was, wert)
@@ -99,6 +116,20 @@ func setze(boden: int, was: StringName, wert: Variant) -> void:
 				liste.append(2.0)
 			liste[boden] = wert
 			textur_groessen = liste
+		&"normalbild", &"hoehenbild":
+			var liste := (normalbilder if was == &"normalbild" else hoehenbilder).duplicate()
+			liste.resize(FEST)
+			liste[boden] = wert
+			if was == &"normalbild":
+				normalbilder = liste
+			else:
+				hoehenbilder = liste
+		&"relief":
+			var liste := reliefs.duplicate()
+			while liste.size() < FEST:
+				liste.append(1.0)
+			liste[boden] = wert
+			reliefs = liste
 		&"randstein":
 			randstein = wert
 
@@ -130,6 +161,9 @@ func _setze_wasser_flach(w: Color) -> void: wasser_flach = w; emit_changed()
 func _setze_wasser_tiefsee(w: Color) -> void: wasser_tiefsee = w; emit_changed()
 func _setze_wasser_tief(w: Color) -> void: wasser_tief = w; emit_changed()
 func _setze_texturen(w: Array[Texture2D]) -> void: texturen = w; emit_changed()
+func _setze_normalbilder(w: Array[Texture2D]) -> void: normalbilder = w; emit_changed()
+func _setze_hoehenbilder(w: Array[Texture2D]) -> void: hoehenbilder = w; emit_changed()
+func _setze_reliefs(w: PackedFloat32Array) -> void: reliefs = w; emit_changed()
 func _setze_textur_groessen(w: PackedFloat32Array) -> void: textur_groessen = w; emit_changed()
 func _setze_eigene(w: Array[TerrainBodenTyp]) -> void:
 	for typ in eigene:

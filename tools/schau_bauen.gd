@@ -285,6 +285,9 @@ func _baue_aussehen() -> TerrainAussehen:
 	holz.textur = _speichere_textur("holzweg", _male_bretter())
 	var a := TerrainAussehen.new()
 	a.setze_eigenen(8, holz)
+	TerrainWelt.merke_relief = true
+	TerrainWelt._relief_von([8, holz.textur, null, null], a)
+	TerrainWelt.merke_relief = false
 	ResourceSaver.save(a, "res://beispiel/schau_aussehen.tres")
 	return load("res://beispiel/schau_aussehen.tres")
 

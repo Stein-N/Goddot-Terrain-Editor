@@ -11,7 +11,14 @@ uniform sampler2D boden_d : filter_linear, repeat_disable, hint_default_transpar
 uniform sampler2D toenung : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D rauschen : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D texturen[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec3 farben[16] : source_color;
+uniform vec3 farben[16] : source_color; // Mittlere Farbe je Boden.
+uniform vec3 faktoren[16]; // Zieht die mitgelieferten Texturen auf die eingestellte Farbe.
+// Relief: Rot und Gruen sind die Neigung, Blau die Hoehe. Lage -1 heisst glatt.
+uniform sampler2DArray relief : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform int relief_lagen[16];
+uniform float relief_tiefen[16]; // In Metern.
+uniform float relief_staerken[16];
+uniform float parallax_weite = 0.0; // 0 schaltet den Parallax-Effekt aus.
 uniform bool mit_textur[16];
 uniform float textur_groessen[16];
 uniform bool mit_randstein[16];
@@ -62,21 +69,42 @@ void vertex() {
 	}
 }
 
-float zufall(vec2 p) {
-	return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+vec4 lies_textur(int i, vec2 uv, vec2 dx, vec2 dy) {
+	// Texturfelder duerfen nur mit festem Index gelesen werden.
+	switch (i) {
+		case 0: return textureGrad(texturen[0], uv, dx, dy);
+		case 1: return textureGrad(texturen[1], uv, dx, dy);
+		case 2: return textureGrad(texturen[2], uv, dx, dy);
+		case 3: return textureGrad(texturen[3], uv, dx, dy);
+		case 4: return textureGrad(texturen[4], uv, dx, dy);
+		case 5: return textureGrad(texturen[5], uv, dx, dy);
+		case 6: return textureGrad(texturen[6], uv, dx, dy);
+		case 7: return textureGrad(texturen[7], uv, dx, dy);
+		case 8: return textureGrad(texturen[8], uv, dx, dy);
+		case 9: return textureGrad(texturen[9], uv, dx, dy);
+		case 10: return textureGrad(texturen[10], uv, dx, dy);
+		case 11: return textureGrad(texturen[11], uv, dx, dy);
+		case 12: return textureGrad(texturen[12], uv, dx, dy);
+		case 13: return textureGrad(texturen[13], uv, dx, dy);
+		case 14: return textureGrad(texturen[14], uv, dx, dy);
+		default: return textureGrad(texturen[15], uv, dx, dy);
+	}
 }
 
-// Versetzte Steine. x: 1 auf dem Stein, 0 in der Fuge; y: Helligkeit des Steins.
-vec2 steine(vec2 p, vec2 mass, float fuge) {
-	p /= mass;
-	p.x += 0.5 * mod(floor(p.y), 2.0);
-	vec2 stein = floor(p);
-	vec2 rand = (0.5 - abs(fract(p) - 0.5)) * mass;
-	float weich = max(fwidth(p.x) * mass.x, 0.004);
-	float auf = smoothstep(fuge - weich, fuge + weich, min(rand.x, rand.y));
-	// In der Ferne zum Mittelwert ueberblenden, sonst flimmert es.
-	float fern = smoothstep(0.05, 0.25, weich);
-	return vec2(mix(auf, 0.8, fern), mix(zufall(stein), 0.5, fern));
+// Sucht entlang des Blicks die Stelle, an der er auf das Relief trifft. "weg" ist der Versatz bei voller Tiefe.
+vec2 verschiebe(int lage, vec2 uv, vec2 weg, vec2 dx, vec2 dy) {
+	const int SCHRITTE = 14;
+	float schritt = 1.0 / float(SCHRITTE);
+	float t = 0.0;
+	float tief = 1.0 - textureGrad(relief, vec3(uv, float(lage)), dx, dy).b;
+	float davor = tief;
+	for (int k = 0; k < SCHRITTE && t < tief; k++) {
+		davor = tief - t;
+		t += schritt;
+		tief = 1.0 - textureGrad(relief, vec3(uv - weg * t, float(lage)), dx, dy).b;
+	}
+	float danach = t - tief;
+	return uv - weg * (t - schritt * clamp(danach / max(danach + davor, 0.0001), 0.0, 1.0) * step(0.0001, t));
 }
 
 void fragment() {
@@ -123,6 +151,12 @@ void fragment() {
 	for (int i = 8; i < 16; i++) {
 		hoch[i] = lose[i] ? 1.0 - fein : 0.5;
 	}
+	for (int i = 0; i < 16; i++) {
+		if (w[i] > 0.02 && relief_lagen[i] >= 0 && textur_groessen[i] > 0.0) {
+			// Mit echtem Relief waechst Gras aus den Fugen, bevor es die Steine bedeckt.
+			hoch[i] = mix(hoch[i], texture(relief, vec3(weltort / textur_groessen[i], float(relief_lagen[i]))).b, 0.7);
+		}
+	}
 	float groesster = 0.0;
 	for (int i = 0; i < 16; i++) {
 		hoch[i] = w[i] > 0.0 ? w[i] + (hoch[i] - 0.5) * 0.35 * min(w[i] * 4.0, 1.0) : 0.0;
@@ -139,65 +173,71 @@ void fragment() {
 	float rau = 0.0;
 	vec2 dx = dFdx(ort);
 	vec2 dy = dFdy(ort);
-	vec2 pflaster = steine(weltort, vec2(0.56, 0.28), 0.014);
-	// Fels von der Seite betrachten, damit das Muster an Klippen nicht verzerrt.
-	float schichten = texture(rauschen, vec2((weltort.x + weltort.y) * 0.05, hoehe * 0.22)).r;
-	// Von oben gesehen gibt es keine Schichten, nur Flecken.
-	schichten = mix(schichten, texture(rauschen, weltort * 0.09).r, smoothstep(0.75, 0.95, n.y));
-	float brocken = texture(rauschen, vec2((weltort.x - weltort.y) * 0.19, hoehe * 0.31)).r;
+	// Fels wird aus drei Richtungen aufgetragen, damit er an Klippen nicht verzerrt.
+	vec3 seiten = pow(abs(n), vec3(4.0));
+	if (flaeche < 0.6) {
+		seiten = pow(abs(normalize(cross(dFdx(stelle), dFdy(stelle)))), vec3(4.0));
+	}
+	seiten /= seiten.x + seiten.y + seiten.z;
+	vec3 ddx = dFdx(vec3(ort.x, hoehe, ort.y));
+	vec3 ddy = dFdy(vec3(ort.x, hoehe, ort.y));
+
+	// Blickrichtung zur Kamera im Raum der Karte.
+	vec3 blick = transpose(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	float entfernung = length(blick);
+	blick /= max(entfernung, 0.001);
+	float nah = parallax_weite > 0.0 ? 1.0 - smoothstep(0.6, 1.0, entfernung / parallax_weite) : 0.0;
+	vec3 beule = vec3(0.0);
 
 	for (int i = 0; i < 16; i++) {
 		if (w[i] <= 0.0) {
 			continue;
 		}
 		vec3 f = farben[i];
-		float r = 0.95;
-		if (i == 0) {
-			f *= mix(0.82, 1.14, smoothstep(0.3, 0.7, grob)) * mix(0.88, 1.10, fein);
-			f = mix(f, f * vec3(1.18, 1.06, 0.75), smoothstep(0.55, 0.75, mittel) * 0.5);
-		} else if (i == 1) {
-			f *= mix(0.80, 1.16, mittel) * mix(0.90, 1.08, fein);
-		} else if (i == 2) {
-			f *= mix(0.94, 1.05, mittel) * mix(0.96, 1.04, fein);
-		} else if (i == 3) {
-			f *= mix(0.62, 1.22, smoothstep(0.25, 0.75, schichten)) * mix(0.82, 1.14, brocken);
-		} else if (i == 4) {
-			f *= mix(0.75, 1.2, mittel) * mix(0.8, 1.15, fein);
-		} else if (i == 5) {
-			f *= mix(0.86, 1.10, pflaster.y) * mix(0.55, 1.0, pflaster.x) * mix(0.95, 1.05, fein);
-			r = 0.85;
-		} else if (i == 6) {
-			f *= mix(0.92, 1.08, fein) * mix(0.94, 1.06, mittel);
-			r = 0.88;
-		} else if (i == 7) {
-			f *= mix(0.68, 1.28, smoothstep(0.35, 0.65, fein));
-		}
+		float r = i >= 5 && i <= 6 ? 0.86 : 0.95;
 		if (mit_textur[i]) {
-			vec2 tuv = weltort / textur_groessen[i];
-			vec2 tx = dx / textur_groessen[i];
-			vec2 ty = dy / textur_groessen[i];
-			// Texturfelder duerfen nur mit festem Index gelesen werden.
-			vec3 t = vec3(1.0);
-			switch (i) {
-				case 0: t = textureGrad(texturen[0], tuv, tx, ty).rgb; break;
-				case 1: t = textureGrad(texturen[1], tuv, tx, ty).rgb; break;
-				case 2: t = textureGrad(texturen[2], tuv, tx, ty).rgb; break;
-				case 3: t = textureGrad(texturen[3], tuv, tx, ty).rgb; break;
-				case 4: t = textureGrad(texturen[4], tuv, tx, ty).rgb; break;
-				case 5: t = textureGrad(texturen[5], tuv, tx, ty).rgb; break;
-				case 6: t = textureGrad(texturen[6], tuv, tx, ty).rgb; break;
-				case 7: t = textureGrad(texturen[7], tuv, tx, ty).rgb; break;
-				case 8: t = textureGrad(texturen[8], tuv, tx, ty).rgb; break;
-				case 9: t = textureGrad(texturen[9], tuv, tx, ty).rgb; break;
-				case 10: t = textureGrad(texturen[10], tuv, tx, ty).rgb; break;
-				case 11: t = textureGrad(texturen[11], tuv, tx, ty).rgb; break;
-				case 12: t = textureGrad(texturen[12], tuv, tx, ty).rgb; break;
-				case 13: t = textureGrad(texturen[13], tuv, tx, ty).rgb; break;
-				case 14: t = textureGrad(texturen[14], tuv, tx, ty).rgb; break;
-				default: t = textureGrad(texturen[15], tuv, tx, ty).rgb; break;
+			float g = textur_groessen[i];
+			int lage = relief_lagen[i];
+			vec2 uv_oben = weltort / g;
+			vec2 uv_x = vec2(weltort.y, -hoehe) / g;
+			vec2 uv_z = vec2(weltort.x, -hoehe) / g;
+			bool rundum = i == 3 && seiten.y < 0.98;
+			if (lage >= 0 && nah > 0.01) {
+				float tiefe = relief_tiefen[i] * nah / g;
+				// Bei flachem Blick begrenzen, sonst verschmiert der Effekt.
+				if (!rundum || seiten.y > 0.5) {
+					uv_oben = verschiebe(lage, uv_oben, blick.xz / max(abs(blick.y), 0.28) * tiefe, dx / g, dy / g);
+				} else if (seiten.x > seiten.z) {
+					uv_x = verschiebe(lage, uv_x, vec2(blick.z, -blick.y) / max(abs(blick.x), 0.28) * tiefe, ddx.zy * vec2(1.0, -1.0) / g, ddy.zy * vec2(1.0, -1.0) / g);
+				} else {
+					uv_z = verschiebe(lage, uv_z, vec2(blick.x, -blick.y) / max(abs(blick.z), 0.28) * tiefe, ddx.xy * vec2(1.0, -1.0) / g, ddy.xy * vec2(1.0, -1.0) / g);
+				}
 			}
-			f = t;
+			vec3 neigung = vec3(0.0);
+			if (rundum) {
+				f = lies_textur(3, uv_oben, dx / g, dy / g).rgb * seiten.y
+						+ lies_textur(3, uv_x, ddx.zy / g, ddy.zy / g).rgb * seiten.x
+						+ lies_textur(3, uv_z, ddx.xy / g, ddy.xy / g).rgb * seiten.z;
+				if (lage >= 0) {
+					vec2 o = textureGrad(relief, vec3(uv_oben, float(lage)), dx / g, dy / g).rg * 2.0 - 1.0;
+					vec2 x = textureGrad(relief, vec3(uv_x, float(lage)), ddx.zy / g, ddy.zy / g).rg * 2.0 - 1.0;
+					vec2 z = textureGrad(relief, vec3(uv_z, float(lage)), ddx.xy / g, ddy.xy / g).rg * 2.0 - 1.0;
+					neigung = vec3(o.x, 0.0, -o.y) * seiten.y + vec3(0.0, x.y, x.x) * seiten.x + vec3(z.x, z.y, 0.0) * seiten.z;
+				}
+			} else {
+				f = lies_textur(i, uv_oben, dx / g, dy / g).rgb;
+				if (lage >= 0) {
+					vec2 o = textureGrad(relief, vec3(uv_oben, float(lage)), dx / g, dy / g).rg * 2.0 - 1.0;
+					neigung = vec3(o.x, 0.0, -o.y);
+				}
+			}
+			beule += neigung * relief_staerken[i] * w[i];
+			f *= faktoren[i];
+		} else {
+			f *= mix(0.85, 1.14, mittel) * mix(0.92, 1.07, fein);
 		}
+		// Weite Helligkeitsflecken, damit sich die Kacheln nicht sichtbar wiederholen.
+		f *= mix(0.90, 1.09, smoothstep(0.3, 0.7, grob));
 		farbe += f * w[i];
 		grundfarbe += farben[i] * w[i];
 		rau += r * w[i];
@@ -207,7 +247,7 @@ void fragment() {
 
 	// Randstein, ab Werk an Pflaster und Asphalt.
 	float stein = smoothstep(0.49, 0.52, weg) * (1.0 - smoothstep(0.64, 0.67, weg)) * (1.0 - steil);
-	farbe = mix(farbe, vec3(0.34, 0.33, 0.30) * mix(0.85, 1.1, fein), stein);
+	farbe = mix(farbe, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fein), stein);
 
 	// Farbtoenung: Der Ton wechselt, das Muster des Bodens bleibt.
 	vec4 ton = texture(toenung, uv);
@@ -235,6 +275,9 @@ void fragment() {
 		EMISSION = pinsel_farbe * ring * 0.6;
 	}
 
+	// Randsteine sind glatt.
+	vec3 gebeult = normalize(n + beule / summe * (1.0 - stein));
+	NORMAL = normalize((VIEW_MATRIX * vec4(mat3(MODEL_MATRIX) * gebeult, 0.0)).xyz);
 	ALBEDO = farbe;
 	ROUGHNESS = rau;
 	SPECULAR = 0.25;

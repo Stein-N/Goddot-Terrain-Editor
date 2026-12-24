@@ -4,7 +4,8 @@ extends SceneTree
 
 const ZIEL := "res://addons/terrain_editor/modelle/"
 const TYPEN := "res://addons/terrain_editor/objekte/"
-const HOLZ := Color(0.42, 0.29, 0.19)
+const HOLZ := Color(0.50, 0.34, 0.24)
+const WEISS := Color(0.93, 0.92, 0.88)
 
 var _st: SurfaceTool
 var _rauschen := FastNoiseLite.new()
@@ -21,22 +22,22 @@ func _init() -> void:
 	_material = load(ZIEL + "material.tres")
 
 	_beginne()
-	_heckenkoerper(Color(0.22, 0.45, 0.17))
+	_heckenkoerper(Color(0.36, 0.58, 0.26))
 	var hecke := _speichere("hecke", _box_form(Vector3(2.0, 1.2, 0.86)), Vector3(0, 0.6, 0))
 
 	_beginne()
 	for x: float in [-0.7, 0.7]:
-		_quader(Vector3(x, 0.5, 0), Vector3(0.14, 1.0, 0.14), HOLZ)
-		_quader(Vector3(x, 1.02, 0), Vector3(0.19, 0.06, 0.19), HOLZ.lightened(0.12))
+		_quader(Vector3(x, 0.5, 0), Vector3(0.14, 1.0, 0.14), WEISS)
+		_quader(Vector3(x, 1.02, 0), Vector3(0.19, 0.06, 0.19), WEISS)
 	for y: float in [0.38, 0.74]:
-		_quader(Vector3(0, y, 0), Vector3(2.0, 0.13, 0.07), HOLZ.lightened(0.22))
+		_quader(Vector3(0, y, 0), Vector3(2.0, 0.13, 0.07), WEISS.darkened(0.04))
 	var zaun := _speichere("zaun", _box_form(Vector3(2.0, 1.05, 0.16)), Vector3(0, 0.525, 0))
 
 	var laub: Array[PackedScene] = []
 	for v in 2:
 		_beginne()
 		_stamm(0.17, 0.12, 1.9)
-		var g := Color(0.27, 0.53, 0.19) if v == 0 else Color(0.33, 0.57, 0.20)
+		var g := Color(0.42, 0.66, 0.31) if v == 0 else Color(0.47, 0.69, 0.33)
 		_kugel(Vector3(0, 2.75, 0), 1.18, g, v * 10)
 		for i in 4:
 			var w := i * TAU / 4.0 + v * 0.7
@@ -51,13 +52,13 @@ func _init() -> void:
 		var breit := 1.15 if v == 0 else 1.25
 		for i in 5:
 			var t := i / 5.0
-			_kegel(0.55 + t * (hoch - 1.2), breit * (1.0 - t * 0.78), hoch * 0.36 * (1.0 - t * 0.35), Color(0.13, 0.36, 0.21).lightened(t * 0.10 + v * 0.03), v * 7 + i)
+			_kegel(0.55 + t * (hoch - 1.2), breit * (1.0 - t * 0.78), hoch * 0.36 * (1.0 - t * 0.35), Color(0.09, 0.42, 0.33).lerp(Color(0.24, 0.62, 0.44), t * 0.8 + v * 0.1), v * 7 + i)
 		nadel.append(_speichere("nadelbaum_%d" % (v + 1), _stamm_form(0.32, 2.4), Vector3(0, 1.2, 0)))
 
 	_beginne()
 	for i in 3:
 		var w := i * TAU / 3.0
-		_kugel(Vector3(cos(w) * 0.26, 0.36 + i * 0.05, sin(w) * 0.26), 0.44, Color(0.26, 0.49, 0.18), 40 + i)
+		_kugel(Vector3(cos(w) * 0.26, 0.36 + i * 0.05, sin(w) * 0.26), 0.44, Color(0.40, 0.62, 0.29), 40 + i)
 	var busch := _speichere("busch", _stamm_form(0.5, 0.9), Vector3(0, 0.45, 0))
 
 	_beginne()
@@ -247,22 +248,25 @@ func _steinreihe(fugen: Array[float], y: float, hoch: float, dick: float, farbe:
 		var von := grenzen[i] + fuge * 0.5
 		var bis := grenzen[i + 1] - fuge * 0.5
 		var tief := dick + zufall.randf_range(-streuung, streuung)
-		_quader(Vector3((von + bis) * 0.5, y + hoch * 0.5, 0), Vector3(bis - von, hoch - fuge, tief), farbe.lightened(zufall.randf() * 0.14).darkened(zufall.randf() * 0.14))
+		# Jeder Stein bekommt einen eigenen Ton, mal waermer, mal kuehler.
+		var ton := farbe.lightened(zufall.randf() * 0.16).darkened(zufall.randf() * 0.20)
+		ton = ton.lerp([Color(0.62, 0.50, 0.38), Color(0.52, 0.52, 0.54)][zufall.randi() % 2], zufall.randf() * 0.22)
+		_quader(Vector3((von + bis) * 0.5, y + hoch * 0.5, 0), Vector3(bis - von, hoch - fuge, tief), ton)
 
 
 func _steinmauer(saat: int) -> PackedScene:
 	var zufall := RandomNumberGenerator.new()
 	zufall.seed = saat
 	_beginne()
-	_quader(Vector3(0, 0.35, 0), Vector3(1.0, 1.0, 0.30), Color(0.34, 0.32, 0.30))
+	_quader(Vector3(0, 0.35, 0), Vector3(1.0, 1.0, 0.30), Color(0.45, 0.38, 0.29))
 	var y := -0.15
 	for hoch: float in [0.27, 0.22, 0.24, 0.19]:
 		var mitte := zufall.randf_range(-0.12, 0.12)
 		var fugen: Array[float] = []
 		fugen.assign([mitte] if zufall.randf() < 0.4 else [mitte - 0.2, mitte + 0.16])
-		_steinreihe(fugen, y, hoch, 0.42, Color(0.58, 0.55, 0.50), zufall, 0.035)
+		_steinreihe(fugen, y, hoch, 0.42, Color(0.72, 0.65, 0.53), zufall, 0.035)
 		y += hoch
-	_steinreihe([zufall.randf_range(-0.1, 0.1)], y, 0.13, 0.52, Color(0.66, 0.63, 0.57), zufall, 0.02)
+	_steinreihe([zufall.randf_range(-0.1, 0.1)], y, 0.13, 0.52, Color(0.83, 0.77, 0.64), zufall, 0.02)
 	return _speichere("mauer_stein_%d" % saat, _box_form(Vector3(1.0, 1.05, 0.46)), Vector3(0, 0.375, 0))
 
 
@@ -270,13 +274,13 @@ func _ziegelmauer() -> PackedScene:
 	var zufall := RandomNumberGenerator.new()
 	zufall.seed = 7
 	_beginne()
-	_quader(Vector3(0, 0.70, 0), Vector3(1.0, 1.7, 0.25), Color(0.62, 0.58, 0.52))
-	var ziegel := Color(0.62, 0.29, 0.22)
+	_quader(Vector3(0, 0.70, 0), Vector3(1.0, 1.7, 0.25), Color(0.60, 0.52, 0.44))
+	var ziegel := Color(0.63, 0.29, 0.25)
 	for i in 14:
 		var fugen: Array[float] = []
 		fugen.assign([-0.25, 0.0, 0.25] if i % 2 == 0 else [-0.375, -0.125, 0.125, 0.375])
 		_steinreihe(fugen, -0.15 + i * 0.118, 0.118, 0.28, ziegel, zufall, 0.004, 0.016)
-	_steinreihe([0.0], 1.50, 0.09, 0.40, Color(0.70, 0.67, 0.61), zufall, 0.0)
+	_steinreihe([0.0], 1.50, 0.09, 0.40, Color(0.80, 0.74, 0.61), zufall, 0.0)
 	return _speichere("mauer_ziegel", _box_form(Vector3(1.0, 1.75, 0.32)), Vector3(0, 0.72, 0))
 
 
@@ -284,7 +288,7 @@ func _stadtmauer() -> PackedScene:
 	var zufall := RandomNumberGenerator.new()
 	zufall.seed = 12
 	_beginne()
-	var stein := Color(0.60, 0.58, 0.55)
+	var stein := Color(0.62, 0.60, 0.57)
 	_quader(Vector3(0, 1.35, 0), Vector3(1.0, 3.5, 0.72), stein.darkened(0.45))
 	for i in 7:
 		var fugen: Array[float] = []
@@ -297,7 +301,7 @@ func _stadtmauer() -> PackedScene:
 
 
 func _baue_foliage() -> void:
-	var gruen := Color(0.40, 0.63, 0.24)
+	var gruen := Color(0.45, 0.70, 0.29)
 	_beginne()
 	for i in 6:
 		_halm(i * TAU / 6.0 + 0.3 * (i % 2), 0.05, 0.17 + 0.05 * (i % 3), 0.012, 0.05, gruen)
@@ -384,7 +388,7 @@ func _blume(fuss: Vector3, hoehe: float, farbe: Color) -> void:
 
 
 func _stein(mitte: Vector3, radius: float, saat: int) -> void:
-	_kugel(mitte, radius, Color(0.56, 0.54, 0.51), saat)
+	_kugel(mitte, radius, Color(0.62, 0.59, 0.54), saat)
 
 
 func _kegel(unten: float, radius: float, hoehe: float, farbe: Color, saat: int) -> void:

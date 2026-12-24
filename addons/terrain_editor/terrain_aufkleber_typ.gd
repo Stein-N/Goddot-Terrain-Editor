@@ -10,6 +10,8 @@ const MITGELIEFERT := "res://addons/terrain_editor/aufkleber"
 @export var name := "Neuer Aufkleber": set = _setze_name
 ## Bilder mit durchsichtigem Hintergrund.
 @export var bilder: Array[Texture2D] = []: set = _setze_bilder
+## Normal Maps zu den Bildern, in derselben Reihenfolge. Darf leer bleiben.
+@export var normalbilder: Array[Texture2D] = []: set = _setze_normalbilder
 ## Vorschlag fuer die Groesse, wenn der Typ gewaehlt wird.
 @export_range(0.1, 10.0, 0.05, "suffix:m") var groesse := 1.0: set = _setze_groesse
 ## So stark schwankt die Groesse nach oben und unten.
@@ -41,6 +43,7 @@ func gueltige_fassung() -> TerrainAufkleberTyp:
 
 func _setze_name(w: String) -> void: name = w; emit_changed()
 func _setze_bilder(w: Array[Texture2D]) -> void: bilder = w; emit_changed()
+func _setze_normalbilder(w: Array[Texture2D]) -> void: normalbilder = w; emit_changed()
 func _setze_groesse(w: float) -> void: groesse = w; emit_changed()
 func _setze_schwankung(w: float) -> void: groesse_schwankt = w; emit_changed()
 func _setze_deckkraft(w: float) -> void: deckkraft = w; emit_changed()

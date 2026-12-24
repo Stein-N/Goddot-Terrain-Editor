@@ -2,9 +2,9 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back;
 // Wasser: flach hell, tief dunkel, Schaum am Ufer. Die Tiefe steckt in UV.x, das Gefaelle in UV2.
 
-uniform vec3 farbe_flach : source_color = vec3(0.36, 0.74, 0.80);
-uniform vec3 farbe_tief : source_color = vec3(0.10, 0.36, 0.66);
-uniform vec3 farbe_tiefsee : source_color = vec3(0.03, 0.15, 0.38);
+uniform vec3 farbe_flach : source_color = vec3(0.42, 0.78, 0.90);
+uniform vec3 farbe_tief : source_color = vec3(0.13, 0.47, 0.80);
+uniform vec3 farbe_tiefsee : source_color = vec3(0.05, 0.22, 0.50);
 uniform sampler2D rauschen : filter_linear_mipmap, repeat_enable;
 
 varying vec2 ort;

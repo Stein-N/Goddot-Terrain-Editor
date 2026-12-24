@@ -3,8 +3,8 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled;
 // Wasserfall: Straehnen, die nach unten laufen, und Gischt am Fuss.
 // UV: Meter quer und Meter abwaerts. COLOR: r Deckkraft am Rand, g Schaum, b 1 auf der Gischtflaeche.
 
-uniform vec3 farbe_flach : source_color = vec3(0.36, 0.74, 0.80);
-uniform vec3 farbe_tief : source_color = vec3(0.10, 0.36, 0.66);
+uniform vec3 farbe_flach : source_color = vec3(0.42, 0.78, 0.90);
+uniform vec3 farbe_tief : source_color = vec3(0.13, 0.47, 0.80);
 uniform sampler2D rauschen : filter_linear_mipmap, repeat_enable;
 
 void fragment() {
