@@ -3,6 +3,7 @@ extends "res://tests/test_terrain.gd"
 ## Aufruf: godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd
 
 const LEER := TerrainDaten.KEIN_WASSER
+const Felsen := preload("res://addons/terrain_editor/terrain_felsen.gd")
 
 
 func _laufe() -> void:
@@ -10,6 +11,7 @@ func _laufe() -> void:
 	_pruefe_fluss()
 	_pruefe_faelle()
 	_pruefe_uebergang()
+	await _pruefe_felsen()
 	_pruefe_kante()
 	_pruefe_dateien()
 	await _pruefe_ufer_begehen()
@@ -450,4 +452,117 @@ func _pruefe_uebergang() -> void:
 	d.faelle = PackedFloat32Array()
 	t.aktualisiere(Rect2i(120, 120, 2, 2), TerrainDaten.Ebene.WASSER)
 	_pruefe(t._faelle.mesh == null and _stroemung(t, 0).all(func(w: Array) -> bool: return w[3] == 0.0), "Ohne Wasserfall fliesst alles wieder ruhig")
+	t.free()
+
+
+## Lagen aller Felsen am Wasserfall, zum Vergleichen gerundet.
+func _felslagen(t: TerrainWelt) -> Array:
+	var aus := []
+	for k in t._faelle.get_children():
+		if k is MultiMeshInstance3D and not k.is_queued_for_deletion():
+			for i in k.multimesh.instance_count:
+				aus.append((k.multimesh.get_instance_transform(i).origin as Vector3).snappedf(0.01))
+	aus.sort()
+	return aus
+
+
+func _pruefe_felsen() -> void:
+	print("Felsen am Wasserfall")
+	var offen := 0
+	var groesste := 0.0
+	for mesh in Felsen.formen():
+		# Dicht ist ein Mesh, wenn jede Kante genau zwei Dreiecken gehoert.
+		var kanten := {}
+		var f := mesh.get_faces()
+		for i in range(0, f.size(), 3):
+			for k in 3:
+				var a := f[i + k].snappedf(0.001)
+				var b := f[i + (k + 1) % 3].snappedf(0.001)
+				var kante := [a, b] if a < b else [b, a]
+				kanten[kante] = kanten.get(kante, 0) + 1
+		for zahl: int in kanten.values():
+			if zahl != 2:
+				offen += 1
+		groesste = maxf(groesste, mesh.get_aabb().get_longest_axis_size())
+	_pruefe(Felsen.formen().size() == Felsen.FORMEN and offen == 0 and groesste < 2.4, "%d Formen, alle ohne Risse (%d offene Kanten)" % [Felsen.formen().size(), offen])
+
+	var d := TerrainDaten.neu(128)
+	var p := _pinsel(W.PLATEAU, 25.0)
+	p.eckig = true
+	p.stufe = 5.0
+	_male(p, d, [Vector2(-30, 0)])
+	_ziehe(_pinsel(W.FLUSS, 2.0), d, Vector2(-50, -15), Vector2(40, -15))
+	_ziehe(_pinsel(W.FLUSS, 2.0), d, Vector2(-50, 15), Vector2(40, 15))
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	var erste := _felslagen(t)
+	_pruefe(t._fall_liste.size() == 2 and erste.size() >= 16, "Zwei Wasserfaelle bekommen von selbst Felsen (%d)" % erste.size())
+	# Jeder Fall auf seine eigene Mitte bezogen: Die Muster muessen sich unterscheiden.
+	var muster := []
+	for f in t._fall_liste:
+		muster.append(Felsen.verteile(f, 1.0, 0).map(func(b: Dictionary) -> Vector3: return (b.lage.origin - Vector3(f.mitte.x, 0, f.mitte.y)).snappedf(0.05)))
+	_pruefe(muster[0] != muster[1], "Beide sehen verschieden aus")
+	var zweite := TerrainWelt.new()
+	zweite.daten = d
+	root.add_child(zweite)
+	_pruefe(_felslagen(zweite) == erste, "Nach dem Laden liegen sie genauso")
+	zweite.free()
+	t.felsen_zufall = 7
+	var andere := _felslagen(t)
+	_pruefe(andere != erste and andere.size() >= 16, "Eine andere Zahl wuerfelt neu")
+
+	# Die Luecken seitlich sind zu, die Mitte bleibt frei.
+	var luecken := 0
+	var im_weg := 0
+	for f in t._fall_liste:
+		var halb: float = f.a.distance_to(f.b) * 0.5
+		var brocken := Felsen.verteile(f, 1.0, 7)
+		for seite: float in [-1.0, 1.0]:
+			for hoehe: float in [f.oben - 0.3, f.unten + 0.3]:
+				if not brocken.any(func(b: Dictionary) -> bool:
+					var quer: float = (Vector2(b.lage.origin.x, b.lage.origin.z) - f.mitte).dot(Vector2(f.vorn.y, -f.vorn.x))
+					return signf(quer) == seite and absf(absf(quer) - halb) < b.radius and absf(b.lage.origin.y - hoehe) < b.radius * 1.6):
+					luecken += 1
+		for b in brocken:
+			var ab: Vector2 = Vector2(b.lage.origin.x, b.lage.origin.z) - f.mitte
+			if absf(ab.dot(Vector2(f.vorn.y, -f.vorn.x))) + b.radius * 0.5 < halb * 0.6 and ab.dot(f.vorn) < f.weit + 0.5:
+				im_weg += 1
+	_pruefe(luecken == 0 and im_weg == 0, "Kante und Fuss sind auf beiden Seiten verdeckt, die Mitte bleibt frei (%d, %d)" % [luecken, im_weg])
+
+	# Im Spiel sind sie fest, Treibgut kommt trotzdem durch.
+	var strahl := PhysicsRayQueryParameters3D.new()
+	for i in 4:
+		await physics_frame
+	var brocken: Dictionary = Felsen.verteile(t._fall_liste[0], 1.0, 7)[0]
+	strahl.from = brocken.lage.origin + Vector3.UP * 5.0
+	strahl.to = brocken.lage.origin
+	var treffer := t.get_world_3d().direct_space_state.intersect_ray(strahl)
+	_pruefe(treffer and treffer.collider == t._fels_koerper, "Man kann nicht hindurchlaufen")
+	var durch := 0
+	var dinge: Array[RigidBody3D] = []
+	for i in 6:
+		var k := RigidBody3D.new()
+		k.mass = 10.0
+		var form := CollisionShape3D.new()
+		form.shape = SphereShape3D.new()
+		form.shape.radius = 0.3
+		k.add_child(form)
+		k.add_child(TerrainSchwimmer.new())
+		t.add_child(k)
+		k.position = Vector3(-14.0 - i % 3, 5.2, (-15 if i < 3 else 15) + (i % 3 - 1) * 0.9)
+		dinge.append(k)
+	for i in 60 * 25:
+		await physics_frame
+	for k in dinge:
+		if k.position.x > 0.0 and k.position.y < 1.0:
+			durch += 1
+	_pruefe(durch == 6, "Treibgut bleibt nicht an ihnen haengen (%d von 6 unten)" % durch)
+	t.felsen_groesse = 2.0
+	_pruefe(_felslagen(t) != andere, "Groesse einstellbar")
+	t.eigene_felsen = [load("res://addons/terrain_editor/modelle/stein_2.tscn")]
+	var eigene := t._faelle.get_children().filter(func(k: Node) -> bool: return k is MultiMeshInstance3D and not k.is_queued_for_deletion())
+	_pruefe(eigene.size() >= 1 and eigene.all(func(k: MultiMeshInstance3D) -> bool: return k.material_override == null and k.multimesh.mesh not in Felsen.formen()), "Eigene Modelle moeglich")
+	t.wasserfall_felsen = false
+	_pruefe(_felslagen(t).is_empty() and t._fels_koerper == null and t._faelle.mesh != null, "Abschaltbar")
 	t.free()

@@ -25,10 +25,12 @@ const Foliage := preload("terrain_foliage.gd")
 const Aufkleber := preload("terrain_aufkleber.gd")
 const Relief := preload("terrain_relief.gd")
 const Wellen := preload("terrain_wellen.gd")
+const Felsen := preload("terrain_felsen.gd")
 const SHADER := preload("shader/terrain.gdshader")
 const GRAS_SHADER := preload("shader/gras.gdshader")
 const WASSER_SHADER := preload("shader/wasser.gdshader")
 const FALL_SHADER := preload("shader/wasserfall.gdshader")
+const FELS_SHADER := preload("shader/felsen.gdshader")
 ## Mitgelieferte Texturen in der Reihenfolge von TerrainDaten.Boden, dazu ihre Kachelgroesse in Metern.
 const BODEN_TEXTUREN: Array[Texture2D] = [preload("boeden/wiese.res"), preload("boeden/erde.res"), preload("boeden/sand.res"), preload("boeden/fels.res"), preload("boeden/waldboden.res"), preload("boeden/pflaster.res"), preload("boeden/asphalt.res"), preload("boeden/kies.res")]
 const BODEN_KACHELN: Array[float] = [5.0, 4.0, 4.0, 5.0, 4.0, 2.4, 4.0, 2.4]
@@ -67,6 +69,13 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export var wasserfall_nebel := true: set = _setze_nebel
 ## Wie dick das Wasser faellt. 1 passt zu Tiefe und Stroemung des Flusses.
 @export_range(0.3, 3.0, 0.05, "suffix:×") var wasserfall_dicke := 1.0: set = _setze_fall_dicke
+## Felsbrocken an Kante, Seiten und Fuss. Sie verdecken die Luecken zwischen Klippe und Wasser.
+@export var wasserfall_felsen := true: set = _setze_felsen
+@export_range(0.4, 2.5, 0.05, "suffix:×") var felsen_groesse := 1.0: set = _setze_felsen_groesse
+## Jeder Wasserfall wuerfelt seine Felsen selbst. Gefallen sie nicht, eine andere Zahl ausprobieren.
+@export_range(0, 999, 1) var felsen_zufall := 0: set = _setze_felsen_zufall
+## Eigene Modelle statt der eingebauten Brocken. Sie werden zufaellig gemischt, gedreht und passend skaliert.
+@export var eigene_felsen: Array[PackedScene] = []: set = _setze_eigene_felsen
 ## Eigenes Rauschen als Schleife. Leer nutzt das eingebaute.
 @export var wasserfall_klang: AudioStream
 @export_range(-60.0, 12.0, 0.5, "suffix:dB") var wasserfall_lautstaerke := -8.0
@@ -89,6 +98,8 @@ var _material: ShaderMaterial
 var _gras_material: ShaderMaterial
 var _wasser_material: ShaderMaterial
 var _fall_material: ShaderMaterial
+var _fels_material: ShaderMaterial
+var _fels_koerper: StaticBody3D
 var _textur_h: ImageTexture
 var _textur_a: ImageTexture
 var _textur_b: ImageTexture
@@ -300,7 +311,7 @@ func entferne_monster() -> void:
 
 func _eigene_koerper() -> Array[RID]:
 	var aus: Array[RID] = []
-	for k: StaticBody3D in [_koerper, _sperre, _kanten_sperre]:
+	for k: StaticBody3D in [_koerper, _sperre, _kanten_sperre, _fels_koerper]:
 		if k:
 			aus.append(k.get_rid())
 	return aus
@@ -512,6 +523,8 @@ func _aktualisiere_aussehen() -> void:
 	# Bei 90 Grad liegt die Grenze unter null, dann erscheint nie Fels.
 	_material.set_shader_parameter(&"fels_ab", cos(deg_to_rad(a.fels_ab_winkel)) if a.fels_ab_winkel < 90.0 else -1.0)
 	_gras_material.set_shader_parameter(&"farbe", a.hohes_gras)
+	_fels_material.set_shader_parameter(&"farbe", farben[TerrainDaten.Boden.FELS])
+	_fels_material.set_shader_parameter(&"moos", farben[TerrainDaten.Boden.WIESE])
 	for material: ShaderMaterial in [_wasser_material, _fall_material]:
 		material.set_shader_parameter(&"farbe_flach", a.wasser_flach)
 		material.set_shader_parameter(&"farbe_tief", a.wasser_tief)
@@ -538,12 +551,15 @@ func baue_neu() -> void:
 		_gras_material.shader = GRAS_SHADER
 		_wasser_material = ShaderMaterial.new()
 		_wasser_material.shader = WASSER_SHADER
+		_fels_material = ShaderMaterial.new()
+		_fels_material.shader = FELS_SHADER
 		_fall_material = ShaderMaterial.new()
 		_fall_material.shader = FALL_SHADER
 		_fall_material.render_priority = 1 # Vor der Wasserflaeche dahinter zeichnen.
 	_erzeuge_gemeinsames()
 	_wasser_material.set_shader_parameter(&"rauschen", _rauschen)
 	_fall_material.set_shader_parameter(&"rauschen", _rauschen)
+	_fels_material.set_shader_parameter(&"rauschen", _rauschen)
 	_material.set_shader_parameter(&"zelle", ZELLE)
 	_material.set_shader_parameter(&"punkte", daten.punkte())
 	_material.set_shader_parameter(&"rauschen", _rauschen)
@@ -1331,6 +1347,7 @@ func _baue_faelle() -> void:
 	for kind in _faelle.get_children():
 		_faelle.remove_child(kind)
 		kind.queue_free()
+	_fels_koerper = null
 	var orte := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var masse := PackedVector2Array()
@@ -1426,6 +1443,8 @@ func _baue_faelle() -> void:
 						hinten.append_array(PackedInt32Array([d - 1, k - 1, d, d, k - 1, k]))
 	if indizes.is_empty():
 		return
+	if wasserfall_felsen:
+		_setze_brocken()
 	var felder := []
 	felder.resize(Mesh.ARRAY_MAX)
 	felder[Mesh.ARRAY_VERTEX] = orte
@@ -1446,6 +1465,58 @@ func _baue_faelle() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {}, VIER)
 	_faelle.mesh = mesh
 	_faelle.extra_cull_margin = 0.6
+
+
+## Zeichnet alle Brocken aller Wasserfaelle, je Form in einem Rutsch, und macht sie im Spiel fest.
+func _setze_brocken() -> void:
+	# Je Form: Mesh und die Lage, in der es einen Radius von 1 hat.
+	var formen: Array[Array] = []
+	for szene in eigene_felsen:
+		var v := _hole_vorlage(szene)
+		if v.meshes:
+			var klein := Transform3D(Basis.from_scale(Vector3.ONE * 2.0 / maxf(v.laenge, v.masse.size.y)), Vector3.ZERO)
+			var teile := []
+			for i in v.meshes.size():
+				teile.append([v.meshes[i], klein * Transform3D(Basis(), -v.masse.get_center()) * v.mesh_lagen[i]])
+			formen.append(teile)
+	var eingebaut := formen.is_empty()
+	if eingebaut:
+		for mesh in Felsen.formen():
+			formen.append([[mesh, Transform3D.IDENTITY]])
+	var je_form: Array[Array] = []
+	for i in formen.size():
+		je_form.append([])
+	if not Engine.is_editor_hint():
+		_fels_koerper = _neuer_koerper()
+	for f in _fall_liste:
+		for b in Felsen.verteile(f, felsen_groesse, felsen_zufall):
+			var moos := clampf((b.ton * 13.7 - floorf(b.ton * 13.7)) * 1.6 - 0.3, 0.0, 1.0)
+			je_form[b.form % formen.size()].append([b.lage, Color(f.unten + global_position.y, f.oben + global_position.y, b.ton, moos)])
+			if _fels_koerper:
+				var form := CollisionShape3D.new()
+				form.shape = SphereShape3D.new()
+				form.shape.radius = b.radius * 0.88
+				form.position = b.lage.origin
+				_fels_koerper.add_child(form)
+	if _fels_koerper:
+		_faelle.add_child(_fels_koerper)
+	for i in formen.size():
+		if je_form[i].is_empty():
+			continue
+		for teil: Array in formen[i]:
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = teil[0]
+			mm.instance_count = je_form[i].size()
+			for k in je_form[i].size():
+				mm.set_instance_transform(k, je_form[i][k][0] * teil[1])
+				mm.set_instance_custom_data(k, je_form[i][k][1])
+			var m := MultiMeshInstance3D.new()
+			m.multimesh = mm
+			if eingebaut:
+				m.material_override = _fels_material
+			_faelle.add_child(m)
 
 
 ## Tropfen, die am Aufprall hochspringen und zurueckfallen.
@@ -1592,6 +1663,30 @@ static func _rauschklang() -> AudioStreamWAV:
 	return _klang
 
 
+func _setze_felsen(wert: bool) -> void:
+	wasserfall_felsen = wert
+	if _bereit:
+		_baue_faelle()
+
+
+func _setze_felsen_groesse(wert: float) -> void:
+	felsen_groesse = wert
+	if _bereit:
+		_baue_faelle()
+
+
+func _setze_felsen_zufall(wert: int) -> void:
+	felsen_zufall = wert
+	if _bereit:
+		_baue_faelle()
+
+
+func _setze_eigene_felsen(wert: Array[PackedScene]) -> void:
+	eigene_felsen = wert
+	if _bereit:
+		_baue_faelle()
+
+
 func _setze_fall_dicke(wert: float) -> void:
 	wasserfall_dicke = wert
 	if _bereit:
@@ -1722,6 +1817,8 @@ func _oeffne_bruecken(ufer: PackedFloat32Array) -> void:
 	var ausser: Array[RID] = [_sperre.get_rid(), _koerper.get_rid()]
 	if _kanten_sperre:
 		ausser.append(_kanten_sperre.get_rid())
+	if _fels_koerper:
+		ausser.append(_fels_koerper.get_rid())
 	if spieler is CollisionObject3D:
 		ausser.append((spieler as CollisionObject3D).get_rid())
 	for i in hoehen.size():
