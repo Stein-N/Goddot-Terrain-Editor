@@ -121,7 +121,7 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 ## Wasser und Brücken
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Das ist reine Optik und kostet keine Physik. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
 Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
 

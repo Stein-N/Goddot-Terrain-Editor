@@ -44,6 +44,10 @@ const STUFE := 0.45 ## Groessere Spruenge des Spiegels zwischen zwei Punkten geh
 const WATEN := 0.3 ## Bis zu dieser Tiefe kann man ins Wasser laufen.
 const WAND := 2.5 ## Hoehe der unsichtbaren Waende ueber Wasser und Sprungkanten.
 const KEIN_WASSER := TerrainDaten.KEIN_WASSER
+## So weit vor der Kante beginnt das Wasser zu ziehen, so weit hinter dem Aufprall beruhigt es sich.
+const FALL_VORLAUF := 6.0
+const FALL_AUSLAUF := 5.0
+const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 
 ## Die Karte. Wird beim Speichern der Szene automatisch als eigene Datei abgelegt.
 @export var daten: TerrainDaten: set = _setze_daten
@@ -90,6 +94,7 @@ var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
 var _kanten_sperre: StaticBody3D
 var _kanten: MeshInstance3D
 var _faelle: MeshInstance3D
+var _fall_liste: Array[Dictionary] = [] ## Sichtbare Wasserfaelle, siehe _suche_faelle.
 var _spawner: Node
 var _foliage: Foliage
 var _aufkleber: Aufkleber
@@ -117,6 +122,7 @@ static var _mittelwerte := {}
 static var merke_relief := Engine.is_editor_hint() ## Berechnete Reliefs im Aussehen speichern.
 static var _relief_ebenen := {} ## Zusammenstellung der Bilder -> Texture2DArray
 static var _nebel_mesh: QuadMesh
+static var _tropfen_mesh: SphereMesh
 static var _klang: AudioStreamWAV
 
 
@@ -696,7 +702,11 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 	if ebenen & (e.HOEHE | e.WASSER | e.BODEN | e.FOLIAGE):
 		_foliage.aktualisiere(bereich)
 	if ebenen & (e.HOEHE | e.WASSER):
-		for i in _bloecke_in(bereich):
+		var bloecke := _bloecke_in(bereich)
+		for i in _suche_faelle():
+			if i not in bloecke:
+				bloecke.append(i)
+		for i in bloecke:
 			_baue_wasser(i)
 		_baue_faelle()
 	if ebenen & (e.HOEHE | e.KANTEN):
@@ -976,6 +986,9 @@ func _baue_wasser(block: int) -> void:
 	var tiefen := PackedVector2Array()
 	var gefaelle := PackedVector2Array()
 	var normalen := PackedVector3Array()
+	var davor := PackedFloat32Array()
+	var danach := PackedFloat32Array()
+	var faelle := _faelle_bei(block)
 	var indizes := PackedInt32Array()
 	for z in range(start.y, start.y + je):
 		for x in range(start.x, start.x + je):
@@ -996,7 +1009,8 @@ func _baue_wasser(block: int) -> void:
 					var kx := k % n
 					var kz := k / n
 					punkte.append(Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb))
-					tiefen.append(Vector2(y - h[k], 0))
+					# Neben einem Wasserfall verdeckt kein Ufer die ergaenzte Ecke: dort laeuft das Wasser unsichtbar aus.
+					tiefen.append(Vector2(minf(y - h[k], INF if w[k] > KEIN_WASSER else -0.15), 0))
 					var g := Vector2.ZERO
 					if kx > 0 and kx < n - 1 and absf(w[k - 1] - w[k]) < STUFE and absf(w[k + 1] - w[k]) < STUFE:
 						g.x = w[k - 1] - w[k + 1]
@@ -1004,6 +1018,7 @@ func _baue_wasser(block: int) -> void:
 						g.y = w[k - n] - w[k + n]
 					gefaelle.append(g / (2.0 * ZELLE))
 					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
+					_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
 				ecken.append(nummern[schluessel])
 			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
 	if punkte.is_empty():
@@ -1014,9 +1029,13 @@ func _baue_wasser(block: int) -> void:
 	felder[Mesh.ARRAY_NORMAL] = normalen
 	felder[Mesh.ARRAY_TEX_UV] = tiefen
 	felder[Mesh.ARRAY_TEX_UV2] = gefaelle
+	felder[Mesh.ARRAY_CUSTOM0] = davor
+	felder[Mesh.ARRAY_CUSTOM1] = danach
 	felder[Mesh.ARRAY_INDEX] = indizes
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	const VIER := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {},
+			VIER << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
 	anzeige.mesh = mesh
 
 
@@ -1093,17 +1112,11 @@ func _spiegel_um(ort: Vector2, richtung: Vector2) -> float:
 	return KEIN_WASSER
 
 
-## Baut die Wasserfaelle. Ohne Wasser oben und unten verschwinden sie von selbst.
-func _baue_faelle() -> void:
-	_faelle.mesh = null
-	for kind in _faelle.get_children():
-		_faelle.remove_child(kind)
-		kind.queue_free()
-	var orte := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var farben := PackedColorArray()
-	var normalen := PackedVector3Array()
-	var indizes := PackedInt32Array()
+## Sammelt die sichtbaren Wasserfaelle. Ohne Wasser oben und unten verschwinden sie von selbst.
+## Liefert die Bloecke, deren Wasserflaeche sich dadurch anders bewegt.
+func _suche_faelle() -> PackedInt32Array:
+	var vorher := _fall_liste
+	_fall_liste = []
 	for i in range(0, daten.faelle.size(), 4):
 		var a := Vector2(daten.faelle[i], daten.faelle[i + 1])
 		var b := Vector2(daten.faelle[i + 2], daten.faelle[i + 3])
@@ -1113,43 +1126,146 @@ func _baue_faelle() -> void:
 		var unten := _spiegel_um(mitte, vorn)
 		if oben == KEIN_WASSER or unten == KEIN_WASSER or oben - unten < STUFE:
 			continue
+		_fall_liste.append({ a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten,
+			weit = 0.95 + minf((oben - unten) * 0.07, 0.45) })
+	var aus := PackedInt32Array()
+	for f in vorher + _fall_liste:
+		if f in vorher and f in _fall_liste:
+			continue
+		for i in _wasser.size():
+			if i not in aus and _reicht_bis(f, i):
+				aus.append(i)
+	return aus
+
+
+func _reicht_bis(f: Dictionary, block: int) -> bool:
+	var weite: float = f.a.distance_to(f.b) * 0.5 + maxf(FALL_VORLAUF, FALL_AUSLAUF + f.weit) + 1.0
+	return Rect2(_kachel_start(block) - Vector2.ONE * daten.groesse * 0.5, Vector2.ONE * BLOCK).grow(weite).has_point(f.mitte)
+
+
+func _faelle_bei(block: int) -> Array[Dictionary]:
+	return _fall_liste.filter(func(f: Dictionary) -> bool: return _reicht_bis(f, block))
+
+
+## Sekunden, die das Wasser im Fluss noch bis zur Kante braucht, negativ. Es wird von 0,7 m/s an schneller.
+static func _zeit_davor(abstand: float) -> float:
+	var steigung := (FALL_TEMPO - 0.7) / FALL_VORLAUF
+	if abstand > FALL_VORLAUF:
+		return _zeit_davor(FALL_VORLAUF) - (abstand - FALL_VORLAUF) / 0.7
+	return log((FALL_TEMPO - steigung * abstand) / FALL_TEMPO) / steigung
+
+
+## Bewegung eines Wasserpunkts vor und hinter den Wasserfaellen: je Bahn quer, Zeit, Naehe und Schaum.
+static func _fuege_stroemung_an(davor: PackedFloat32Array, danach: PackedFloat32Array, faelle: Array[Dictionary], punkt: Vector3) -> void:
+	var v := PackedFloat32Array([0, 0, 0, 0])
+	var n := PackedFloat32Array([0, 0, 0, 0])
+	var ort := Vector2(punkt.x, punkt.z)
+	for f in faelle:
+		var vorn: Vector2 = f.vorn
+		var laengs := Vector2(vorn.y, -vorn.x)
+		var halb: float = f.a.distance_to(f.b) * 0.5
+		var ab: Vector2 = ort - f.mitte
+		var quer := ab.dot(laengs)
+		var weg := ab.dot(vorn)
+		if absf(punkt.y - f.oben) < STUFE and weg < 1.0:
+			var d := maxf(-weg, 0.0)
+			var seite := 1.0 - smoothstep(halb + 0.5, halb + 3.0, absf(quer))
+			var naehe := (1.0 - smoothstep(FALL_VORLAUF * 0.25, FALL_VORLAUF, d)) * seite
+			if naehe > v[2] or v[1] == 0.0:
+				v = PackedFloat32Array([quer + f.mitte.x, _zeit_davor(d), naehe, (1.0 - smoothstep(0.0, 3.0, d)) * 0.45 * seite])
+		elif absf(punkt.y - f.unten) < STUFE and weg > -1.0:
+			# Vom Aufprall laeuft das Wasser nach vorn und um die Enden herum nach aussen weg.
+			var rest := Vector2(quer - clampf(quer, -halb, halb), maxf(weg - f.weit, 0.0))
+			var d := rest.length()
+			var bogen := atan2(rest.x, rest.y + 0.3) * 1.5
+			var naehe := 1.0 - smoothstep(0.3, FALL_AUSLAUF, d)
+			if naehe > n[2] or n[1] == 0.0:
+				# Es wird langsamer: Die Wurzel dehnt das Muster nah am Aufprall und staucht es weiter draussen.
+				n = PackedFloat32Array([clampf(quer, -halb, halb) + bogen + f.mitte.y, 0.01 + d / 1.6 + d * d * 0.09, naehe, 0])
+	davor.append_array(v)
+	danach.append_array(n)
+
+
+## Baut die Wasserfaelle: ein Tuch, das schon auf dem Fluss beginnt, sich ueber die Kante legt und frei faellt.
+func _baue_faelle() -> void:
+	_faelle.mesh = null
+	for kind in _faelle.get_children():
+		_faelle.remove_child(kind)
+		kind.queue_free()
+	var orte := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var masse := PackedVector2Array()
+	var farben := PackedColorArray()
+	var normalen := PackedVector3Array()
+	var indizes := PackedInt32Array()
+	for f in _fall_liste:
+		var vorn: Vector2 = f.vorn
+		var oben: float = f.oben
+		var unten: float = f.unten
+		var weit: float = f.weit
 		var fall := oben - unten
-		var breite := a.distance_to(b)
+		var breite: float = f.a.distance_to(f.b)
 		var v3 := Vector3(vorn.x, 0, vorn.y)
-		var fuss := Transform3D(Basis(Vector3(vorn.y, 0, -vorn.x), Vector3.UP, v3), Vector3(mitte.x, unten + 0.1, mitte.y) + v3 * 1.2)
+		var laengs := Vector2(vorn.y, -vorn.x)
+		var fuss := Transform3D(Basis(Vector3(laengs.x, 0, laengs.y), Vector3.UP, v3), Vector3(f.mitte.x, unten + 0.1, f.mitte.y) + v3 * weit)
 		if wasserfall_nebel and fall > 1.0:
 			_faelle.add_child(_neuer_nebel(fuss, breite, fall))
+			_faelle.add_child(_neue_spritzer(fuss, breite, fall))
 		if not Engine.is_editor_hint():
 			_faelle.add_child(_neuer_klang(fuss.origin, breite, fall))
-		# Profil: Abstand nach vorn, Hoehe, Schaum. Erst flach ueber die Kante, dann im Bogen hinab.
-		var weit := minf(0.75 + fall * 0.06, 1.2)
-		var profil: Array[Vector3] = [
-			Vector3(-0.8, oben + 0.015, 0.0), Vector3(0.0, oben + 0.01, 0.1), Vector3(weit * 0.6, oben - fall * 0.05, 0.35),
-			Vector3(weit * 0.85, oben - fall * 0.2, 0.1), Vector3(weit, oben - fall * 0.55, 0.0),
-			Vector3(weit + 0.05, unten + minf(fall * 0.2, 0.5), 0.25), Vector3(weit + 0.1, unten - 0.15, 0.9)]
-		# Gischt: liegt knapp ueber dem unteren Becken und laeuft nach vorn aus.
-		var gischt: Array[Vector3] = [Vector3(weit - 0.5, unten + 0.05, 1.0), Vector3(weit + 0.5, unten + 0.05, 1.0), Vector3(weit + 1.1 + minf(fall * 0.12, 0.8), unten + 0.04, 0.0)]
-		var teile := maxi(4, ceili(breite / 0.5))
-		for art in 2:
-			var zeilen := gischt if art else profil
-			var weg := 0.0
-			for z in zeilen.size():
-				if z > 0:
-					weg += Vector2(zeilen[z].x - zeilen[z - 1].x, zeilen[z].y - zeilen[z - 1].y).length()
-				for t in teile + 1:
-					var q := t / float(teile)
-					var p := a.lerp(b, q)
-					# In der Mitte woelbt sich das Wasser etwas weiter vor als am Rand.
-					var bauch := sin(q * PI) * 0.12 * clampf(zeilen[z].x + 0.5, 0.0, 1.0)
-					orte.append(Vector3(p.x, zeilen[z].y, p.y) + v3 * (zeilen[z].x + bauch))
-					uvs.append(Vector2(q * breite + i * 3.7, weg))
-					var rand := clampf(minf(q, 1.0 - q) * breite / 0.4, 0.0, 1.0)
-					farben.append(Color(rand * zeilen[z].z, 0, 1) if art else Color(rand, zeilen[z].z, 0))
-					normalen.append(Vector3.UP if art or z < 2 else v3)
-					if z > 0 and t > 0:
-						var k := orte.size() - 1
-						var d := k - teile - 1
-						indizes.append_array(PackedInt32Array([d - 1, d, k - 1, d, k, k - 1]))
+		# Laengsschnitt: x nach vorn, y Hoehe. Flach auf dem Fluss, weich ueber die Kante, dann eine Wurfbahn.
+		const LIPPE := 0.55
+		var schnitt := PackedVector2Array()
+		# Dicht unter einem anderen Fall beginnt das Tuch erst vor dessen Fuss.
+		var anlauf := 2.2
+		for anderer in _fall_liste:
+			var hinauf := -(anderer.mitte - f.mitte as Vector2).dot(vorn)
+			if anderer != f and hinauf > 0.0 and f.mitte.distance_to(anderer.mitte) < breite + 3.0:
+				anlauf = clampf(hinauf - anderer.weit - 0.2, 0.7, anlauf)
+		for teil: float in [1.0, 0.7, 0.4, 0.1]:
+			schnitt.append(Vector2(-anlauf * teil, oben + 0.02))
+		for x: float in [0.1, 0.35, LIPPE]:
+			schnitt.append(Vector2(x, oben + 0.02 - 0.12 * pow((x + 0.2) / (LIPPE + 0.2), 2.0)))
+		var ab := schnitt[-1].y
+		var stufen := clampi(ceili(fall / 0.6), 5, 14)
+		for k in range(1, stufen + 1):
+			var t := k / float(stufen)
+			schnitt.append(Vector2(LIPPE + (weit - LIPPE) * t, lerpf(ab, unten + 0.10, t * t)))
+		# Der Fuss laeuft flach auf dem Becken aus, damit keine gerade Schnittkante bleibt.
+		schnitt.append(Vector2(weit + 0.15, unten + 0.05))
+		schnitt.append(Vector2(weit + 0.65, unten + 0.03))
+		var teile := maxi(6, ceili(breite / 0.4) + 4)
+		var zeit := 0.0
+		for z in schnitt.size():
+			var p := schnitt[z]
+			var gefallen := clampf((oben - p.y) / fall, 0.0, 1.0)
+			if p.x <= 0.0:
+				zeit = _zeit_davor(-p.x)
+			else:
+				# Im Fallen schneller, aber gemaechlicher als in echt: So lassen sich die Straehnen verfolgen.
+				zeit += p.distance_to(schnitt[z - 1]) / sqrt(FALL_TEMPO * FALL_TEMPO + 9.0 * (oben - (p.y + schnitt[z - 1].y) * 0.5))
+			var davor := schnitt[maxi(z - 1, 0)]
+			var folge := schnitt[mini(z + 1, schnitt.size() - 1)]
+			var hang := (folge - davor).normalized()
+			# Auf dem Fluss reicht das Tuch bis unter die Boeschung, die schneidet es passend zu.
+			var ueber := 0.9 * (1.0 - smoothstep(-1.2, -0.3, p.x))
+			var halb := breite * 0.5 + ueber
+			for t in teile + 1:
+				var q := lerpf(-halb, halb, t / float(teile))
+				var bauch := cos(clampf(q / (breite * 0.5), -1.0, 1.0) * PI * 0.5) * 0.14 * smoothstep(0.0, 1.0, p.x)
+				var ort: Vector2 = f.mitte + laengs * q + vorn * (p.x + bauch)
+				orte.append(Vector3(ort.x, p.y, ort.y))
+				uvs.append(Vector2(q + f.mitte.x, zeit))
+				# Die Tiefe kurz vor der Kante gilt auch dahinter, dort ist der Boden ja weg.
+				var grund: Vector2 = f.mitte + laengs * q + vorn * minf(p.x, -1.0)
+				masse.append(Vector2(lerpf(oben - daten.hoehe_bei(grund), 1.0, smoothstep(0.0, LIPPE, p.x)), maxf(p.y - unten, 0.0)))
+				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x) if z < schnitt.size() - 1 else 0.0, lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
+						gefallen, clampf((halb - absf(q)) / 0.6, 0.0, 1.0)))
+				normalen.append(v3 * -hang.y + Vector3.UP * hang.x)
+				if z > 0 and t > 0:
+					var k := orte.size() - 1
+					var d := k - teile - 1
+					indizes.append_array(PackedInt32Array([d - 1, d, k - 1, d, k, k - 1]))
 	if indizes.is_empty():
 		return
 	var felder := []
@@ -1157,11 +1273,51 @@ func _baue_faelle() -> void:
 	felder[Mesh.ARRAY_VERTEX] = orte
 	felder[Mesh.ARRAY_NORMAL] = normalen
 	felder[Mesh.ARRAY_TEX_UV] = uvs
+	felder[Mesh.ARRAY_TEX_UV2] = masse
 	felder[Mesh.ARRAY_COLOR] = farben
 	felder[Mesh.ARRAY_INDEX] = indizes
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
 	_faelle.mesh = mesh
+
+
+## Tropfen, die am Aufprall hochspringen und zurueckfallen.
+func _neue_spritzer(lage: Transform3D, breite: float, fall: float) -> GPUParticles3D:
+	if _tropfen_mesh == null:
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		material.albedo_color = Color(0.93, 0.97, 0.98)
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA # Erst nach dem Wasser zeichnen.
+		material.render_priority = 3
+		_tropfen_mesh = SphereMesh.new()
+		_tropfen_mesh.radius = 0.05
+		_tropfen_mesh.height = 0.1
+		_tropfen_mesh.radial_segments = 6
+		_tropfen_mesh.rings = 3
+		_tropfen_mesh.material = material
+	var wucht := sqrt(minf(fall, 10.0))
+	var ablauf := ParticleProcessMaterial.new()
+	ablauf.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	ablauf.emission_box_extents = Vector3(breite * 0.45, 0.02, 0.15)
+	ablauf.direction = Vector3(0, 1, 0.45)
+	ablauf.spread = 28.0
+	ablauf.initial_velocity_min = 0.6 * wucht
+	ablauf.initial_velocity_max = 1.35 * wucht
+	ablauf.gravity = Vector3(0, -7.0, 0)
+	ablauf.scale_min = 0.4
+	ablauf.scale_max = 1.1
+	var tropfen := GPUParticles3D.new()
+	tropfen.transform = lage
+	tropfen.amount = clampi(roundi(breite * 5.0), 10, 80)
+	tropfen.lifetime = 0.8
+	tropfen.randomness = 0.6
+	tropfen.process_material = ablauf
+	tropfen.draw_pass_1 = _tropfen_mesh
+	tropfen.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	tropfen.visibility_aabb = AABB(Vector3(-breite, -1, -2), Vector3(breite * 2.0, 5, 7))
+	tropfen.visibility_range_end = 45.0
+	return tropfen
 
 
 ## Spruehnebel, der am Fuss des Falls aufsteigt.
@@ -1185,6 +1341,7 @@ func _neuer_nebel(lage: Transform3D, breite: float, fall: float) -> GPUParticles
 		material.render_priority = 2
 		_nebel_mesh = QuadMesh.new()
 		_nebel_mesh.size = Vector2.ONE * 2.2
+		_nebel_mesh.center_offset.y = 0.95 # Steht auf dem Wasser, sonst schneidet die Flaeche ihn gerade ab.
 		_nebel_mesh.material = material
 	var ablauf := ParticleProcessMaterial.new()
 	ablauf.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX

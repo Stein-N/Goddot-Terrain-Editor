@@ -9,6 +9,7 @@ func _laufe() -> void:
 	_pruefe_see()
 	_pruefe_fluss()
 	_pruefe_faelle()
+	_pruefe_uebergang()
 	_pruefe_kante()
 	_pruefe_dateien()
 	await _pruefe_ufer_begehen()
@@ -297,4 +298,82 @@ func _miss_wasser() -> void:
 	start = Time.get_ticks_usec()
 	t.baue_neu()
 	print("  Karte mit 60-m-See aufbauen:  %.1f ms" % ((Time.get_ticks_usec() - start) / 1000.0))
+	t.free()
+
+
+## Werte eines Kanals (0: vor der Kante, 1: im Becken) an allen Wasserpunkten: [Ort, Bahn, Zeit, Naehe].
+func _stroemung(t: TerrainWelt, kanal: int) -> Array:
+	var aus := []
+	for w in t._wasser:
+		if w.mesh:
+			var felder := (w.mesh as ArrayMesh).surface_get_arrays(0)
+			var werte: PackedFloat32Array = felder[Mesh.ARRAY_CUSTOM0 + kanal]
+			for i in felder[Mesh.ARRAY_VERTEX].size():
+				aus.append([felder[Mesh.ARRAY_VERTEX][i], werte[i * 4], werte[i * 4 + 1], werte[i * 4 + 2]])
+	return aus
+
+
+func _pruefe_uebergang() -> void:
+	print("Uebergang vom Fluss zum Wasserfall")
+	var d := TerrainDaten.neu(64)
+	var p := _pinsel(W.PLATEAU, 9.0)
+	p.eckig = true
+	p.stufe = 5.0
+	_male(p, d, [Vector2(-15, 0)])
+	_ziehe(_pinsel(W.FLUSS, 2.0), d, Vector2(-23, 0), Vector2(24, 0))
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	_pruefe(t._fall_liste.size() == 1, "Ein sichtbarer Wasserfall")
+	var fall: Dictionary = t._fall_liste[0]
+	var kante: float = fall.mitte.x
+
+	# Zum Rand hin zieht das Wasser immer staerker, weit weg bleibt der Fluss ruhig.
+	var zug := _stroemung(t, 0).filter(func(w: Array) -> bool: return absf(w[0].z) < 0.3 and w[0].x < kante)
+	zug.sort_custom(func(a: Array, b: Array) -> bool: return a[0].x < b[0].x)
+	var steigend := true
+	for i in range(1, zug.size()):
+		steigend = steigend and zug[i][3] >= zug[i - 1][3] - 0.001 and zug[i][2] >= zug[i - 1][2] - 0.001
+	_pruefe(steigend and zug[0][3] == 0.0 and zug[-1][3] > 0.99, "Vor der Kante zieht das Wasser immer staerker an")
+	var becken := _stroemung(t, 1).filter(func(w: Array) -> bool: return absf(w[0].z) < 0.3 and w[0].x > kante + fall.weit)
+	becken.sort_custom(func(a: Array, b: Array) -> bool: return a[0].x < b[0].x)
+	_pruefe(becken[0][3] > 0.9 and becken[-1][3] == 0.0, "Im Becken beruhigt es sich wieder")
+
+	# Auf dem Fluss muessen Tuch und Wasserflaeche dieselbe Bahn haben, sonst saehe man eine Naht.
+	var felder := (t._faelle.mesh as ArrayMesh).surface_get_arrays(0)
+	var orte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+	var bahnen: PackedVector2Array = felder[Mesh.ARRAY_TEX_UV]
+	var naht := 0.0
+	var tuch_vor := 0
+	var letzte := {}
+	var vorwaerts := true
+	for i in orte.size():
+		if orte[i].x < kante:
+			tuch_vor += 1
+			var v := PackedFloat32Array()
+			TerrainWelt._fuege_stroemung_an(v, PackedFloat32Array(), t._fall_liste, orte[i])
+			naht = maxf(naht, maxf(absf(v[0] - bahnen[i].x), absf(v[1] - bahnen[i].y)))
+	var breite := 0
+	while bahnen[breite + 1].y == bahnen[0].y:
+		breite += 1
+	for i in range(breite + 1, bahnen.size()):
+		vorwaerts = vorwaerts and bahnen[i].y > bahnen[i - breite - 1].y
+	_pruefe(tuch_vor > 10 and naht < 0.001, "Fluss und Wasserfall teilen dieselbe Stroemung (Abweichung %.4f)" % naht)
+	_pruefe(vorwaerts, "Sie laeuft bis zum Fuss immer vorwaerts")
+
+	# Neben der Kante haengt kein Wasser in der Luft.
+	var haengt := 0
+	for w in t._wasser:
+		if w.mesh:
+			var f := (w.mesh as ArrayMesh).surface_get_arrays(0)
+			for i in f[Mesh.ARRAY_VERTEX].size():
+				var o: Vector3 = f[Mesh.ARRAY_VERTEX][i]
+				if d.wasser_bei(Vector2(o.x, o.z)) == LEER and f[Mesh.ARRAY_TEX_UV][i].x > 0.05:
+					haengt += 1
+	_pruefe(haengt == 0, "Kein Wasser neben der Kante in der Luft (%d)" % haengt)
+
+	# Faellt der Fall weg, wird auch der Fluss davor wieder ruhig, selbst ausserhalb des Pinsels.
+	d.faelle = PackedFloat32Array()
+	t.aktualisiere(Rect2i(120, 120, 2, 2), TerrainDaten.Ebene.WASSER)
+	_pruefe(t._faelle.mesh == null and _stroemung(t, 0).all(func(w: Array) -> bool: return w[3] == 0.0), "Ohne Wasserfall fliesst alles wieder ruhig")
 	t.free()
