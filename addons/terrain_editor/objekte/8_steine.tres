@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_vrtmo"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/stein_1.tscn" id="2_jbkya"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/stein_2.tscn" id="3_xxpe7"]
+
+[resource]
+script = ExtResource("1_vrtmo")
+name = "Steine"
+szenen = Array[PackedScene]([ExtResource("2_jbkya"), ExtResource("3_xxpe7")])
+sichtweite = 120.0
+skala_min = 0.6
+skala_max = 1.4

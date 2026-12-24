@@ -1,0 +1,375 @@
+extends SceneTree
+## Erzeugt die mitgelieferten Beispielmodelle und Objekttypen.
+## Aufruf: godot --headless --path . --script res://tools/modelle_bauen.gd
+
+const ZIEL := "res://addons/terrain_editor/modelle/"
+const TYPEN := "res://addons/terrain_editor/objekte/"
+const HOLZ := Color(0.42, 0.29, 0.19)
+
+var _st: SurfaceTool
+var _rauschen := FastNoiseLite.new()
+var _material := StandardMaterial3D.new()
+
+
+func _init() -> void:
+	_rauschen.frequency = 1.1
+	_material.vertex_color_use_as_albedo = true
+	_material.vertex_color_is_srgb = true
+	_material.roughness = 0.95
+	_material.metallic_specular = 0.2
+	ResourceSaver.save(_material, ZIEL + "material.tres")
+	_material = load(ZIEL + "material.tres")
+
+	_beginne()
+	_heckenkoerper(Color(0.22, 0.45, 0.17))
+	var hecke := _speichere("hecke", _box_form(Vector3(2.0, 1.2, 0.86)), Vector3(0, 0.6, 0))
+
+	_beginne()
+	for x: float in [-0.7, 0.7]:
+		_quader(Vector3(x, 0.5, 0), Vector3(0.14, 1.0, 0.14), HOLZ)
+		_quader(Vector3(x, 1.02, 0), Vector3(0.19, 0.06, 0.19), HOLZ.lightened(0.12))
+	for y: float in [0.38, 0.74]:
+		_quader(Vector3(0, y, 0), Vector3(2.0, 0.13, 0.07), HOLZ.lightened(0.22))
+	var zaun := _speichere("zaun", _box_form(Vector3(2.0, 1.05, 0.16)), Vector3(0, 0.525, 0))
+
+	var laub: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		_stamm(0.17, 0.12, 1.9)
+		var g := Color(0.27, 0.53, 0.19) if v == 0 else Color(0.33, 0.57, 0.20)
+		_kugel(Vector3(0, 2.75, 0), 1.18, g, v * 10)
+		for i in 4:
+			var w := i * TAU / 4.0 + v * 0.7
+			_kugel(Vector3(cos(w) * 0.68, 2.25 + (i % 2) * 0.45, sin(w) * 0.68), 0.72 + (i % 2) * 0.1, g, v * 10 + i + 1)
+		laub.append(_speichere("laubbaum_%d" % (v + 1), _stamm_form(0.3, 2.4), Vector3(0, 1.2, 0)))
+
+	var nadel: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		_stamm(0.16, 0.1, 0.9)
+		var hoch := 4.3 if v == 0 else 3.5
+		var breit := 1.15 if v == 0 else 1.25
+		for i in 5:
+			var t := i / 5.0
+			_kegel(0.55 + t * (hoch - 1.2), breit * (1.0 - t * 0.78), hoch * 0.36 * (1.0 - t * 0.35), Color(0.13, 0.36, 0.21).lightened(t * 0.10 + v * 0.03), v * 7 + i)
+		nadel.append(_speichere("nadelbaum_%d" % (v + 1), _stamm_form(0.32, 2.4), Vector3(0, 1.2, 0)))
+
+	_beginne()
+	for i in 3:
+		var w := i * TAU / 3.0
+		_kugel(Vector3(cos(w) * 0.26, 0.36 + i * 0.05, sin(w) * 0.26), 0.44, Color(0.26, 0.49, 0.18), 40 + i)
+	var busch := _speichere("busch", _stamm_form(0.5, 0.9), Vector3(0, 0.45, 0))
+
+	_beginne()
+	for i in 3:
+		_quader(Vector3(-0.333 + i / 3.0, 0.02, 0), Vector3(0.30, 0.08, 1.9), HOLZ.lightened(0.24 + (i * 2 % 3) * 0.04))
+	for z: float in [-0.78, 0.78]:
+		_quader(Vector3(0, -0.07, z), Vector3(1.0, 0.12, 0.14), HOLZ)
+		_quader(Vector3(0, -0.55, z), Vector3(0.12, 1.2, 0.12), HOLZ)
+	var steg := _speichere("steg", _box_form(Vector3(1.0, 0.2, 1.9)), Vector3(0, -0.04, 0))
+
+	var blumen: Array[PackedScene] = []
+	for v in 3:
+		_beginne()
+		for i in 3:
+			var w := i * TAU / 3.0 + v
+			_blume(Vector3(cos(w) * 0.17, 0, sin(w) * 0.17), 0.27 + i * 0.06, [Color(0.95, 0.45, 0.55), Color(0.97, 0.93, 0.85), Color(0.62, 0.48, 0.92)][v])
+		blumen.append(_speichere("blume_%d" % (v + 1), null, Vector3.ZERO))
+	var steine: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		_stein(Vector3(0, 0.22 if v == 0 else 0.34, 0), 0.34 if v == 0 else 0.5, 60 + v)
+		if v == 0:
+			_stein(Vector3(0.36, 0.10, 0.14), 0.18, 63)
+		steine.append(_speichere("stein_%d" % (v + 1), _stamm_form(0.3 if v == 0 else 0.45, 0.6), Vector3(0, 0.2, 0)))
+	_baue_foliage()
+	_typ("7_blumen", "Blumen", TerrainObjektTyp.Art.EINZELN, blumen, 1.1)
+	_typ("8_steine", "Steine", TerrainObjektTyp.Art.EINZELN, steine, 3.0)
+	_typ("6_steg", "Steg / Brücke", TerrainObjektTyp.Art.KETTE, [steg], 1.0, true)
+	_typ("1_hecke", "Hecke", TerrainObjektTyp.Art.KETTE, [hecke])
+	_typ("2_zaun", "Zaun", TerrainObjektTyp.Art.KETTE, [zaun])
+	_typ("3_laubbaum", "Laubbaum", TerrainObjektTyp.Art.EINZELN, laub, 2.8)
+	_typ("4_nadelbaum", "Nadelbaum", TerrainObjektTyp.Art.EINZELN, nadel, 2.4)
+	_typ("5_busch", "Busch", TerrainObjektTyp.Art.EINZELN, [busch], 1.3)
+	print("Modelle fertig")
+	quit()
+
+
+func _beginne() -> void:
+	_st = SurfaceTool.new()
+	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+
+func _speichere(name_: String, form: Shape3D, mitte: Vector3) -> PackedScene:
+	_st.index()
+	var mesh := _st.commit()
+	mesh.surface_set_material(0, _material)
+	ResourceSaver.save(mesh, ZIEL + name_ + ".res", ResourceSaver.FLAG_COMPRESS)
+	mesh = load(ZIEL + name_ + ".res")
+	var k := StaticBody3D.new()
+	k.name = name_.to_pascal_case()
+	var m := MeshInstance3D.new()
+	m.name = "Modell"
+	m.mesh = mesh
+	k.add_child(m)
+	m.owner = k
+	var f := CollisionShape3D.new()
+	f.name = "Form"
+	f.shape = form
+	f.position = mitte
+	k.add_child(f)
+	f.owner = k
+	if form == null:
+		k.remove_child(f)
+		f.free()
+	var szene := PackedScene.new()
+	szene.pack(k)
+	ResourceSaver.save(szene, ZIEL + name_ + ".tscn")
+	k.free()
+	return load(ZIEL + name_ + ".tscn")
+
+
+func _typ(datei: String, name_: String, art: TerrainObjektTyp.Art, szenen: Array[PackedScene], abstand := 3.0, schwimmt := false) -> void:
+	var t := TerrainObjektTyp.new()
+	t.name = name_
+	t.art = art
+	t.szenen = szenen
+	t.abstand = abstand
+	t.schwimmt = schwimmt
+	if datei == "7_blumen":
+		t.auto_kollision = false # Blumen sollen niemanden aufhalten.
+		t.sichtweite = 60.0
+		t.skala_min = 0.8
+		t.skala_max = 1.25
+	elif datei == "8_steine":
+		t.sichtweite = 120.0
+		t.skala_min = 0.6
+		t.skala_max = 1.4
+	if schwimmt:
+		t.laengsachse = TerrainObjektTyp.Achse.X
+	ResourceSaver.save(t, TYPEN + datei + ".tres")
+
+
+func _box_form(mass: Vector3) -> BoxShape3D:
+	var f := BoxShape3D.new()
+	f.size = mass
+	return f
+
+
+func _stamm_form(radius: float, hoehe: float) -> CylinderShape3D:
+	var f := CylinderShape3D.new()
+	f.radius = radius
+	f.height = hoehe
+	return f
+
+
+func _punkt(p: Vector3, n: Vector3, farbe: Color) -> void:
+	_st.set_normal(n.normalized())
+	_st.set_color(farbe)
+	_st.add_vertex(p)
+
+
+func _flaeche(a: Vector3, b: Vector3, c: Vector3, n: Array, f: Array) -> void:
+	_punkt(a, n[0], f[0])
+	_punkt(b, n[1], f[1])
+	_punkt(c, n[2], f[2])
+
+
+func _quader(mitte: Vector3, mass: Vector3, farbe: Color) -> void:
+	for achse in 3:
+		for s: float in [-1.0, 1.0]:
+			var n := Vector3.ZERO
+			n[achse] = s
+			var u := Vector3.ZERO
+			u[(achse + 1) % 3] = 1.0
+			var v := n.cross(u)
+			var e := func(a: float, b: float) -> Vector3: return mitte + (n + u * a + v * b) * mass * 0.5
+			var hell := farbe.darkened(0.08 if achse == 1 else 0.0)
+			_flaeche(e.call(-1, -1), e.call(-1, 1), e.call(1, 1), [n, n, n], [hell, hell, hell])
+			_flaeche(e.call(-1, -1), e.call(1, 1), e.call(1, -1), [n, n, n], [hell, hell, hell])
+
+
+func _stamm(unten: float, oben: float, hoehe: float) -> void:
+	for i in 7:
+		var a := i * TAU / 7.0
+		var b := (i + 1) * TAU / 7.0
+		var ra := Vector3(cos(a), 0, sin(a))
+		var rb := Vector3(cos(b), 0, sin(b))
+		var o := Vector3.UP * hoehe
+		var tief := Vector3.DOWN * 0.3
+		_flaeche(ra * unten + tief, o + rb * oben, o + ra * oben, [ra, rb, ra], [HOLZ, HOLZ, HOLZ])
+		_flaeche(ra * unten + tief, rb * unten + tief, o + rb * oben, [ra, rb, rb], [HOLZ, HOLZ, HOLZ])
+
+
+## Unregelmaessige Laubkugel, unten dunkler.
+func _kugel(mitte: Vector3, radius: float, farbe: Color, saat: int) -> void:
+	_rauschen.seed = saat
+	var ringe := 7
+	var teile := 11
+	var p := func(r: int, t: int) -> Array:
+		var w := r * PI / ringe
+		var d := Vector3(sin(w) * cos(t * TAU / teile), cos(w), sin(w) * sin(t * TAU / teile))
+		var x := _rauschen.get_noise_3dv(d * 2.0)
+		return [mitte + d * radius * (1.0 + x * 0.32) * Vector3(1, 0.9, 1), d, farbe.darkened(clampf(0.28 - d.y * 0.32, 0.0, 0.5)).lightened(clampf(x * 0.35, 0.0, 0.2))]
+	for r in ringe:
+		for t in teile:
+			var a: Array = p.call(r, t)
+			var b: Array = p.call(r, (t + 1) % teile)
+			var c: Array = p.call(r + 1, (t + 1) % teile)
+			var d: Array = p.call(r + 1, t)
+			if r > 0:
+				_flaeche(a[0], c[0], b[0], [a[1], c[1], b[1]], [a[2], c[2], b[2]])
+			if r < ringe - 1:
+				_flaeche(a[0], d[0], c[0], [a[1], d[1], c[1]], [a[2], d[2], c[2]])
+
+
+func _baue_foliage() -> void:
+	var gruen := Color(0.40, 0.63, 0.24)
+	_beginne()
+	for i in 6:
+		_halm(i * TAU / 6.0 + 0.3 * (i % 2), 0.05, 0.17 + 0.05 * (i % 3), 0.012, 0.05, gruen)
+	var gras := _speichere("foliage_gras", null, Vector3.ZERO)
+	_foliage("1_kurzes_gras", "Kurzes Gras", [gras], 7.0, 0.5, 40.0)
+
+	var wild: Array[PackedScene] = []
+	for v in 3:
+		_beginne()
+		_blume(Vector3.ZERO, 0.34 + v * 0.05, [Color(0.93, 0.32, 0.30), Color(0.99, 0.80, 0.25), Color(0.45, 0.50, 0.95)][v])
+		for i in 3:
+			_halm(i * TAU / 3.0 + v, 0.03, 0.2, 0.012, 0.06, gruen)
+		wild.append(_speichere("foliage_wildblume_%d" % (v + 1), null, Vector3.ZERO))
+	_foliage("2_wildblumen", "Wildblumen", wild, 3.0, 0.45, 55.0)
+
+	_beginne()
+	_blume(Vector3.ZERO, 0.15, Color(0.98, 0.98, 0.95))
+	_blume(Vector3(0.13, 0, 0.05), 0.12, Color(0.98, 0.98, 0.95))
+	_foliage("3_gaensebluemchen", "Gänseblümchen", [_speichere("foliage_gaensebluemchen", null, Vector3.ZERO)], 2.5, 0.25, 40.0)
+
+	_beginne()
+	for i in 7:
+		_wedel(i * TAU / 7.0 + 0.2 * (i % 2), 0.55 + 0.08 * (i % 3), Color(0.33, 0.58, 0.22))
+	_foliage("4_farn", "Farn", [_speichere("foliage_farn", null, Vector3.ZERO)], 0.9, 0.3, 60.0)
+
+	_beginne()
+	for i in 6:
+		_halm(i * TAU / 6.0, 0.08, 0.7 + 0.25 * (i % 3), 0.03, 0.1, Color(0.18, 0.45, 0.30))
+	_foliage("5_seegras", "Seegras", [_speichere("foliage_seegras", null, Vector3.ZERO)], 1.5, 0.9, 40.0, true)
+
+
+func _foliage(datei: String, name_: String, modelle: Array[PackedScene], dichte: float, wind: float, sicht: float, unter_wasser := false) -> void:
+	var f := TerrainFoliageTyp.new()
+	f.name = name_
+	f.modelle = modelle
+	f.dichte = dichte
+	f.wind = wind
+	f.sichtweite = sicht
+	if unter_wasser:
+		f.wo = TerrainFoliageTyp.Wo.UNTER_WASSER
+	ResourceSaver.save(f, "res://addons/terrain_editor/foliage/%s.tres" % datei)
+
+
+## Ein spitz zulaufender Halm, der sich nach aussen neigt.
+func _halm(winkel: float, abstand: float, hoehe: float, breite: float, neigung: float, farbe: Color) -> void:
+	var aussen := Vector3(cos(winkel), 0, sin(winkel))
+	var quer := aussen.cross(Vector3.UP) * breite
+	var fuss := aussen * abstand
+	var up := Vector3.UP
+	_flaeche(fuss - quer, fuss + aussen * neigung + up * hoehe, fuss + quer, [up, up, up], [farbe.darkened(0.35), farbe.lightened(0.12), farbe.darkened(0.35)])
+
+
+func _wedel(winkel: float, laenge: float, farbe: Color) -> void:
+	var aussen := Vector3(cos(winkel), 0, sin(winkel))
+	var quer := aussen.cross(Vector3.UP)
+	var up := Vector3.UP
+	var mitte := func(t: float) -> Vector3: return aussen * laenge * t + up * laenge * (t * 1.1 - t * t * 0.75)
+	for i in 5:
+		var t := 0.12 + i * 0.17
+		var a: Vector3 = mitte.call(t)
+		var b: Vector3 = mitte.call(t + 0.2)
+		var w := laenge * 0.26 * (1.0 - t * 0.8)
+		for s: float in [-1.0, 1.0]:
+			_flaeche(a, b + quer * s * w, b, [up, up, up], [farbe.darkened(0.25), farbe.lightened(0.12), farbe])
+
+
+func _blume(fuss: Vector3, hoehe: float, farbe: Color) -> void:
+	var gruen := Color(0.30, 0.52, 0.20)
+	var kopf := fuss + Vector3(fuss.x * 0.25, hoehe, fuss.z * 0.25)
+	for q: Vector3 in [Vector3(0.012, 0, 0), Vector3(0, 0, 0.012)]:
+		for s: float in [1.0, -1.0]:
+			_flaeche(fuss - q * s, kopf, fuss + q * s, [Vector3.UP, Vector3.UP, Vector3.UP], [gruen, gruen, gruen])
+	for i in 5:
+		var w := i * TAU / 5.0
+		var aussen := Vector3(cos(w), 0.25, sin(w)) * 0.11
+		var quer := Vector3(-sin(w), 0, cos(w)) * 0.055
+		for s: float in [1.0, -1.0]:
+			_flaeche(kopf, kopf + aussen - quer * s, kopf + aussen + quer * s, [Vector3.UP, Vector3.UP, Vector3.UP], [farbe.darkened(0.15), farbe, farbe])
+	var gelb := Color(0.98, 0.80, 0.25)
+	for i in 5:
+		var a := Vector3(cos(i * TAU / 5.0), 0.3, sin(i * TAU / 5.0)) * 0.034
+		var b := Vector3(cos((i + 1) * TAU / 5.0), 0.3, sin((i + 1) * TAU / 5.0)) * 0.034
+		_flaeche(kopf + a, kopf + b, kopf + Vector3.UP * 0.03, [Vector3.UP, Vector3.UP, Vector3.UP], [gelb, gelb, gelb])
+
+
+func _stein(mitte: Vector3, radius: float, saat: int) -> void:
+	_kugel(mitte, radius, Color(0.56, 0.54, 0.51), saat)
+
+
+func _kegel(unten: float, radius: float, hoehe: float, farbe: Color, saat: int) -> void:
+	var teile := 12
+	for i in teile:
+		var rand := func(k: int) -> Vector3:
+			var w := (k + saat * 0.37) * TAU / teile
+			var r := radius * (1.0 if k % 2 == 0 else 0.8)
+			return Vector3(cos(w) * r, unten - (0.1 if k % 2 == 0 else 0.0), sin(w) * r)
+		var a: Vector3 = rand.call(i)
+		var b: Vector3 = rand.call((i + 1) % teile)
+		var s := Vector3.UP * (unten + hoehe)
+		var na := Vector3(a.x, radius * 0.6, a.z)
+		var nb := Vector3(b.x, radius * 0.6, b.z)
+		_flaeche(a, b, s, [na, nb, na + nb], [farbe.darkened(0.18), farbe.darkened(0.18), farbe.lightened(0.10)])
+		var m := Vector3.UP * (unten + 0.15)
+		var u := Vector3.DOWN
+		var dunkel := farbe.darkened(0.45)
+		_flaeche(a, m, b, [u, u, u], [dunkel, dunkel, dunkel])
+
+
+## Zwei Meter Hecke entlang X. Das Rauschen wiederholt sich, damit Teile nahtlos anschliessen.
+func _heckenkoerper(farbe: Color) -> void:
+	_rauschen.seed = 21
+	var profil: Array[Vector2] = []
+	for i in 17:
+		var w := lerpf(-0.12, PI + 0.12, i / 16.0)
+		# Abgerundetes Rechteck als Superellipse.
+		var c := cos(w)
+		var s := sin(w)
+		var r := pow(pow(absf(c), 5.0) + pow(absf(s), 5.0), -0.2)
+		profil.append(Vector2(c * r * 0.43, maxf(s * r, 0.0) * 1.16 + 0.0))
+	var laengs := 20
+	var p := func(i: int, k: int) -> Array:
+		var x := -1.0 + 2.0 * i / laengs
+		var q := profil[k]
+		var w := x * PI
+		var n := _rauschen.get_noise_3d(cos(w) * 1.5 + q.x * 1.5, sin(w) * 1.5, q.y * 4.0 + q.x * 3.0) * 1.3
+		var aussen := Vector3(0, q.y - 0.55, q.x * 1.5).normalized()
+		var ort := Vector3(x, q.y, q.x) + aussen * n * (0.15 if q.y > 0.05 else 0.04)
+		var hell := farbe.darkened(clampf(0.42 - q.y * 0.42, 0.0, 0.45)).lightened(clampf(n * 0.22, 0.0, 0.12)).darkened(clampf(-n * 0.6, 0.0, 0.25))
+		return [ort, aussen, hell]
+	for i in laengs:
+		for k in profil.size() - 1:
+			var a: Array = p.call(i, k)
+			var b: Array = p.call(i + 1, k)
+			var c: Array = p.call(i + 1, k + 1)
+			var d: Array = p.call(i, k + 1)
+			_flaeche(a[0], c[0], b[0], [a[1], c[1], b[1]], [a[2], c[2], b[2]])
+			_flaeche(a[0], d[0], c[0], [a[1], d[1], c[1]], [a[2], d[2], c[2]])
+	for ende: int in [0, laengs]:
+		var n := Vector3.LEFT if ende == 0 else Vector3.RIGHT
+		var m := Vector3(n.x, 0.5, 0)
+		var f := farbe.darkened(0.2)
+		for k in profil.size() - 1:
+			var a: Array = p.call(ende, k)
+			var b: Array = p.call(ende, k + 1)
+			if ende == 0:
+				_flaeche(m, b[0], a[0], [n, n, n], [f, b[2], a[2]])
+			else:
+				_flaeche(m, a[0], b[0], [n, n, n], [f, a[2], b[2]])

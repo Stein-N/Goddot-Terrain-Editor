@@ -1,0 +1,1202 @@
+@tool
+extends RefCounted
+## Rechnet Pinselstriche auf eine Karte. Kennt weder Editor noch Szene und laesst sich darum einzeln testen.
+##
+## Ablauf: beginne() -> beliebig oft tupfe() oder einmal linie() -> beende().
+
+const Daten := preload("terrain_daten.gd")
+
+enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER }
+enum Tiefe { FEST, VON_BIS, NATUERLICH }
+
+const HUB := 8.0 ## Meter je Sekunde bei voller Staerke.
+const BOESCHUNG := 2.0 ## Breite des weichen Uebergangs neben Strassen und Ufern in Metern.
+const UFER := 0.2 ## So hoch liegt das Ufer ueber dem Wasserspiegel.
+const UFER_STEIGUNG := 0.7 ## Bleibt auch ueber Eck unter 45 Grad, damit man aus dem Wasser wieder herauslaufen kann.
+const STEILUFER := 2.5
+const STRAND := 6.0 ## Breite des Meeresstrands in Metern.
+const EINFLUSS := 100 ## So viele Punkte weit wirkt ein neues Ufer auf die Tiefe.
+const MAX_TIEFE: Array[float] = [5.0, 15.0, 30.0] ## Je Wasserart, siehe TerrainDaten.Wasserart.
+const MIN_TIEFE := 1.0
+const WASSERFALL_AB := 0.7 ## Ab dieser Hoehe wird ein steiler Abbruch zum Wasserfall.
+const KANTEN_FALL := 0.5 ## Auf dieser Strecke faellt eine Sprungkante ab.
+
+var werkzeug := Werkzeug.HOEHER
+var radius := 3.0
+var staerke := 0.5
+var eckig := false
+var umkehren := false
+var boden: int = Daten.Boden.ERDE
+var stufe := 2.0 ## Hoehe einer Plateau-Stufe in Metern.
+var strasse_ebnen := true
+var typ: TerrainObjektTyp
+var abstand := 3.0
+var reihen := 1
+var tiefe := 1.5 ## Wassertiefe in Metern.
+var tiefe_modus := Tiefe.FEST
+var tiefe_von := 1.0 ## Fuer VON_BIS: Das Wasser wechselt zwischen flachen und tiefen Stellen.
+var tiefe_bis := 5.0
+var schwankung := 0.25 ## Fuer NATUERLICH: Anteil von "tiefe" nach oben und unten.
+var ufer_begehbar := true ## Sonst wird das Ufer so steil, wie es die Tiefe verlangt.
+var foliage_typen: Array[TerrainFoliageTyp] = []
+var sandufer := true
+var kanten_hoehe := 0.8
+var streu_typen: Array[TerrainObjektTyp] = []
+var nur_passend := true ## Streupinsel spart Wege, Wasser und Klippen aus.
+var zone: TerrainSpawnZone
+var auch_boden := false ## Radierer entfernt auch Boden und Strassen.
+
+var bereich := Rect2i() ## Alles, was dieser Strich veraendert hat.
+var ebenen := 0
+var tupfer_ebenen := 0 ## Was allein der letzte Aufruf von tupfe() veraendert hat.
+var objekt_bereich := Rect2() ## Gegend veraenderter Objekte in Metern.
+
+var _d: TerrainDaten
+var _alt_h: PackedFloat32Array
+var _alt_a: PackedByteArray
+var _alt_b: PackedByteArray
+var _alt_c: PackedByteArray
+var _alt_d: PackedByteArray
+var _alt_w: PackedFloat32Array
+var _alt_kanten: PackedFloat32Array
+var _alt_faelle: PackedFloat32Array
+var _alt_soll: PackedFloat32Array
+var _alt_art: PackedByteArray
+var _alt_foliage: Array[PackedByteArray] = []
+var _alt_foliage_typen: Array[TerrainFoliageTyp] = []
+var _tiefen_rauschen := FastNoiseLite.new()
+var _alt_zonen: PackedByteArray
+var _alt_zonen_typen: Array[TerrainSpawnZone] = []
+var _alt_objekte := {}
+var _maske: PackedFloat32Array
+var _maske_ufer: PackedFloat32Array
+var _maske_foliage: PackedFloat32Array
+var _belegt := {} ## Streupinsel: Meterzelle -> Liste aus [Ort, Typ].
+var _ziel_hoehe := 0.0
+var _zufall := RandomNumberGenerator.new()
+
+
+static func ist_linie(w: Werkzeug) -> bool:
+	return w in [Werkzeug.RAMPE, Werkzeug.STRASSE, Werkzeug.REIHE, Werkzeug.FLUSS, Werkzeug.KANTE]
+
+
+## Wirkt der Pinsel weiter, wenn die Maus gedrueckt stillsteht?
+static func wirkt_dauernd(w: Werkzeug) -> bool:
+	return w in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN]
+
+
+func beginne(daten: TerrainDaten, ort: Vector2) -> void:
+	_d = daten
+	bereich = Rect2i()
+	objekt_bereich = Rect2()
+	ebenen = 0
+	if werkzeug in [Werkzeug.BODEN, Werkzeug.STRASSE] and boden >= 8 and not (umkehren and werkzeug == Werkzeug.BODEN):
+		daten.stelle_eigene_boeden_bereit()
+	_alt_c = daten.boden_c.duplicate()
+	_alt_d = daten.boden_d.duplicate()
+	_alt_h = daten.hoehen.duplicate()
+	_alt_a = daten.boden_a.duplicate()
+	_alt_b = daten.boden_b.duplicate()
+	_alt_objekte = { typen = daten.typen.duplicate(), objekte = daten.objekte.duplicate() }
+	_alt_kanten = daten.kanten.duplicate()
+	_alt_faelle = daten.faelle.duplicate()
+	_maske = PackedFloat32Array()
+	_maske.resize(daten.hoehen.size())
+	_ziel_hoehe = daten.hoehe_bei(ort)
+	if werkzeug == Werkzeug.PLATEAU:
+		# Vom angeklickten Boden genau eine Stufe hinauf oder hinab.
+		_ziel_hoehe = (roundf(_ziel_hoehe / stufe) + (-1.0 if umkehren else 1.0)) * stufe
+	elif werkzeug in [Werkzeug.SEE, Werkzeug.FLUSS, Werkzeug.MEER]:
+		daten.stelle_wasser_bereit()
+		_maske_ufer = _maske.duplicate()
+		# Wer im Wasser ansetzt, vergroessert den See auf gleicher Hoehe.
+		var spiegel := daten.wasser_bei(ort)
+		if spiegel == Daten.KEIN_WASSER and werkzeug == Werkzeug.MEER:
+			spiegel = daten.meeresspiegel()
+		_ziel_hoehe = spiegel if spiegel > Daten.KEIN_WASSER else _ziel_hoehe - UFER
+	_alt_w = daten.wasser.duplicate()
+	_alt_soll = daten.wasser_soll.duplicate()
+	_alt_art = daten.wasser_art.duplicate()
+	_alt_foliage_typen = daten.foliage_typen.duplicate()
+	_alt_foliage.clear()
+	if werkzeug in [Werkzeug.FOLIAGE, Werkzeug.RADIERER]:
+		for feld in daten.foliage:
+			_alt_foliage.append(feld.duplicate())
+		_maske_foliage = PackedFloat32Array()
+		_maske_foliage.resize(daten.hoehen.size())
+	_tiefen_rauschen.seed = 5
+	_tiefen_rauschen.fractal_octaves = 2
+	if werkzeug == Werkzeug.ZONE:
+		daten.stelle_zonen_bereit()
+	_alt_zonen = daten.zonen.duplicate()
+	_alt_zonen_typen = daten.zonen_typen.duplicate()
+	if werkzeug == Werkzeug.STREUEN:
+		_merke_belegte()
+
+
+## Ein Pinselabdruck. "dt" ist die Dauer in Sekunden, liefert den veraenderten Bereich.
+func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
+	var rand := 0.0 if werkzeug in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN, Werkzeug.EBNEN] else 0.5
+	if werkzeug in [Werkzeug.SEE, Werkzeug.MEER]:
+		rand = _boeschung()
+	var r := _d.bereich_um(ort, radius + rand)
+	tupfer_ebenen = 0
+	if not r.has_area():
+		return r
+	var bisher := ebenen
+	ebenen = 0
+	match werkzeug:
+		Werkzeug.HOEHER, Werkzeug.TIEFER:
+			var hoch := (werkzeug == Werkzeug.HOEHER) != umkehren
+			_hebe(r, ort, (1.0 if hoch else -1.0) * HUB * staerke * dt)
+		Werkzeug.GLAETTEN:
+			_glaette(r, ort, clampf(staerke * dt * 20.0, 0.0, 1.0))
+		Werkzeug.EBNEN, Werkzeug.PLATEAU:
+			_ebne(r, ort)
+		Werkzeug.BODEN:
+			_male(r, ort, Daten.Boden.WIESE if umkehren else boden, staerke)
+		Werkzeug.GRAS:
+			_male_gras(r, ort, not umkehren)
+		Werkzeug.RADIERER:
+			_male_gras(r, ort, false)
+			if auch_boden:
+				_male(r, ort, Daten.Boden.WIESE, 1.0)
+			_radiere_objekte(ort)
+			_radiere_kanten(ort)
+			_male_foliage(r, ort, _d.foliage_typen, false)
+		Werkzeug.SEE, Werkzeug.MEER:
+			_male_see(r, ort)
+		Werkzeug.FOLIAGE:
+			_male_foliage(r, ort, foliage_typen, not umkehren)
+		Werkzeug.STREUEN:
+			if umkehren:
+				_radiere_objekte(ort, streu_typen)
+			else:
+				_streue(ort)
+		Werkzeug.ZONE:
+			_male_zone(r, ort)
+	tupfer_ebenen = ebenen
+	ebenen |= bisher
+	_merke(r)
+	return r
+
+
+## Sucht den Punkt unter der Maus auf dem Gelaende von vor dem Strich.
+## Sonst wandert der Pinsel dem Boden hinterher, den er gerade anhebt.
+func strahl(start: Vector3, richtung: Vector3) -> Vector3:
+	var jetzt := _d.hoehen
+	_d.hoehen = _alt_h
+	var treffer := _d.strahl(start, richtung)
+	_d.hoehen = jetzt
+	return treffer
+
+
+## Wendet Rampe, Strasse oder Reihe entlang eines Pfades an.
+func linie(pfad: PackedVector2Array) -> Rect2i:
+	if pfad.is_empty():
+		return Rect2i()
+	var r := Rect2i()
+	match werkzeug:
+		Werkzeug.RAMPE:
+			if pfad.size() > 1:
+				var a := pfad[0]
+				var b := pfad[-1]
+				r = _hoehen_entlang(PackedVector2Array([a, b]), PackedFloat32Array([_d.hoehe_bei(a), _d.hoehe_bei(b)]), radius, 1.0)
+		Werkzeug.STRASSE:
+			r = _strasse(pfad)
+		Werkzeug.REIHE:
+			_setze_reihe(pfad)
+		Werkzeug.FLUSS:
+			r = _fluss(pfad)
+		Werkzeug.KANTE:
+			r = _kante(pfad)
+	_merke(r)
+	return r
+
+
+## Schliesst den Strich ab. Liefert { vorher, nachher } oder {} wenn sich nichts geaendert hat.
+func beende() -> Dictionary:
+	if ebenen == 0:
+		return {}
+	if werkzeug in [Werkzeug.SEE, Werkzeug.MEER]:
+		_forme_grund()
+	var nachher := _d.lies(bereich, ebenen)
+	var h := _d.hoehen
+	var a := _d.boden_a
+	var b := _d.boden_b
+	_d.hoehen = _alt_h
+	_d.boden_a = _alt_a
+	_d.boden_b = _alt_b
+	var w := _d.wasser
+	var c := _d.boden_c
+	var d := _d.boden_d
+	_d.wasser = _alt_w
+	var soll := _d.wasser_soll
+	var art := _d.wasser_art
+	_d.wasser_soll = _alt_soll
+	_d.wasser_art = _alt_art
+	var foliage := _d.foliage
+	var foliage_typen_jetzt := _d.foliage_typen
+	if ebenen & Daten.Ebene.FOLIAGE:
+		_d.foliage = _alt_foliage
+		_d.foliage_typen = _alt_foliage_typen
+	var zonen_jetzt := _d.zonen
+	_d.zonen = _alt_zonen
+	_d.boden_c = _alt_c
+	_d.boden_d = _alt_d
+	var vorher := _d.lies(bereich, ebenen)
+	_d.hoehen = h
+	_d.boden_a = a
+	_d.boden_b = b
+	_d.wasser = w
+	_d.wasser_soll = soll
+	_d.wasser_art = art
+	_d.foliage = foliage
+	_d.foliage_typen = foliage_typen_jetzt
+	_d.zonen = zonen_jetzt
+	if vorher.has("zonen"):
+		vorher.zonen_typen = _alt_zonen_typen
+	_d.boden_c = c
+	_d.boden_d = d
+	if vorher.has("faelle"):
+		vorher.faelle = _alt_faelle
+	if vorher.has("kanten"):
+		vorher.kanten = _alt_kanten
+	if vorher.has("objekte"):
+		vorher.typen = _alt_objekte.typen
+		vorher.objekte = _alt_objekte.objekte
+	_d.geaendert = true
+	return { vorher = vorher, nachher = nachher }
+
+
+func _merke(r: Rect2i) -> void:
+	if r.has_area():
+		bereich = bereich.merge(r) if bereich.has_area() else r
+
+
+## Abstand eines Rasterpunkts zur Pinselmitte in Metern, rund oder eckig.
+func _entfernung(dx: float, dz: float) -> float:
+	return maxf(absf(dx), absf(dz)) if eckig else sqrt(dx * dx + dz * dz)
+
+
+#region Hoehen
+
+func _hebe(r: Rect2i, ort: Vector2, hub: float) -> void:
+	ebenen |= Daten.Ebene.HOEHE
+	var h := _d.hoehen
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
+			if f > 0.0:
+				h[z * n + x] += hub * f * f * (3.0 - 2.0 * f)
+
+
+func _glaette(r: Rect2i, ort: Vector2, kraft: float) -> void:
+	ebenen |= Daten.Ebene.HOEHE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	# Bei grossen Pinseln weiter entfernte Nachbarn mitteln, sonst dauert es ewig.
+	var weite := maxi(1, int(radius / Daten.ZELLE / 6.0))
+	var quelle := _d.hoehen.duplicate()
+	var h := _d.hoehen
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		var oben := maxi(z - weite, 0) * n
+		var unten := mini(z + weite, n - 1) * n
+		for x in range(r.position.x, r.end.x):
+			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
+			if f > 0.0:
+				var i := z * n + x
+				var mittel := (quelle[z * n + maxi(x - weite, 0)] + quelle[z * n + mini(x + weite, n - 1)] + quelle[oben + x] + quelle[unten + x]) * 0.25
+				h[i] = lerpf(h[i], mittel, kraft * minf(f * 2.0, 1.0))
+
+
+func _ebne(r: Rect2i, ort: Vector2) -> void:
+	ebenen |= Daten.Ebene.HOEHE
+	var h := _d.hoehen
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var plateau := werkzeug == Werkzeug.PLATEAU
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var e := _entfernung(x * Daten.ZELLE - halb - ort.x, dz)
+			var f: float
+			if plateau:
+				f = clampf((radius - e) / Daten.ZELLE + 0.5, 0.0, 1.0)
+			else:
+				f = clampf((1.0 - e / radius) * 3.0, 0.0, 1.0) * staerke
+			var i := z * n + x
+			if f <= _maske[i]:
+				continue
+			_maske[i] = f
+			var alt := _alt_h[i]
+			# Ein Plateau hebt nur an bzw. senkt nur ab, hoeheres Gelaende bleibt stehen.
+			if plateau and (alt < _ziel_hoehe if umkehren else alt > _ziel_hoehe):
+				continue
+			h[i] = lerpf(alt, _ziel_hoehe, f)
+
+
+## Zieht das Gelaende auf die Hoehen "soll" entlang des Pfades. "rand" ist die Breite der Boeschung.
+func _hoehen_entlang(pfad: PackedVector2Array, soll: PackedFloat32Array, halbe_breite: float, rand: float) -> Rect2i:
+	ebenen |= Daten.Ebene.HOEHE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var naechster := PackedFloat32Array()
+	naechster.resize(n * n)
+	naechster.fill(INF)
+	var h := _d.hoehen
+	var gesamt := Rect2i()
+	for s in range(1, pfad.size()):
+		var a := pfad[s - 1]
+		var ab := pfad[s] - a
+		var laenge2 := maxf(ab.length_squared(), 0.000001)
+		var r := _d.bereich_um(a, halbe_breite + rand).merge(_d.bereich_um(pfad[s], halbe_breite + rand))
+		if not r.has_area():
+			continue
+		gesamt = gesamt.merge(r) if gesamt.has_area() else r
+		for z in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				var p := Vector2(x * Daten.ZELLE - halb, z * Daten.ZELLE - halb) - a
+				var t := clampf(p.dot(ab) / laenge2, 0.0, 1.0)
+				var e := (p - ab * t).length()
+				var i := z * n + x
+				if e >= naechster[i] or e >= halbe_breite + rand:
+					continue
+				naechster[i] = e
+				var f := 1.0 - smoothstep(halbe_breite, halbe_breite + rand, e)
+				h[i] = lerpf(_alt_h[i], lerpf(soll[s - 1], soll[s], t), f)
+	return gesamt
+
+#endregion
+
+#region Boden
+
+func _male(r: Rect2i, ort: Vector2, ziel: int, kraft: float) -> void:
+	ebenen |= Daten.Ebene.BODEN
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var f := clampf(radius - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) + 0.5, 0.0, 1.0) * kraft
+			_setze_boden(z * n + x, ziel, f, _maske)
+
+
+## Mischt einen Punkt vom Zustand vor dem Strich zum Zielboden. Mehrfaches Uebermalen haeuft sich nicht auf.
+func _setze_boden(i: int, ziel: int, f: float, maske: PackedFloat32Array) -> void:
+	if f <= maske[i]:
+		return
+	maske[i] = f
+	var a := _d.boden_a
+	var b := _d.boden_b
+	var k := i * 4
+	for c in 4:
+		a[k + c] = roundi(_alt_a[k + c] * (1.0 - f))
+		if c < 3:
+			b[k + c] = roundi(_alt_b[k + c] * (1.0 - f))
+	if _alt_c:
+		var c_ := _d.boden_c
+		var d_ := _d.boden_d
+		for c in 4:
+			c_[k + c] = roundi(_alt_c[k + c] * (1.0 - f))
+			d_[k + c] = roundi(_alt_d[k + c] * (1.0 - f))
+		if ziel >= 12:
+			d_[k + ziel - 12] = mini(255, d_[k + ziel - 12] + roundi(255.0 * f))
+		elif ziel >= 8:
+			c_[k + ziel - 8] = mini(255, c_[k + ziel - 8] + roundi(255.0 * f))
+	if ziel > 0 and ziel <= 4:
+		a[k + ziel - 1] = mini(255, a[k + ziel - 1] + roundi(255.0 * f))
+	elif ziel > 4 and ziel < 8:
+		b[k + ziel - 5] = mini(255, b[k + ziel - 5] + roundi(255.0 * f))
+	if f >= 0.5 and ziel != Daten.Boden.WIESE and ziel != Daten.Boden.WALDBODEN:
+		b[k + 3] = 0 # Auf Wegen, Sand und Fels waechst kein hohes Gras.
+
+
+func _male_gras(r: Rect2i, ort: Vector2, an: bool) -> void:
+	ebenen |= Daten.Ebene.GRAS
+	var b := _d.boden_b
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			if _entfernung(x * Daten.ZELLE - halb - ort.x, dz) <= radius:
+				b[(z * n + x) * 4 + 3] = 255 if an else 0
+
+
+func _strasse(pfad: PackedVector2Array) -> Rect2i:
+	var r := Rect2i()
+	if pfad.size() == 1:
+		pfad = PackedVector2Array([pfad[0], pfad[0] + Vector2(0.01, 0)])
+	if strasse_ebnen:
+		# Hoehen entlang der Mitte glaetten: Aus einer Gelaendestufe wird so von selbst eine Rampe.
+		pfad = _mit_ende(verteile(pfad, 0.5), pfad[-1])
+		var soll := PackedFloat32Array()
+		for p in pfad:
+			soll.append(_d.hoehe_bei(p))
+		for durchgang in 3:
+			soll = _mittle(soll, 5)
+		r = _hoehen_entlang(pfad, soll, radius + 0.25, BOESCHUNG)
+	ebenen |= Daten.Ebene.BODEN
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for s in range(1, pfad.size()):
+		var teil := _d.bereich_um(pfad[s - 1], radius + 0.5).merge(_d.bereich_um(pfad[s], radius + 0.5))
+		if not teil.has_area():
+			continue
+		r = r.merge(teil) if r.has_area() else teil
+		for z in range(teil.position.y, teil.end.y):
+			for x in range(teil.position.x, teil.end.x):
+				var p := Vector2(x * Daten.ZELLE - halb, z * Daten.ZELLE - halb)
+				var e := p.distance_to(Geometry2D.get_closest_point_to_segment(p, pfad[s - 1], pfad[s]))
+				_setze_boden(z * n + x, boden, clampf(radius - e + 0.5, 0.0, 1.0), _maske)
+	return r
+
+#endregion
+
+#region Wasser
+
+func _art() -> Daten.Wasserart:
+	match werkzeug:
+		Werkzeug.FLUSS: return Daten.Wasserart.FLUSS
+		Werkzeug.MEER: return Daten.Wasserart.MEER
+	return Daten.Wasserart.SEE
+
+
+func _boeschung() -> float:
+	return STRAND if werkzeug == Werkzeug.MEER else BOESCHUNG
+
+
+## Die gewuenschte Tiefe an einem Ort, je nach Einstellung fest oder wechselnd.
+func zieltiefe(ort: Vector2) -> float:
+	var t := tiefe
+	match tiefe_modus:
+		Tiefe.VON_BIS:
+			# Weite Mulden und Untiefen, etwa alle 25 m.
+			_tiefen_rauschen.frequency = 0.022
+			var n := clampf(_tiefen_rauschen.get_noise_2dv(ort) * 1.7 + 0.5, 0.0, 1.0)
+			t = lerpf(minf(tiefe_von, tiefe_bis), maxf(tiefe_von, tiefe_bis), n * n * (3.0 - 2.0 * n))
+		Tiefe.NATUERLICH:
+			# Kleinere Unebenheiten, etwa alle 8 m.
+			_tiefen_rauschen.frequency = 0.07
+			t = tiefe * (1.0 + schwankung * clampf(_tiefen_rauschen.get_noise_2dv(ort) * 1.8, -1.0, 1.0))
+	return clampf(t, MIN_TIEFE, MAX_TIEFE[_art()])
+
+
+## Wie tief es "weg" Meter vom Ufer entfernt hoechstens sein kann, gemessen ab Uferhoehe.
+static func ufertiefe(weg: float, art: int, begehbar: bool) -> float:
+	if art == Daten.Wasserart.MEER:
+		# Flacher Strand, danach faellt der Grund steiler ab.
+		if weg < STRAND:
+			return weg * 0.3
+		return STRAND * 0.3 + (weg - STRAND) * (UFER_STEIGUNG if begehbar else STEILUFER)
+	return weg * (UFER_STEIGUNG if begehbar else STEILUFER)
+
+
+## So breit muss ein Gewaesser sein, damit die Mitte diese Tiefe erreicht.
+static func noetige_breite(tief: float, art: int, begehbar: bool) -> float:
+	var ab := tief + UFER
+	var steil := UFER_STEIGUNG if begehbar else STEILUFER
+	if art == Daten.Wasserart.MEER:
+		return 2.0 * (STRAND + maxf(ab - STRAND * 0.3, 0.0) / steil) + 1.5
+	if art == Daten.Wasserart.FLUSS:
+		return 2.0 * ab / (0.9 * steil)
+	return 2.0 * ab / steil + 1.5
+
+
+func _male_see(r: Rect2i, ort: Vector2) -> void:
+	ebenen |= Daten.Ebene.HOEHE | Daten.Ebene.WASSER | Daten.Ebene.BODEN | Daten.Ebene.GRAS
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var rand := _boeschung()
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var e := _entfernung(x * Daten.ZELLE - halb - ort.x, dz)
+			var i := z * n + x
+			if umkehren:
+				if e <= radius:
+					_schuette_zu(i)
+				continue
+			# Die Maske merkt sich, wie nah der Strich diesem Punkt schon gekommen ist.
+			var naehe := radius + rand - e
+			if naehe > _maske[i]:
+				_maske[i] = naehe
+				if e < radius:
+					_d.wasser_soll[i] = tiefe # Vorschau, den genauen Wert setzt _forme_grund().
+				_forme_ufer(i, e, _ziel_hoehe, false)
+
+
+## Entfernt Wasser und hebt den Grund wieder auf Uferhoehe.
+func _schuette_zu(i: int) -> void:
+	var spiegel := _alt_w[i]
+	if spiegel == Daten.KEIN_WASSER:
+		return
+	_d.wasser[i] = Daten.KEIN_WASSER
+	_d.hoehen[i] = maxf(_alt_h[i], spiegel + UFER)
+	_setze_boden(i, Daten.Boden.WIESE, 1.0, _maske_ufer)
+
+
+## Formt Becken, Ufer und Boeschung an einem Punkt mit Abstand "e" zur Mitte des Gewaessers.
+## Bei Seen und Meeren ist das die Vorschau, den endgueltigen Grund legt _forme_grund().
+func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe := 0.0) -> void:
+	var alt := _alt_h[i]
+	var war_wasser := _alt_w[i] > alt
+	var art := _art()
+	var rand := _boeschung()
+	if e < radius:
+		var ab: float
+		var grund := _d.wasser_soll[i] + UFER
+		if art == Daten.Wasserart.FLUSS:
+			# Reicht die Breite nicht, wird das Ufer steiler, ausser es soll begehbar bleiben.
+			var steil := UFER_STEIGUNG
+			if not ufer_begehbar:
+				steil = clampf(grund / (radius * 0.75), UFER_STEIGUNG, 4.0)
+			grund = minf(grund, radius * 0.9 * steil) + extra_tiefe
+			ab = minf((radius - e) * steil, grund)
+		else:
+			ab = minf(ufertiefe(radius - e, art, ufer_begehbar), grund)
+		var soll := spiegel + UFER - ab
+		_d.hoehen[i] = minf(soll, alt) if war_wasser else soll
+		# Ein Fluss, der in einen See muendet, uebernimmt dessen hoeheren Spiegel.
+		_d.wasser[i] = maxf(spiegel, _alt_w[i]) if muendet and war_wasser else spiegel
+		if not (muendet and war_wasser):
+			_d.wasser_art[i] = art
+		_d.boden_b[i * 4 + 3] = 0
+	elif war_wasser:
+		return
+	else:
+		_d.hoehen[i] = lerpf(alt, spiegel + UFER, 1.0 - smoothstep(radius, radius + rand, e))
+	if sandufer:
+		var strand := rand * 0.75 if art == Daten.Wasserart.MEER else 0.4
+		_setze_boden(i, Daten.Boden.SAND, clampf(radius - e + strand + 0.5, 0.0, 1.0), _maske_ufer)
+
+
+## Legt nach einem Strich den endgueltigen Grund: Je weiter das Ufer weg ist, desto tiefer darf es werden.
+## Aeltere Stellen gleiten weich in die neue Form, von Hand geformter Grund behaelt seine Huegel.
+func _forme_grund() -> void:
+	var zone_ := bereich.grow(EINFLUSS).intersection(_d.alles())
+	var neu := _uferabstand(_d.wasser, zone_)
+	var alt := _uferabstand(_alt_w, zone_)
+	var n := _d.punkte()
+	var halb := Vector2.ONE * _d.groesse * 0.5
+	var rand := _boeschung()
+	const VERSATZ := 0.75 # Vom letzten trockenen Punkt bis zur Uferlinie.
+	var geaendert := bereich
+	var k := -1
+	for z in range(zone_.position.y, zone_.end.y):
+		for x in range(zone_.position.x, zone_.end.x):
+			k += 1
+			var i := z * n + x
+			var spiegel := _d.wasser[i]
+			var art := _d.wasser_art[i]
+			if spiegel == Daten.KEIN_WASSER or art == Daten.Wasserart.FLUSS:
+				continue
+			var naehe := _maske[i] - rand
+			if naehe > 0.0 and not umkehren:
+				_d.wasser_soll[i] = zieltiefe(Vector2(x, z) * Daten.ZELLE - halb)
+			var grund := _d.wasser_soll[i] + UFER
+			if naehe > 0.0 and not umkehren:
+				# Nahe am Ufer zaehlt der glatte Pinselrand, weiter draussen der Abstand zum naechsten Land.
+				_d.hoehen[i] = spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, naehe), art, ufer_begehbar), grund)
+				continue
+			if _alt_w[i] == Daten.KEIN_WASSER or absf(neu[k] - alt[k]) < 0.01:
+				continue
+			var form_neu := spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, 0.0), art, ufer_begehbar), grund)
+			var form_alt := spiegel + UFER - minf(ufertiefe(maxf(alt[k] - VERSATZ, 0.0), art, ufer_begehbar), grund)
+			if absf(form_neu - form_alt) > 0.001:
+				# Kleine Abweichungen stammen vom Raster und verschwinden, grosse hat jemand geformt.
+				var rest := _alt_h[i] - form_alt
+				if absf(rest) < 0.8:
+					rest *= 1.0 - smoothstep(0.0, 2.0, absf(neu[k] - alt[k]))
+				_d.hoehen[i] = form_neu + rest
+				geaendert = geaendert.expand(Vector2i(x, z)).expand(Vector2i(x + 1, z + 1))
+	bereich = geaendert
+	if ufer_begehbar:
+		_begrenze_neigung(zone_)
+
+
+## Fuellt den Grund auf, wo er steiler als begehbar abfaellt. Zwei Durchgaenge ueber das Raster genuegen dafuer.
+func _begrenze_neigung(r: Rect2i) -> void:
+	var n := _d.punkte()
+	var b := r.size.x
+	const GERADE := UFER_STEIGUNG * 0.5
+	const SCHRAEG := UFER_STEIGUNG * 0.7071
+	var tiefen := PackedFloat32Array()
+	tiefen.resize(b * r.size.y)
+	var k := 0
+	for z in r.size.y:
+		var i := (z + r.position.y) * n + r.position.x
+		for x in b:
+			var w := _d.wasser[i + x]
+			var t := 0.0
+			if w > Daten.KEIN_WASSER:
+				t = w + UFER - _d.hoehen[i + x]
+				if x > 0: t = minf(t, tiefen[k - 1] + GERADE)
+				if z > 0:
+					t = minf(t, tiefen[k - b] + GERADE)
+					if x > 0: t = minf(t, tiefen[k - b - 1] + SCHRAEG)
+					if x < b - 1: t = minf(t, tiefen[k - b + 1] + SCHRAEG)
+			tiefen[k] = t
+			k += 1
+	var geaendert := bereich
+	for z in range(r.size.y - 1, -1, -1):
+		var i := (z + r.position.y) * n + r.position.x
+		for x in range(b - 1, -1, -1):
+			k -= 1
+			var w := _d.wasser[i + x]
+			if w == Daten.KEIN_WASSER:
+				continue
+			var t := tiefen[k]
+			if x < b - 1: t = minf(t, tiefen[k + 1] + GERADE)
+			if z < r.size.y - 1:
+				t = minf(t, tiefen[k + b] + GERADE)
+				if x < b - 1: t = minf(t, tiefen[k + b + 1] + SCHRAEG)
+				if x > 0: t = minf(t, tiefen[k + b - 1] + SCHRAEG)
+			tiefen[k] = t
+			var hoehe := w + UFER - t
+			if hoehe > _d.hoehen[i + x] + 0.001 and _d.wasser_art[i + x] != Daten.Wasserart.FLUSS:
+				_d.hoehen[i + x] = hoehe
+				var p := Vector2i(x, z) + r.position
+				geaendert = geaendert.expand(p).expand(p + Vector2i.ONE)
+	bereich = geaendert
+
+
+## Abstand jedes Punkts zum naechsten trockenen in Metern. Der Kartenrand gilt nicht als Ufer.
+func _uferabstand(wasser: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
+	var n := _d.punkte()
+	var b := r.size.x
+	var aus := PackedFloat32Array()
+	aus.resize(b * r.size.y)
+	const GERADE := 0.5
+	const SCHRAEG := 0.7071
+	var k := 0
+	for z in r.size.y:
+		var i := (z + r.position.y) * n + r.position.x
+		for x in b:
+			if wasser[i + x] == Daten.KEIN_WASSER:
+				aus[k] = 0.0
+			else:
+				var w := 1000.0
+				if x > 0: w = aus[k - 1] + GERADE
+				if z > 0:
+					w = minf(w, aus[k - b] + GERADE)
+					if x > 0: w = minf(w, aus[k - b - 1] + SCHRAEG)
+					if x < b - 1: w = minf(w, aus[k - b + 1] + SCHRAEG)
+				aus[k] = w
+			k += 1
+	for z in range(r.size.y - 1, -1, -1):
+		for x in range(b - 1, -1, -1):
+			k -= 1
+			var w := aus[k]
+			if w == 0.0:
+				continue
+			if x < b - 1: w = minf(w, aus[k + 1] + GERADE)
+			if z < r.size.y - 1:
+				w = minf(w, aus[k + b] + GERADE)
+				if x < b - 1: w = minf(w, aus[k + b + 1] + SCHRAEG)
+				if x > 0: w = minf(w, aus[k + b - 1] + SCHRAEG)
+			aus[k] = w
+	return aus
+
+
+func _fluss(pfad: PackedVector2Array) -> Rect2i:
+	if pfad.size() < 2 or pfad[0].distance_to(pfad[-1]) < 0.5:
+		return Rect2i()
+	ebenen |= Daten.Ebene.HOEHE | Daten.Ebene.WASSER | Daten.Ebene.BODEN | Daten.Ebene.GRAS
+	pfad = _mit_ende(verteile(pfad, 0.5), pfad[-1])
+	var spiegel := _spiegel_entlang(pfad)
+	# Immer flussabwaerts rechnen, egal in welche Richtung gezogen wurde.
+	if spiegel[0] < spiegel[-1]:
+		pfad.reverse()
+		spiegel.reverse()
+	var faelle := _finde_faelle(spiegel)
+	# Zwischen den Faellen glaetten, die Faelle selbst bleiben scharf.
+	var glatt := PackedFloat32Array()
+	var von := 0
+	for f in faelle + PackedInt32Array([spiegel.size() - 1]):
+		var teil := spiegel.slice(von, f + 1)
+		for durchgang in 3:
+			teil = _mittle(teil, 4)
+		glatt.append_array(teil)
+		von = f + 1
+	# Wasser fliesst nie bergauf.
+	for i in range(1, glatt.size()):
+		glatt[i] = minf(glatt[i], glatt[i - 1])
+
+	var orte := PackedVector2Array()
+	var richtungen := PackedVector2Array()
+	for f in faelle:
+		orte.append((pfad[f] + pfad[f + 1]) * 0.5)
+		richtungen.append(_fallrichtung(orte[-1], (pfad[mini(f + 3, pfad.size() - 1)] - pfad[maxi(f - 2, 0)]).normalized()))
+	# Unter hohen Faellen spuelt das Wasser ein breiteres, tieferes Becken aus.
+	var becken := PackedFloat32Array()
+	var weitestes := 0.0
+	for k in faelle.size():
+		var hoch := glatt[faelle[k]] - glatt[faelle[k] + 1]
+		var eng := k + 1 < faelle.size() and faelle[k + 1] - faelle[k] < (radius + 3.0) * 4.0
+		becken.append(0.0 if eng else clampf(hoch * 0.4, 0.5, 2.5))
+		weitestes = maxf(weitestes, becken[k])
+	var naechster := _entlang(pfad, radius + BOESCHUNG + weitestes)
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for i: int in naechster.punkte:
+		var stelle: float = naechster.strecke[i] - 1 + naechster.anteil[i]
+		# Neben einem Fall entscheidet die Klippe, ob ein Punkt oben oder unten liegt.
+		var p := Vector2((i % n) * Daten.ZELLE - halb, (i / n) * Daten.ZELLE - halb)
+		var e := naechster.abstand[i] as float
+		var tiefer := 0.0
+		for k in faelle.size():
+			if becken[k] > 0.0 and (p - orte[k]).dot(richtungen[k]) > 0.0:
+				var im_becken := p.distance_to(orte[k] + richtungen[k] * (radius * 0.7 + 0.5)) - becken[k]
+				if im_becken < e:
+					e = im_becken
+					tiefer = becken[k] * 0.4 * (1.0 - smoothstep(radius * 0.3, radius, im_becken))
+			if p.distance_squared_to(orte[k]) < (radius + 3.0) * (radius + 3.0):
+				if (p - orte[k]).dot(richtungen[k]) > 0.0:
+					stelle = maxf(stelle, faelle[k] + 1)
+				else:
+					stelle = minf(stelle, faelle[k])
+					break # Weiter unten liegende Faelle gehen diesen Punkt nichts mehr an.
+		if e >= radius + BOESCHUNG:
+			continue
+		var s := mini(int(stelle), glatt.size() - 2)
+		var hier := lerpf(glatt[s], glatt[s + 1], stelle - s)
+		# Neben einem Fall bleibt die Klippe, wie sie ist: nicht anheben, was davor liegt, nicht abtragen, was steht.
+		if naechster.abstand[i] >= radius and absf(_alt_h[i] - hier) > 0.9 and _an_klippe(p, orte):
+			continue
+		if e < radius:
+			_d.wasser_soll[i] = zieltiefe(p) if _alt_w[i] <= _alt_h[i] else _alt_soll[i]
+		_forme_ufer(i, e, hier, true, tiefer)
+	for k in orte.size():
+		_merke_fall(orte[k], richtungen[k], (pfad[faelle[k] + 1] - pfad[faelle[k]]).normalized())
+	return naechster.bereich
+
+
+func _spiegel_entlang(pfad: PackedVector2Array) -> PackedFloat32Array:
+	var aus := PackedFloat32Array()
+	for p in pfad:
+		var w := _d.wasser_bei(p)
+		aus.append(w if w > Daten.KEIN_WASSER else _d.hoehe_bei(p) - UFER)
+	return aus
+
+
+## Findet Stellen, an denen es steiler als 45 Grad hinuntergeht. Liefert die Nummern der Pfadpunkte vor dem Fall.
+## Lange Steilhaenge bekommen mehrere Faelle mit Becken dazwischen, "spiegel" wird dort in Stufen gelegt.
+func _finde_faelle(spiegel: PackedFloat32Array) -> PackedInt32Array:
+	var aus := PackedInt32Array()
+	var i := 0
+	while i < spiegel.size() - 1:
+		if spiegel[i] - spiegel[i + 1] < 0.5:
+			i += 1
+			continue
+		var von := i
+		while i < spiegel.size() - 1 and spiegel[i] - spiegel[i + 1] >= 0.5:
+			i += 1
+		var oben := spiegel[von]
+		var unten := spiegel[i]
+		if oben - unten < WASSERFALL_AB:
+			continue
+		var strecke := i - von
+		var anzahl := maxi(1, roundi(strecke * 0.5 / 2.5))
+		for k in anzahl:
+			aus.append(von + int(strecke * (k + 0.5) / anzahl))
+		for j in range(von, i + 1):
+			var stufe_ := 0
+			for f in aus:
+				if f >= von and j > f:
+					stufe_ += 1
+			spiegel[j] = oben - (oben - unten) * stufe_ / anzahl
+	return aus
+
+
+func _an_klippe(p: Vector2, orte: PackedVector2Array) -> bool:
+	for ort in orte:
+		if p.distance_to(ort) < radius * 2.0 + 6.0:
+			return true
+	return false
+
+
+## Richtung quer zur Klippe hinunter. Verlaeuft sie sehr schraeg zum Fluss, wird gemittelt.
+func _fallrichtung(ort: Vector2, fluss: Vector2) -> Vector2:
+	var gefaelle := Vector2.ZERO
+	for i in 12:
+		var ab := Vector2.from_angle(i * TAU / 12.0) * 1.5
+		gefaelle -= ab * _d.hoehe_bei(ort + ab)
+	var quer := gefaelle.normalized()
+	if quer.dot(fluss) < 0.5:
+		quer = (quer.normalized() + fluss * 1.5).normalized()
+	return quer if quer.dot(fluss) > 0.0 else fluss
+
+
+func _merke_fall(ort: Vector2, richtung: Vector2, fluss: Vector2) -> void:
+	# Wird derselbe Fluss nachgezogen, ersetzt der neue Fall den alten.
+	var bleibt := PackedFloat32Array()
+	for i in range(0, _d.faelle.size(), 4):
+		var mitte := Vector2(_d.faelle[i] + _d.faelle[i + 2], _d.faelle[i + 1] + _d.faelle[i + 3]) * 0.5
+		if mitte.distance_to(ort) > 1.5:
+			bleibt.append_array(_d.faelle.slice(i, i + 4))
+	var breite := (radius + 0.1) / maxf(richtung.dot(fluss), 0.6)
+	# Von links nach rechts so, dass sprungrichtung() flussabwaerts zeigt.
+	var laengs := Vector2(richtung.y, -richtung.x)
+	var a := ort - laengs * breite
+	var b := ort + laengs * breite
+	bleibt.append_array(PackedFloat32Array([a.x, a.y, b.x, b.y]))
+	_d.faelle = bleibt
+
+
+## Sucht zu allen Punkten in "weite" Metern um den Pfad die naechste Strecke.
+func _entlang(pfad: PackedVector2Array, weite: float) -> Dictionary:
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var abstaende := PackedFloat32Array()
+	abstaende.resize(n * n)
+	abstaende.fill(INF)
+	var strecke := {}
+	var anteil := {}
+	var gesamt := Rect2i()
+	for s in range(1, pfad.size()):
+		var a := pfad[s - 1]
+		var ab := pfad[s] - a
+		var laenge2 := maxf(ab.length_squared(), 0.000001)
+		var r := _d.bereich_um(a, weite).merge(_d.bereich_um(pfad[s], weite))
+		if not r.has_area():
+			continue
+		gesamt = gesamt.merge(r) if gesamt.has_area() else r
+		for z in range(r.position.y, r.end.y):
+			for x in range(r.position.x, r.end.x):
+				var p := Vector2(x * Daten.ZELLE - halb, z * Daten.ZELLE - halb) - a
+				var t := clampf(p.dot(ab) / laenge2, 0.0, 1.0)
+				var e := (p - ab * t).length()
+				var i := z * n + x
+				if e < weite and e < abstaende[i]:
+					abstaende[i] = e
+					strecke[i] = s
+					anteil[i] = t
+	return { bereich = gesamt, punkte = strecke.keys(), abstand = abstaende, strecke = strecke, anteil = anteil }
+
+#endregion
+
+#region Sprungkanten
+
+## Hebt den Boden sanft an und laesst ihn an der Linie abrupt fallen. Klappt auf ebenem Grund und am Hang.
+func _kante(pfad: PackedVector2Array) -> Rect2i:
+	if pfad.size() < 2 or pfad[0].distance_to(pfad[-1]) < 1.0:
+		return Rect2i()
+	if umkehren:
+		pfad = pfad.duplicate()
+		pfad.reverse()
+	pfad = _mit_ende(verteile(pfad, 1.0), pfad[-1])
+	ebenen |= Daten.Ebene.HOEHE | Daten.Ebene.KANTEN
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var anlauf := maxf(kanten_hoehe * 5.0, 2.0)
+	var weg := PackedFloat32Array([0.0])
+	for s in range(1, pfad.size()):
+		weg.append(weg[-1] + pfad[s - 1].distance_to(pfad[s]))
+		_d.kanten.append_array(PackedFloat32Array([pfad[s - 1].x, pfad[s - 1].y, pfad[s].x, pfad[s].y]))
+	var naechster := _entlang(pfad, anlauf + 0.5)
+	for i: int in naechster.punkte:
+		var s: int = naechster.strecke[i]
+		var p := Vector2((i % n) * Daten.ZELLE - halb, (i / n) * Daten.ZELLE - halb)
+		var seite := (p - pfad[s - 1]).dot(Daten.sprungrichtung(pfad[s - 1], pfad[s]))
+		if seite > KANTEN_FALL:
+			continue
+		# Zu den Enden hin auslaufen lassen, dort kommt man auch wieder hinauf.
+		var ort := lerpf(weg[s - 1], weg[s], naechster.anteil[i])
+		var f := clampf(minf(ort, weg[-1] - ort), 0.0, 1.0)
+		if f <= 0.0:
+			continue
+		# Der Boden bricht kurz vor der Linie ab, die Felskante des Terrains verdeckt das Raster.
+		seite += KANTEN_FALL * 0.6
+		var profil := 1.0 - seite / KANTEN_FALL if seite > 0.0 else 1.0 + seite / anlauf
+		_d.hoehen[i] = _alt_h[i] + kanten_hoehe * f * clampf(profil, 0.0, 1.0)
+	return naechster.bereich
+
+
+func _radiere_kanten(ort: Vector2) -> void:
+	var bleibt := PackedFloat32Array()
+	for i in range(0, _d.kanten.size(), 4):
+		var mitte := Vector2(_d.kanten[i] + _d.kanten[i + 2], _d.kanten[i + 1] + _d.kanten[i + 3]) * 0.5
+		if _entfernung(mitte.x - ort.x, mitte.y - ort.y) > radius:
+			bleibt.append_array(_d.kanten.slice(i, i + 4))
+	if bleibt.size() != _d.kanten.size():
+		_d.kanten = bleibt
+		ebenen |= Daten.Ebene.KANTEN
+
+#endregion
+
+#region Objekte
+
+func _setze_reihe(pfad: PackedVector2Array) -> void:
+	if typ == null or typ.szenen.is_empty():
+		return
+	var neu := PackedFloat32Array()
+	var kette := typ.art == TerrainObjektTyp.Art.KETTE
+	var laenge := 0.0
+	for s in range(1, pfad.size()):
+		laenge += pfad[s - 1].distance_to(pfad[s])
+	if kette:
+		if laenge < abstand * 0.5:
+			_objekt(neu, pfad[0], 0.0, abstand)
+		else:
+			# Aufrunden: Die Teile werden hoechstens gestaucht, nie auseinandergezogen.
+			var punkte := verteile(pfad, laenge / ceilf(laenge / abstand - 0.05))
+			for s in range(1, punkte.size()):
+				var ab := punkte[s] - punkte[s - 1]
+				_objekt(neu, (punkte[s] + punkte[s - 1]) * 0.5, ab.angle(), ab.length())
+	else:
+		for reihe in reihen:
+			var linie_ := _versetze(pfad, (reihe - (reihen - 1) * 0.5) * abstand)
+			var punkte := verteile(linie_, abstand)
+			if reihe % 2 == 1 and punkte.size() > 1:
+				# Jede zweite Reihe auf Luecke, wirkt dichter und natuerlicher.
+				for s in punkte.size() - 1:
+					punkte[s] = (punkte[s] + punkte[s + 1]) * 0.5
+				punkte.remove_at(punkte.size() - 1)
+			for p in punkte:
+				var ab := Vector2.from_angle(_zufall.randf() * TAU) * _zufall.randf() * typ.versatz * abstand
+				_objekt(neu, p + ab, _zufall.randf() * TAU if typ.zufaellig_drehen else 0.0, 1.0)
+	if neu:
+		_haenge_an(typ, neu)
+
+
+func _haenge_an(was: TerrainObjektTyp, neu: PackedFloat32Array) -> void:
+	var nr := _d.typen.find(was)
+	if nr < 0:
+		_d.typen.append(was)
+		_d.objekte.append(PackedFloat32Array())
+		nr = _d.typen.size() - 1
+	var liste := _d.objekte[nr].duplicate()
+	liste.append_array(neu)
+	_d.objekte[nr] = liste
+	ebenen |= Daten.Ebene.OBJEKTE
+
+
+func _objekt(neu: PackedFloat32Array, ort: Vector2, drehung: float, laengs: float) -> void:
+	if not _d.ist_auf_karte(ort):
+		return
+	# Nicht doppelt auf dieselbe Stelle setzen.
+	var nr := _d.typen.find(typ)
+	if nr >= 0:
+		var frei := abstand * 0.4
+		var liste := _d.objekte[nr]
+		for i in range(0, liste.size(), Daten.SCHRITT):
+			if absf(liste[i] - ort.x) < frei and absf(liste[i + 1] - ort.y) < frei:
+				return
+	neu.append_array(PackedFloat32Array([
+		ort.x, ort.y, drehung,
+		_zufall.randf_range(typ.skala_min, typ.skala_max), laengs,
+		_zufall.randi() % 10000, # Erst beim Anzeigen auf die Zahl der Modelle gekuerzt.
+	]))
+	_merke_objekt(ort)
+
+
+func _merke_objekt(ort: Vector2) -> void:
+	var r := Rect2(ort, Vector2.ZERO).grow(0.1)
+	objekt_bereich = objekt_bereich.merge(r) if objekt_bereich.has_area() else r
+
+
+## Ohne "nur" verschwinden alle Typen im Kreis.
+func _radiere_objekte(ort: Vector2, nur: Array[TerrainObjektTyp] = []) -> void:
+	for nr in _d.objekte.size():
+		if nur and not nur.has(_d.typen[nr]):
+			continue
+		var liste := _d.objekte[nr]
+		var bleibt := PackedFloat32Array()
+		for i in range(0, liste.size(), Daten.SCHRITT):
+			if _entfernung(liste[i] - ort.x, liste[i + 1] - ort.y) > radius:
+				bleibt.append_array(liste.slice(i, i + Daten.SCHRITT))
+			else:
+				_merke_objekt(Vector2(liste[i], liste[i + 1]))
+		if bleibt.size() != liste.size():
+			_d.objekte[nr] = bleibt
+			ebenen |= Daten.Ebene.OBJEKTE
+
+#endregion
+
+#region Streuen und Zonen
+
+func _zelle(ort: Vector2) -> Vector2i:
+	return Vector2i(ort.floor())
+
+
+func _merke_belegte() -> void:
+	_belegt.clear()
+	for nr in _d.objekte.size():
+		var liste := _d.objekte[nr]
+		for i in range(0, liste.size(), Daten.SCHRITT):
+			_belege(Vector2(liste[i], liste[i + 1]), _d.typen[nr])
+
+
+func _belege(ort: Vector2, was: TerrainObjektTyp) -> void:
+	var z := _zelle(ort)
+	if not _belegt.has(z):
+		_belegt[z] = []
+	_belegt[z].append([ort, was])
+
+
+## Verstreut die gewaehlten Typen mit Mindestabstand. Mehrfach ueber dieselbe Stelle zu malen fuellt nur Luecken.
+func _streue(ort: Vector2) -> void:
+	var neu := {}
+	for t in streu_typen:
+		if t == null or t.szenen.is_empty():
+			continue
+		var luft := t.abstand * lerpf(2.4, 0.7, staerke) * sqrt(streu_typen.size())
+		for versuch in clampi(ceili(PI * radius * radius / (luft * luft) / 2.0), 1, 60):
+			var p := ort + Vector2.from_angle(_zufall.randf() * TAU) * sqrt(_zufall.randf()) * radius
+			if not _d.ist_auf_karte(p) or not _ist_frei(p, t, luft) or (nur_passend and not _waechst_hier(p)):
+				continue
+			_belege(p, t)
+			if not neu.has(t):
+				neu[t] = PackedFloat32Array()
+			neu[t].append_array(PackedFloat32Array([
+				p.x, p.y, _zufall.randf() * TAU if t.zufaellig_drehen else 0.0,
+				_zufall.randf_range(t.skala_min, t.skala_max), 1.0, _zufall.randi() % 10000]))
+			_merke_objekt(p)
+	for t: TerrainObjektTyp in neu:
+		_haenge_an(t, neu[t])
+
+
+func _ist_frei(ort: Vector2, was: TerrainObjektTyp, luft: float) -> bool:
+	var weit := ceili(luft)
+	var mitte := _zelle(ort)
+	for z in range(mitte.y - weit, mitte.y + weit + 1):
+		for x in range(mitte.x - weit, mitte.x + weit + 1):
+			for eintrag: Array in _belegt.get(Vector2i(x, z), []):
+				var noetig := luft if eintrag[1] == was else minf(luft * 0.5, 0.8)
+				if ort.distance_squared_to(eintrag[0]) < noetig * noetig:
+					return false
+	return true
+
+
+func _waechst_hier(ort: Vector2) -> bool:
+	return _d.wasser_bei(ort) == Daten.KEIN_WASSER and _d.normale_bei(ort).y > 0.8 \
+			and _d.boden_bei(ort) in [Daten.Boden.WIESE, Daten.Boden.WALDBODEN, Daten.Boden.SAND]
+
+
+## Malt dichten Bewuchs. "staerke" ist die Dichte, mehrfaches Uebermalen haeuft sich nicht auf.
+func _male_foliage(r: Rect2i, ort: Vector2, typen_: Array[TerrainFoliageTyp], an: bool) -> void:
+	if typen_.is_empty() or (not an and _d.foliage.is_empty()):
+		return
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var felder: Array[PackedByteArray] = []
+	var vorher: Array[PackedByteArray] = []
+	for t in typen_:
+		if t == null or (not an and not _d.foliage_typen.has(t)):
+			continue
+		var nr := _d.foliage_nummer(t)
+		felder.append(_d.foliage[nr])
+		if nr >= _alt_foliage.size():
+			vorher.append(PackedByteArray())
+		else:
+			vorher.append(_alt_foliage[nr])
+	if felder.is_empty():
+		return
+	ebenen |= Daten.Ebene.FOLIAGE
+	var ziel := staerke * 255.0 if an else 0.0
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var f := clampf(radius - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) + 0.5, 0.0, 1.0)
+			var i := z * n + x
+			if f <= _maske_foliage[i]:
+				continue
+			_maske_foliage[i] = f
+			for k in felder.size():
+				felder[k][i] = roundi(lerpf(vorher[k][i] if vorher[k] else 0, ziel, f))
+
+
+func _male_zone(r: Rect2i, ort: Vector2) -> void:
+	var nummer := 0
+	if not umkehren:
+		if zone == null:
+			return
+		nummer = _d.zonen_typen.find(zone) + 1
+		if nummer == 0:
+			if _d.zonen_typen.size() >= 31:
+				return
+			_d.zonen_typen.append(zone)
+			nummer = _d.zonen_typen.size()
+	ebenen |= Daten.Ebene.ZONEN
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			if _entfernung(x * Daten.ZELLE - halb - ort.x, dz) <= radius:
+				_d.zonen[z * n + x] = nummer
+
+#endregion
+
+#region Pfade
+
+## Verteilt Punkte gleichmaessig auf dem Pfad, Anfang inklusive, Ende wenn der Abstand aufgeht.
+static func verteile(pfad: PackedVector2Array, weite: float) -> PackedVector2Array:
+	if pfad.size() < 2:
+		return pfad.duplicate()
+	var aus := PackedVector2Array([pfad[0]])
+	var offen := weite
+	for s in range(1, pfad.size()):
+		var a := pfad[s - 1]
+		var laenge := a.distance_to(pfad[s])
+		var weg := 0.0
+		while laenge - weg >= offen - 0.001:
+			weg += offen
+			aus.append(a.lerp(pfad[s], minf(weg / maxf(laenge, 0.0001), 1.0)))
+			offen = weite
+		offen -= laenge - weg
+	return aus
+
+
+## Nimmt einer von Hand gezogenen Linie das Zittern. Anfang und Ende bleiben.
+static func glaette_pfad(pfad: PackedVector2Array) -> PackedVector2Array:
+	if pfad.size() < 3:
+		return pfad.duplicate()
+	var ende := pfad[-1]
+	var p := verteile(pfad, 0.5)
+	if p[-1].distance_to(ende) > 0.05:
+		p.append(ende)
+	for durchgang in 6:
+		var q := p.duplicate()
+		for i in range(1, p.size() - 1):
+			q[i] = (p[i - 1] + p[i] * 2.0 + p[i + 1]) * 0.25
+		p = q
+	return p
+
+
+static func _mit_ende(pfad: PackedVector2Array, ende: Vector2) -> PackedVector2Array:
+	if pfad.size() < 2 or pfad[-1].distance_to(ende) > 0.05:
+		pfad.append(ende)
+	return pfad
+
+
+static func _mittle(werte: PackedFloat32Array, weite: int) -> PackedFloat32Array:
+	var aus := werte.duplicate()
+	for i in range(1, werte.size() - 1):
+		# Zum Ende hin schmaler werden, damit Anfang und Ende ihre Hoehe behalten.
+		var w := mini(weite, mini(i, werte.size() - 1 - i))
+		var summe := 0.0
+		for k in range(i - w, i + w + 1):
+			summe += werte[k]
+		aus[i] = summe / (2 * w + 1)
+	return aus
+
+
+static func _versetze(pfad: PackedVector2Array, seite: float) -> PackedVector2Array:
+	if absf(seite) < 0.001:
+		return pfad.duplicate()
+	if pfad.size() < 2:
+		return PackedVector2Array([pfad[0] + Vector2(0, seite)])
+	var aus := PackedVector2Array()
+	for i in pfad.size():
+		var richtung := (pfad[mini(i + 1, pfad.size() - 1)] - pfad[maxi(i - 1, 0)]).normalized()
+		aus.append(pfad[i] + richtung.orthogonal() * seite)
+	return aus
+
+#endregion

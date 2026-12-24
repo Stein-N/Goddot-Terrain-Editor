@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_4e84u"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/laubbaum_1.tscn" id="2_ghyvb"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/laubbaum_2.tscn" id="3_6xkna"]
+
+[resource]
+script = ExtResource("1_4e84u")
+name = "Laubbaum"
+szenen = Array[PackedScene]([ExtResource("2_ghyvb"), ExtResource("3_6xkna")])
+abstand = 2.8

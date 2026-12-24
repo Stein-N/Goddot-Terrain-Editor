@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TerrainFoliageTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/foliage_gras.tscn" id="1_84i71"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_foliage_typ.gd" id="2_fabkr"]
+
+[resource]
+script = ExtResource("2_fabkr")
+name = "Kurzes Gras"
+modelle = Array[PackedScene]([ExtResource("1_84i71")])
+dichte = 7.0
+wind = 0.5
+sichtweite = 40.0

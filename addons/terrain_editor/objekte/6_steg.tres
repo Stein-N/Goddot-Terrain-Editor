@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_4wowf"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/steg.tscn" id="2_71oed"]
+
+[resource]
+script = ExtResource("1_4wowf")
+name = "Steg / Brücke"
+art = 0
+szenen = Array[PackedScene]([ExtResource("2_71oed")])
+abstand = 1.0
+laengsachse = 1
+schwimmt = true

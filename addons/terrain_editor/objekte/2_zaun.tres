@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_vmroy"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/zaun.tscn" id="2_vi4ll"]
+
+[resource]
+script = ExtResource("1_vmroy")
+name = "Zaun"
+art = 0
+szenen = Array[PackedScene]([ExtResource("2_vi4ll")])

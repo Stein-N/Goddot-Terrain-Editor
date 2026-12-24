@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/hecke.res" id="1_36r7m"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_1dium"]
+size = Vector3(2, 1.2, 0.86)
+
+[node name="Hecke" type="StaticBody3D" unique_id=1713171321]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1988715619]
+mesh = ExtResource("1_36r7m")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=783599102]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+shape = SubResource("BoxShape3D_1dium")

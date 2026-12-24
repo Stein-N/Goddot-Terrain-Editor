@@ -1,0 +1,58 @@
+@tool
+@icon("icons/reihe.svg")
+class_name TerrainObjektTyp
+extends Resource
+## Beschreibt, was der Reihen-Pinsel setzt, z. B. Hecken, Zaeune oder Baeume.
+
+enum Art {
+	KETTE, ## Teile schliessen lueckenlos aneinander an (Hecke, Zaun, Mauer).
+	EINZELN, ## Einzelne Objekte mit Abstand und Zufall (Baeume, Buesche).
+}
+
+enum Achse {
+	AUTOMATISCH, ## Die laengere Seite des Modells.
+	X,
+	Z,
+}
+
+const EIGENE := "res://terrain_objekte"
+const MITGELIEFERT := "res://addons/terrain_editor/objekte"
+
+@export var name := "Neues Objekt"
+@export var art := Art.EINZELN: set = _setze_art
+## Eine oder mehrere Szenen. Bei mehreren wird zufaellig gewechselt.
+@export var szenen: Array[PackedScene] = []: set = _setze_szenen
+## Abstand in Metern. Ketten ignorieren ihn und nutzen die Laenge des Modells.
+@export_range(0.5, 20.0, 0.1, "suffix:m") var abstand := 3.0
+## Welche Seite des Modells bei Ketten der Linie folgt.
+@export var laengsachse := Achse.AUTOMATISCH: set = _setze_achse
+## Liegt auf dem Wasser statt auf dem Grund, z. B. Stege und Bruecken.
+@export var schwimmt := false: set = _setze_schwimmt
+## Kleine Dinge wie Blumen in der Ferne weglassen. 0 zeigt sie immer.
+@export_range(0.0, 300.0, 5.0, "suffix:m") var sichtweite := 0.0: set = _setze_sichtweite
+## Modelle ohne eigene Kollision bekommen eine einfache Form: Ketten eine Box, Einzelne einen Stamm.
+@export var auto_kollision := true
+@export_group("Zufall")
+@export_range(0.1, 3.0, 0.01) var skala_min := 0.9
+@export_range(0.1, 3.0, 0.01) var skala_max := 1.15
+@export var zufaellig_drehen := true
+## Wie weit Objekte von der Linie abweichen duerfen (Anteil am Abstand).
+@export_range(0.0, 0.5, 0.01) var versatz := 0.12
+
+
+## Hast du einen mitgelieferten Typ angepasst, liegt deine Fassung unter gleichem Namen in EIGENE und gilt ueberall.
+func gueltige_fassung() -> TerrainObjektTyp:
+	if resource_path.begins_with(MITGELIEFERT):
+		var eigene := EIGENE.path_join(resource_path.get_file())
+		if ResourceLoader.exists(eigene):
+			var typ := load(eigene) as TerrainObjektTyp
+			if typ:
+				return typ
+	return self
+
+
+func _setze_art(w: Art) -> void: art = w; emit_changed()
+func _setze_szenen(w: Array[PackedScene]) -> void: szenen = w; emit_changed()
+func _setze_achse(w: Achse) -> void: laengsachse = w; emit_changed()
+func _setze_sichtweite(w: float) -> void: sichtweite = w; emit_changed()
+func _setze_schwimmt(w: bool) -> void: schwimmt = w; emit_changed()

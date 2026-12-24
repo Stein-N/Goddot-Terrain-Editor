@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="TerrainSpawnZone" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_eintrag.gd" id="1_f7tbp"]
+[ext_resource type="PackedScene" path="res://beispiel/monster_knubbel.tscn" id="2_v1rid"]
+[ext_resource type="PackedScene" path="res://beispiel/monster_moosi.tscn" id="3_7bxuk"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_zone.gd" id="4_pncit"]
+
+[sub_resource type="Resource" id="Resource_vj5xq"]
+script = ExtResource("1_f7tbp")
+szene = ExtResource("2_v1rid")
+haeufigkeit = 8.0
+
+[sub_resource type="Resource" id="Resource_afraq"]
+script = ExtResource("1_f7tbp")
+szene = ExtResource("3_7bxuk")
+haeufigkeit = 4.0
+gruppe_min = 2
+gruppe_max = 3
+
+[resource]
+script = ExtResource("4_pncit")
+name = "Wiesenmonster"
+monster = Array[ExtResource("1_f7tbp")]([SubResource("Resource_vj5xq"), SubResource("Resource_afraq")])
+hoechstens = 8

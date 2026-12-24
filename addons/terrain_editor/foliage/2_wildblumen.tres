@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainFoliageTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/foliage_wildblume_1.tscn" id="1_mr3ty"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/foliage_wildblume_2.tscn" id="2_fbt8b"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/foliage_wildblume_3.tscn" id="3_sr777"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_foliage_typ.gd" id="4_2xhgf"]
+
+[resource]
+script = ExtResource("4_2xhgf")
+name = "Wildblumen"
+modelle = Array[PackedScene]([ExtResource("1_mr3ty"), ExtResource("2_fbt8b"), ExtResource("3_sr777")])
+wind = 0.45
+sichtweite = 55.0

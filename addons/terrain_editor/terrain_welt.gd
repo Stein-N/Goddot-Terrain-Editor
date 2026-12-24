@@ -1,0 +1,1559 @@
+@tool
+@icon("icons/terrain.svg")
+class_name TerrainWelt
+extends Node3D
+## Gelaende fuer 3D-Rollenspiele und offene Welten. Im Editor anklicken und mit den Pinseln links bemalen.
+##
+## Nuetzlich im Spiel: hoehe_bei(), ist_hohes_gras(), boden_bei() und die Signale fuer hohes Gras.
+
+signal hohes_gras_betreten
+signal hohes_gras_verlassen
+## Kommt nach jedem Meter, den der Spieler im hohen Gras zuruecklegt. Praktisch fuer Geraeusche oder Ereignisse.
+signal hohes_gras_schritt
+## Der Spieler ist ins Wasser geraten, z. B. weil er surft oder hineingesprungen ist.
+signal wasser_betreten
+signal wasser_verlassen
+## Ein Monster einer Spawn-Zone ist erschienen bzw. verschwindet, weil der Spieler zu weit weg ist.
+signal monster_erschienen(monster: Node3D, zone: TerrainSpawnZone)
+signal monster_verschwunden(monster: Node3D, zone: TerrainSpawnZone)
+## Der Spieler hat eine Sprungkante erreicht. "richtung" zeigt dorthin, wo es hinuntergeht.
+signal sprungkante(richtung: Vector3)
+
+const Vorlage := preload("terrain_vorlage.gd")
+const Spawner := preload("terrain_spawner.gd")
+const Foliage := preload("terrain_foliage.gd")
+const SHADER := preload("shader/terrain.gdshader")
+const GRAS_SHADER := preload("shader/gras.gdshader")
+const WASSER_SHADER := preload("shader/wasser.gdshader")
+const FALL_SHADER := preload("shader/wasserfall.gdshader")
+const BLOCK := TerrainDaten.BLOCK
+const ZELLE := TerrainDaten.ZELLE
+const FERN_AB := 70.0 ## Ab hier zeichnet ein groeberes Gitter.
+const SCHUERZE := 1.0
+const STUFE := 0.45 ## Groessere Spruenge des Spiegels zwischen zwei Punkten gehoeren zu einem Wasserfall.
+const WATEN := 0.3 ## Bis zu dieser Tiefe kann man ins Wasser laufen.
+const WAND := 2.5 ## Hoehe der unsichtbaren Waende ueber Wasser und Sprungkanten.
+const KEIN_WASSER := TerrainDaten.KEIN_WASSER
+
+## Die Karte. Wird beim Speichern der Szene automatisch als eigene Datei abgelegt.
+@export var daten: TerrainDaten: set = _setze_daten
+## Farben und Texturen. Leer bedeutet Standard-Aussehen.
+@export var aussehen: TerrainAussehen: set = _setze_aussehen
+## Die Spielfigur. Laesst Gras zur Seite weichen und loest die Signale fuer hohes Gras aus.
+@export var spieler: Node3D: set = _setze_spieler
+## Laesst Monster aus den gemalten Spawn-Zonen erscheinen. Fuer Zwischensequenzen ausschalten.
+@export var monster_spawnen := true
+@export_group("Wasserfall")
+@export var wasserfall_nebel := true: set = _setze_nebel
+## Eigenes Rauschen als Schleife. Leer nutzt das eingebaute.
+@export var wasserfall_klang: AudioStream
+@export_range(-60.0, 12.0, 0.5, "suffix:dB") var wasserfall_lautstaerke := -8.0
+@export var wasserfall_bus := &"Master"
+@export_group("Leistung")
+@export_range(10.0, 300.0, 1.0, "suffix:m") var gras_sichtweite := 80.0: set = _setze_gras_sichtweite
+@export var gras_schatten := false: set = _setze_gras_schatten
+@export_group("Kollision")
+## Haelt die Spielfigur am Ufer auf. Zum Surfen im Spiel ausschalten.
+@export var wasser_sperrt := true: set = _setze_wasser_sperrt
+@export_flags_3d_physics var kollision_ebene := 1: set = _setze_ebene
+@export_flags_3d_physics var kollision_maske := 1: set = _setze_maske
+
+var _material: ShaderMaterial
+var _gras_material: ShaderMaterial
+var _wasser_material: ShaderMaterial
+var _fall_material: ShaderMaterial
+var _textur_h: ImageTexture
+var _textur_a: ImageTexture
+var _textur_b: ImageTexture
+var _textur_c: ImageTexture
+var _textur_d: ImageTexture
+var _kacheln: Array[MeshInstance3D] = [] ## Je Block erst das feine, dann das grobe Gitter.
+var _gras: Array[MultiMeshInstance3D] = []
+var _objekte: Array[Node3D] = []
+var _wasser: Array[MeshInstance3D] = []
+var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
+var _kanten_sperre: StaticBody3D
+var _kanten: MeshInstance3D
+var _faelle: MeshInstance3D
+var _spawner: Node
+var _foliage: Foliage
+var _textur_zonen: ImageTexture
+var _koerper: StaticBody3D
+var _form: CollisionShape3D
+var _vorlagen := {}
+var _boxen := {}
+var _bereit := false
+var _typen_offen := false
+var _foliage_offen := false
+var _im_gras := false
+var _im_wasser := false
+var _gras_weg := 0.0
+var _letzter_ort := Vector3.INF
+
+static var _gitter_fein: ArrayMesh
+static var _gitter_grob: ArrayMesh
+static var _gras_mesh: ArrayMesh
+static var _rauschen: ImageTexture
+static var _nebel_mesh: QuadMesh
+static var _klang: AudioStreamWAV
+
+
+func _ready() -> void:
+	if daten == null:
+		daten = TerrainDaten.neu()
+		# Neue Karten uebernehmen im Editor das gemeinsame Aussehen des Projekts.
+		if Engine.is_editor_hint() and aussehen == null and ResourceLoader.exists(TerrainAussehen.GEMEINSAM):
+			aussehen = load(TerrainAussehen.GEMEINSAM)
+	_bereit = true
+	baue_neu()
+	_setze_spieler(spieler)
+	set_notify_transform(true)
+	if not Engine.is_editor_hint():
+		_suche_spieler.call_deferred()
+
+
+## Ohne zugewiesene Figur gilt der erste Node in der Gruppe "spieler".
+func _suche_spieler() -> void:
+	if spieler == null and is_inside_tree():
+		spieler = get_tree().get_first_node_in_group(&"spieler") as Node3D
+
+
+func _notification(was: int) -> void:
+	if was == NOTIFICATION_TRANSFORM_CHANGED and _material:
+		_setze_versatz()
+	if was == NOTIFICATION_EDITOR_PRE_SAVE:
+		_speichere_karte()
+
+
+func _setze_versatz() -> void:
+	var ort := global_position
+	_material.set_shader_parameter(&"versatz", Vector2(ort.x, ort.z) - Vector2.ONE * daten.groesse * 0.5)
+
+
+#region Abfragen fuer das Spiel
+
+func _lokal(welt: Vector3) -> Vector2:
+	var p := to_local(welt)
+	return Vector2(p.x, p.z)
+
+
+## Hoehe des Bodens an dieser Stelle in Weltkoordinaten.
+func hoehe_bei(welt: Vector3) -> float:
+	var p := _lokal(welt)
+	return to_global(Vector3(p.x, daten.hoehe_bei(p), p.y)).y
+
+
+## Steht an dieser Stelle hohes Gras?
+func ist_hohes_gras(welt: Vector3) -> bool:
+	return daten.gras_bei(_lokal(welt))
+
+
+## Name des Bodens, z. B. fuer Schrittgeraeusche: Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies, Wasser
+## oder der Name eines eigenen Bodens.
+func boden_bei(welt: Vector3) -> StringName:
+	if ist_wasser(welt):
+		return &"Wasser"
+	var boden := daten.boden_bei(_lokal(welt))
+	if boden >= TerrainAussehen.FEST:
+		var typ := aussehen.eigener(boden) if aussehen else null
+		return StringName(typ.name) if typ else &"Wiese"
+	return TerrainDaten.BODEN_NAMEN[boden]
+
+
+## Liegt an dieser Stelle Wasser?
+func ist_wasser(welt: Vector3) -> bool:
+	return daten.wasser_bei(_lokal(welt)) > KEIN_WASSER
+
+
+## Art des Wassers: Fluss, See, Meer oder leer an Land. Praktisch zum Angeln oder Surfen.
+func wasserart_bei(welt: Vector3) -> StringName:
+	var art := daten.wasserart_bei(_lokal(welt))
+	return [&"Fluss", &"See", &"Meer"][art] if art >= 0 else &""
+
+
+## Wassertiefe in Metern, 0 an Land.
+func wassertiefe_bei(welt: Vector3) -> float:
+	return wasserhoehe_bei(welt) - hoehe_bei(welt)
+
+
+## Hoehe des Wasserspiegels in Weltkoordinaten. Ohne Wasser die Hoehe des Bodens.
+func wasserhoehe_bei(welt: Vector3) -> float:
+	var p := _lokal(welt)
+	var h := daten.wasser_bei(p)
+	return to_global(Vector3(p.x, h, p.y)).y if h > KEIN_WASSER else hoehe_bei(welt)
+
+
+## Die Spawn-Zone an dieser Stelle oder null.
+func spawn_zone_bei(welt: Vector3) -> TerrainSpawnZone:
+	var nr := daten.zone_bei(_lokal(welt))
+	return daten.zonen_typen[nr - 1] if nr > 0 and nr <= daten.zonen_typen.size() else null
+
+
+## Alle Monster, die gerade durch Spawn-Zonen da sind.
+func monster() -> Array[Node3D]:
+	return _spawner.alle() if _spawner else ([] as Array[Node3D])
+
+
+## Raeumt alle Monster weg, z. B. vor einem Kampf in eigener Szene.
+func entferne_monster() -> void:
+	if _spawner:
+		_spawner.entferne_alle()
+
+
+func _eigene_koerper() -> Array[RID]:
+	var aus: Array[RID] = []
+	for k: StaticBody3D in [_koerper, _sperre, _kanten_sperre]:
+		if k:
+			aus.append(k.get_rid())
+	return aus
+
+
+func ist_auf_karte(welt: Vector3) -> bool:
+	return daten.ist_auf_karte(_lokal(welt))
+
+
+func _physics_process(_delta: float) -> void:
+	if not is_instance_valid(spieler) or not spieler.is_inside_tree():
+		return
+	var ort := spieler.global_position
+	_gras_material.set_shader_parameter(&"spieler", ort)
+	# Auf Bruecken oder im Sprung hoch ueber dem Gras zaehlt es nicht.
+	var drin := ist_hohes_gras(ort) and absf(ort.y - hoehe_bei(ort)) < 1.5
+	if drin != _im_gras:
+		_im_gras = drin
+		_gras_weg = 0.0
+		if drin:
+			hohes_gras_betreten.emit()
+		else:
+			hohes_gras_verlassen.emit()
+	elif drin:
+		_gras_weg += Vector2(ort.x - _letzter_ort.x, ort.z - _letzter_ort.z).length()
+		if _gras_weg >= 1.0:
+			_gras_weg = fmod(_gras_weg, 1.0)
+			hohes_gras_schritt.emit()
+	# Auf einem Steg steht man ueber dem Wasser, nicht darin.
+	var nass := ist_wasser(ort) and ort.y < wasserhoehe_bei(ort) - 0.05
+	if nass != _im_wasser:
+		_im_wasser = nass
+		if nass:
+			wasser_betreten.emit()
+		else:
+			wasser_verlassen.emit()
+	if daten.kanten and _letzter_ort != Vector3.INF and _letzter_ort != ort:
+		_pruefe_kanten(_lokal(_letzter_ort), _lokal(ort), ort)
+	_letzter_ort = ort
+
+
+func _pruefe_kanten(von: Vector2, nach: Vector2, ort: Vector3) -> void:
+	if von.distance_squared_to(nach) > 9.0 or absf(ort.y - hoehe_bei(ort)) > 3.0:
+		return # Teleportiert oder hoch in der Luft.
+	var k := daten.kanten
+	for i in range(0, k.size(), 4):
+		var a := Vector2(k[i], k[i + 1])
+		if a.distance_squared_to(nach) > 9.0:
+			continue
+		var b := Vector2(k[i + 2], k[i + 3])
+		var richtung := TerrainDaten.sprungrichtung(a, b)
+		if (nach - von).dot(richtung) > 0.0 and _kanten_fall(a, b) >= WATEN and Geometry2D.segment_intersects_segment(von, nach, a, b) != null:
+			sprungkante.emit((global_basis * Vector3(richtung.x, 0, richtung.y)).normalized())
+			return
+
+
+## Um wie viel der Boden an dieser Kante abfaellt. Eingeebnete Kanten zaehlen nicht mehr.
+func _kanten_fall(a: Vector2, b: Vector2) -> float:
+	var mitte := (a + b) * 0.5
+	var vorn := TerrainDaten.sprungrichtung(a, b) * 0.6
+	return daten.hoehe_bei(mitte - vorn) - daten.hoehe_bei(mitte + vorn)
+
+#endregion
+
+#region Einstellungen
+
+func _setze_daten(wert: TerrainDaten) -> void:
+	daten = wert
+	if _bereit:
+		if daten == null:
+			daten = TerrainDaten.neu()
+		baue_neu()
+	update_configuration_warnings()
+
+
+func _setze_aussehen(wert: TerrainAussehen) -> void:
+	if aussehen and aussehen.changed.is_connected(_aktualisiere_aussehen):
+		aussehen.changed.disconnect(_aktualisiere_aussehen)
+	aussehen = wert
+	if aussehen:
+		aussehen.changed.connect(_aktualisiere_aussehen)
+	_aktualisiere_aussehen()
+
+
+func _setze_spieler(wert: Node3D) -> void:
+	spieler = wert
+	set_physics_process(wert != null and not Engine.is_editor_hint())
+
+
+func _setze_gras_sichtweite(wert: float) -> void:
+	gras_sichtweite = wert
+	for g in _gras:
+		g.visibility_range_end = wert
+
+
+func _setze_gras_schatten(wert: bool) -> void:
+	gras_schatten = wert
+	for g in _gras:
+		g.cast_shadow = _schatten(wert)
+
+
+func _setze_wasser_sperrt(wert: bool) -> void:
+	wasser_sperrt = wert
+	if _sperre:
+		for form: CollisionShape3D in _sperre.get_children():
+			form.set_deferred(&"disabled", not wert)
+
+
+func _setze_ebene(wert: int) -> void:
+	kollision_ebene = wert
+	_aktualisiere_ebenen()
+
+
+func _setze_maske(wert: int) -> void:
+	kollision_maske = wert
+	_aktualisiere_ebenen()
+
+
+func _aktualisiere_ebenen() -> void:
+	for k: StaticBody3D in find_children("*", "StaticBody3D", true, false):
+		if k.owner == null and k.has_meta(&"terrain_welt"):
+			k.collision_layer = kollision_ebene
+			k.collision_mask = kollision_maske
+
+
+func _schatten(an: bool) -> GeometryInstance3D.ShadowCastingSetting:
+	return GeometryInstance3D.SHADOW_CASTING_SETTING_ON if an else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+func _aktualisiere_aussehen() -> void:
+	if _material == null:
+		return
+	var a := aussehen if aussehen else TerrainAussehen.new()
+	var farben := PackedColorArray()
+	var texturen: Array = []
+	var groessen := PackedFloat32Array()
+	var mit_textur: Array = []
+	var randsteine: Array = []
+	var lose: Array = []
+	var vorhanden: Array = []
+	for i in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
+		var da := i < TerrainAussehen.FEST or a.eigener(i) != null
+		var t: Texture2D = a.lies(i, &"textur") if da else null
+		vorhanden.append(da)
+		texturen.append(t)
+		mit_textur.append(t != null)
+		farben.append(a.lies(i, &"farbe") if da else Color.WHITE)
+		groessen.append(maxf(a.lies(i, &"groesse"), 0.1) if da else 1.0)
+		randsteine.append(da and a.lies(i, &"randstein"))
+		lose.append(da and a.lies(i, &"lose"))
+	_material.set_shader_parameter(&"farben", farben)
+	_material.set_shader_parameter(&"texturen", texturen)
+	_material.set_shader_parameter(&"mit_textur", mit_textur)
+	_material.set_shader_parameter(&"textur_groessen", groessen)
+	_material.set_shader_parameter(&"mit_randstein", randsteine)
+	_material.set_shader_parameter(&"lose", lose)
+	_material.set_shader_parameter(&"vorhanden", vorhanden)
+	# Bei 90 Grad liegt die Grenze unter null, dann erscheint nie Fels.
+	_material.set_shader_parameter(&"fels_ab", cos(deg_to_rad(a.fels_ab_winkel)) if a.fels_ab_winkel < 90.0 else -1.0)
+	_gras_material.set_shader_parameter(&"farbe", a.hohes_gras)
+	for material: ShaderMaterial in [_wasser_material, _fall_material]:
+		material.set_shader_parameter(&"farbe_flach", a.wasser_flach)
+		material.set_shader_parameter(&"farbe_tief", a.wasser_tief)
+	_wasser_material.set_shader_parameter(&"farbe_tiefsee", a.wasser_tiefsee)
+
+#endregion
+
+#region Aufbau
+
+## Baut die gesamte Anzeige aus den Kartendaten neu auf.
+func baue_neu() -> void:
+	if not daten.ist_gueltig():
+		push_error("TerrainWelt: Die Kartendaten sind unvollstaendig.")
+		return
+	_raeume_auf()
+	_vorlagen.clear()
+	_boxen.clear()
+	_stelle_fassung_um()
+	_nutze_eigene_typen()
+	if _material == null:
+		_material = ShaderMaterial.new()
+		_material.shader = SHADER
+		_gras_material = ShaderMaterial.new()
+		_gras_material.shader = GRAS_SHADER
+		_wasser_material = ShaderMaterial.new()
+		_wasser_material.shader = WASSER_SHADER
+		_fall_material = ShaderMaterial.new()
+		_fall_material.shader = FALL_SHADER
+		_fall_material.render_priority = 1 # Vor der Wasserflaeche dahinter zeichnen.
+	_erzeuge_gemeinsames()
+	_wasser_material.set_shader_parameter(&"rauschen", _rauschen)
+	_fall_material.set_shader_parameter(&"rauschen", _rauschen)
+	_material.set_shader_parameter(&"zelle", ZELLE)
+	_material.set_shader_parameter(&"punkte", daten.punkte())
+	_material.set_shader_parameter(&"rauschen", _rauschen)
+	_aktualisiere_aussehen()
+
+	_textur_h = null
+	_lade_texturen(TerrainDaten.Ebene.ALLES)
+	for i in _bloecke() * _bloecke():
+		var kachel := _kachel_start(i)
+		for grob in 2:
+			var m := MeshInstance3D.new()
+			m.mesh = _gitter_grob if grob else _gitter_fein
+			m.material_override = _material
+			m.position = Vector3(kachel.x - daten.groesse * 0.5, 0, kachel.y - daten.groesse * 0.5)
+			m.set_instance_shader_parameter(&"kachel", kachel)
+			if grob:
+				m.visibility_range_begin = FERN_AB
+			else:
+				m.visibility_range_end = FERN_AB
+			add_child(m, false, INTERNAL_MODE_BACK)
+			_kacheln.append(m)
+		var g := MultiMeshInstance3D.new()
+		g.material_override = _gras_material
+		g.visibility_range_end = gras_sichtweite
+		g.cast_shadow = _schatten(gras_schatten)
+		add_child(g, false, INTERNAL_MODE_BACK)
+		_gras.append(g)
+		_objekte.append(null)
+		var w := MeshInstance3D.new()
+		w.material_override = _wasser_material
+		w.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(w, false, INTERNAL_MODE_BACK)
+		_wasser.append(w)
+
+	_kanten = MeshInstance3D.new()
+	_kanten.material_override = _material
+	_kanten.set_instance_shader_parameter(&"kachel", Vector2.ONE * daten.groesse * 0.5)
+	_kanten.set_instance_shader_parameter(&"frei", true)
+	add_child(_kanten, false, INTERNAL_MODE_BACK)
+	_faelle = MeshInstance3D.new()
+	_faelle.material_override = _fall_material
+	_faelle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_faelle, false, INTERNAL_MODE_BACK)
+
+	_koerper = _neuer_koerper()
+	_form = CollisionShape3D.new()
+	_form.shape = HeightMapShape3D.new()
+	# Die Form hat einen festen Punktabstand von einem Meter und wird gleichmaessig skaliert.
+	_form.scale = Vector3.ONE * ZELLE
+	_koerper.add_child(_form)
+	add_child(_koerper, false, INTERNAL_MODE_BACK)
+	_foliage = Foliage.new()
+	_foliage.terrain = self
+	add_child(_foliage, false, INTERNAL_MODE_BACK)
+	aktualisiere(daten.alles(), TerrainDaten.Ebene.ALLES)
+	_foliage.baue_neu()
+	_setze_versatz()
+	if not Engine.is_editor_hint() and daten.zonen_typen:
+		_spawner = Spawner.new()
+		_spawner.terrain = self
+		_spawner.name = "Monster"
+		add_child(_spawner, false, INTERNAL_MODE_BACK)
+
+
+## Aeltere Karten: aus dem Laengenfaktor der Ketten echte Meter machen.
+func _stelle_fassung_um() -> void:
+	if daten.fassung >= TerrainDaten.FASSUNG:
+		return
+	for nr in daten.typen.size():
+		var typ := daten.typen[nr]
+		if typ == null or typ.art != TerrainObjektTyp.Art.KETTE:
+			continue
+		var laenge := laenge_von(typ)
+		var liste := daten.objekte[nr].duplicate()
+		for i in range(0, liste.size(), TerrainDaten.SCHRITT):
+			liste[i + 4] *= laenge
+		daten.objekte[nr] = liste
+	daten.fassung = TerrainDaten.FASSUNG
+	daten.geaendert = true
+
+
+## Tauscht mitgelieferte Typen gegen deine angepassten und beobachtet alle auf Aenderungen.
+func _nutze_eigene_typen() -> void:
+	for nr in daten.typen.size():
+		var typ := daten.typen[nr]
+		if typ == null:
+			continue
+		var gueltig := typ.gueltige_fassung()
+		if gueltig != typ:
+			daten.typen[nr] = gueltig
+			daten.geaendert = true
+		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_typ_geaendert):
+			gueltig.changed.connect(_typ_geaendert)
+	for nr in daten.foliage_typen.size():
+		var typ := daten.foliage_typen[nr]
+		if typ == null:
+			continue
+		var gueltig := typ.gueltige_fassung()
+		if gueltig != typ:
+			daten.foliage_typen[nr] = gueltig
+			daten.geaendert = true
+		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_foliage_geaendert):
+			gueltig.changed.connect(_foliage_geaendert)
+
+
+func _typ_geaendert() -> void:
+	if is_inside_tree() and not _typen_offen:
+		_typen_offen = true
+		_baue_alle_objekte.call_deferred()
+
+
+func _foliage_geaendert() -> void:
+	if is_inside_tree() and _foliage and not _foliage_offen:
+		_foliage_offen = true
+		(func() -> void:
+			_foliage_offen = false
+			if _foliage:
+				_foliage.baue_neu()).call_deferred()
+
+
+func _baue_alle_objekte() -> void:
+	_typen_offen = false
+	_vorlagen.clear()
+	_baue_objekte(range(_objekte.size()))
+
+
+func _raeume_auf() -> void:
+	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage]]:
+		for knoten: Node in liste:
+			if knoten:
+				remove_child(knoten)
+				knoten.queue_free()
+	_kacheln.clear()
+	_gras.clear()
+	_objekte.clear()
+	_wasser.clear()
+	_spawner = null
+	_foliage = null
+	_koerper = null
+	_sperre = null
+	_kanten_sperre = null
+	_form = null
+
+
+func _neuer_koerper() -> StaticBody3D:
+	var k := StaticBody3D.new()
+	k.set_meta(&"terrain_welt", true)
+	k.collision_layer = kollision_ebene
+	k.collision_mask = kollision_maske
+	return k
+
+
+func _bloecke() -> int:
+	return daten.groesse / BLOCK
+
+
+func _kachel_start(i: int) -> Vector2:
+	return Vector2(i % _bloecke(), i / _bloecke()) * BLOCK
+
+
+## Nummern der Bloecke, die ein Bereich von Rasterpunkten beruehrt.
+func _bloecke_in(bereich: Rect2i, rand := 0) -> PackedInt32Array:
+	var aus := PackedInt32Array()
+	var je := roundi(BLOCK / ZELLE)
+	var letzte := _bloecke() - 1
+	var von := ((bereich.position - Vector2i.ONE * rand) / je).clampi(0, letzte)
+	var bis := ((bereich.end - Vector2i.ONE + Vector2i.ONE * rand) / je).clampi(0, letzte)
+	# Punkte auf der Grenze gehoeren beiden Nachbarn.
+	if (bereich.position.x - rand) % je == 0: von.x = maxi(von.x - 1, 0)
+	if (bereich.position.y - rand) % je == 0: von.y = maxi(von.y - 1, 0)
+	for z in range(von.y, bis.y + 1):
+		for x in range(von.x, bis.x + 1):
+			aus.append(z * (letzte + 1) + x)
+	return aus
+
+
+## Waehrend eines Strichs: nur das Noetigste fuer eine fluessige Vorschau.
+func vorschau(bereich: Rect2i, ebenen: int) -> void:
+	if not bereich.has_area() and not ebenen & TerrainDaten.Ebene.OBJEKTE:
+		return
+	_lade_texturen(ebenen)
+	if ebenen & TerrainDaten.Ebene.HOEHE:
+		for i in _bloecke_in(bereich):
+			_passe_box_an(i, _hoehen_spanne(bereich))
+	if ebenen & TerrainDaten.Ebene.GRAS:
+		for i in _bloecke_in(bereich):
+			_baue_gras(i)
+	if ebenen & TerrainDaten.Ebene.WASSER:
+		for i in _bloecke_in(bereich):
+			_baue_wasser(i)
+	if ebenen & TerrainDaten.Ebene.FOLIAGE:
+		_foliage.aktualisiere(bereich, true)
+	if ebenen & TerrainDaten.Ebene.OBJEKTE:
+		_baue_objekte(_bloecke_in(bereich, 2) if bereich.has_area() else range(_objekte.size()))
+
+
+## Nach einem Strich: alles, was von diesem Bereich abhaengt.
+func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
+	_lade_texturen(ebenen)
+	var e := TerrainDaten.Ebene
+	if ebenen & e.HOEHE:
+		var form := _form.shape as HeightMapShape3D
+		var n := daten.punkte()
+		var hoehen := daten.hoehen.duplicate()
+		for i in hoehen.size():
+			hoehen[i] /= ZELLE
+		if form.map_width != n:
+			form = HeightMapShape3D.new()
+			form.map_width = n
+			form.map_depth = n
+			form.map_data = hoehen
+			_form.shape = form
+		else:
+			form.map_data = hoehen
+		for i in _bloecke_in(bereich):
+			var start := Vector2i(_kachel_start(i) / ZELLE)
+			_setze_box(i, _hoehen_spanne(Rect2i(start, Vector2i.ONE * (roundi(BLOCK / ZELLE) + 1))))
+	if ebenen & (e.HOEHE | e.GRAS | e.BODEN):
+		for i in _bloecke_in(bereich):
+			_baue_gras(i)
+	if ebenen & (e.HOEHE | e.WASSER | e.BODEN | e.FOLIAGE):
+		_foliage.aktualisiere(bereich)
+	if ebenen & (e.HOEHE | e.WASSER):
+		for i in _bloecke_in(bereich):
+			_baue_wasser(i)
+		_baue_faelle()
+	if ebenen & (e.HOEHE | e.KANTEN):
+		_baue_kanten()
+	if ebenen & (e.HOEHE | e.WASSER | e.KANTEN) and not Engine.is_editor_hint():
+		_baue_sperren()
+	if ebenen & e.OBJEKTE:
+		_baue_objekte(range(_objekte.size()))
+	elif ebenen & (e.HOEHE | e.WASSER):
+		_baue_objekte(_bloecke_in(bereich, 8)) # Objekte am Rand reichen in den Nachbarblock.
+
+
+## Blendet die Spawn-Zonen farbig ein. Nur fuer den Editor.
+func zeige_zonen(an: bool) -> void:
+	if _material == null:
+		return
+	_material.set_shader_parameter(&"zeige_zonen", an)
+	if not an:
+		_textur_zonen = null
+		_material.set_shader_parameter(&"zonenkarte", null)
+		return
+	var farben := PackedColorArray()
+	farben.resize(32)
+	for i in mini(daten.zonen_typen.size(), 31):
+		if daten.zonen_typen[i]:
+			farben[i + 1] = daten.zonen_typen[i].farbe
+	_material.set_shader_parameter(&"zonen_farben", farben)
+	var n := daten.punkte()
+	if daten.zonen:
+		_textur_zonen = ImageTexture.create_from_image(_bild(daten.zonen, Image.FORMAT_R8, n))
+	else:
+		_textur_zonen = null
+	_material.set_shader_parameter(&"zonenkarte", _textur_zonen)
+
+
+func _lade_texturen(ebenen: int) -> void:
+	var n := daten.punkte()
+	var e := TerrainDaten.Ebene
+	if ebenen & e.ZONEN and Engine.is_editor_hint() and _material.get_shader_parameter(&"zeige_zonen"):
+		zeige_zonen(true)
+	if _textur_h == null:
+		_textur_h = ImageTexture.create_from_image(_bild(daten.hoehen.to_byte_array(), Image.FORMAT_RF, n))
+		_textur_a = ImageTexture.create_from_image(_bild(daten.boden_a, Image.FORMAT_RGBA8, n))
+		_textur_b = ImageTexture.create_from_image(_bild(daten.boden_b, Image.FORMAT_RGBA8, n))
+		_material.set_shader_parameter(&"hoehenkarte", _textur_h)
+		_material.set_shader_parameter(&"boden_a", _textur_a)
+		_material.set_shader_parameter(&"boden_b", _textur_b)
+		_textur_c = null
+		_lade_eigene_boeden(n)
+		return
+	if ebenen & e.HOEHE:
+		_textur_h.update(_bild(daten.hoehen.to_byte_array(), Image.FORMAT_RF, n))
+	if ebenen & e.BODEN:
+		_textur_a.update(_bild(daten.boden_a, Image.FORMAT_RGBA8, n))
+		_textur_b.update(_bild(daten.boden_b, Image.FORMAT_RGBA8, n))
+		_lade_eigene_boeden(n)
+
+
+## Die beiden Zusatztexturen gibt es nur, wenn eigene Boeden gemalt sind.
+func _lade_eigene_boeden(n: int) -> void:
+	if daten.boden_c.is_empty():
+		_textur_c = null
+		_textur_d = null
+	elif _textur_c == null:
+		_textur_c = ImageTexture.create_from_image(_bild(daten.boden_c, Image.FORMAT_RGBA8, n))
+		_textur_d = ImageTexture.create_from_image(_bild(daten.boden_d, Image.FORMAT_RGBA8, n))
+	else:
+		_textur_c.update(_bild(daten.boden_c, Image.FORMAT_RGBA8, n))
+		_textur_d.update(_bild(daten.boden_d, Image.FORMAT_RGBA8, n))
+		return
+	_material.set_shader_parameter(&"boden_c", _textur_c)
+	_material.set_shader_parameter(&"boden_d", _textur_d)
+
+
+func _bild(bytes: PackedByteArray, format: Image.Format, n: int) -> Image:
+	return Image.create_from_data(n, n, false, format, bytes)
+
+
+func _hoehen_spanne(r: Rect2i) -> Vector2:
+	var n := daten.punkte()
+	var h := daten.hoehen
+	var tief := INF
+	var hoch := -INF
+	for z in range(r.position.y, r.end.y):
+		for i in range(z * n + r.position.x, z * n + r.end.x):
+			var w := h[i]
+			if w < tief: tief = w
+			if w > hoch: hoch = w
+	return Vector2(tief, hoch)
+
+
+func _setze_box(i: int, spanne: Vector2) -> void:
+	var box := AABB(Vector3(0, spanne.x - SCHUERZE, 0), Vector3(BLOCK, spanne.y - spanne.x + SCHUERZE + 0.1, BLOCK))
+	_kacheln[i * 2].custom_aabb = box
+	_kacheln[i * 2 + 1].custom_aabb = box
+
+
+func _passe_box_an(i: int, spanne: Vector2) -> void:
+	var box := _kacheln[i * 2].custom_aabb
+	_setze_box(i, Vector2(minf(spanne.x, box.position.y + SCHUERZE), maxf(spanne.y, box.end.y - 0.1)))
+
+#endregion
+
+#region Hohes Gras
+
+func _baue_gras(block: int) -> void:
+	var b := daten.boden_b
+	var h := daten.hoehen
+	var wasser := daten.wasser
+	var n := daten.punkte()
+	var je := roundi(BLOCK / ZELLE)
+	var start := Vector2i(_kachel_start(block) / ZELLE)
+	var halb := daten.groesse * 0.5
+	var puffer := PackedFloat32Array()
+	for z in range(start.y, start.y + je):
+		for x in range(start.x, start.x + je):
+			var i := z * n + x
+			if b[i * 4 + 3] < 128 or (wasser and wasser[i] > h[i]):
+				continue
+			# Fester Zufall je Punkt, damit das Gras beim Malen nicht springt.
+			var zufall := hash(i)
+			var u := (zufall & 0xff) / 255.0
+			var v := ((zufall >> 8) & 0xff) / 255.0
+			var w := ((zufall >> 16) & 0xff) / 255.0
+			var fx := u * 0.6
+			var fz := v * 0.6
+			var hier := h[i]
+			var rechts := h[i + 1] - hier
+			var unten := h[i + n] - hier
+			if absf(rechts) > 0.5 or absf(unten) > 0.5:
+				continue # An Steilhaengen waechst nichts.
+			var c := cos(w * TAU) * (0.9 + u * 0.3)
+			var s := sin(w * TAU) * (0.9 + u * 0.3)
+			puffer.append_array(PackedFloat32Array([
+				c, 0.0, s, x * ZELLE - halb + fx * ZELLE,
+				0.0, 0.85 + v * 0.35, 0.0, hier + rechts * fx + unten * fz - 0.03,
+				-s, 0.0, c, z * ZELLE - halb + fz * ZELLE,
+			]))
+	var g := _gras[block]
+	if puffer.is_empty():
+		g.multimesh = null
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _gras_mesh
+	mm.instance_count = puffer.size() / 12
+	mm.buffer = puffer
+	g.multimesh = mm
+
+#endregion
+
+#region Wasser
+
+## Baut die Wasserflaeche eines Blocks, nur dort, wo der Spiegel ueber dem Grund liegt.
+func _baue_wasser(block: int) -> void:
+	var anzeige := _wasser[block]
+	anzeige.mesh = null
+	var w := daten.wasser
+	if w.is_empty():
+		return
+	var h := daten.hoehen
+	var n := daten.punkte()
+	var je := roundi(BLOCK / ZELLE)
+	var start := Vector2i(_kachel_start(block) / ZELLE)
+	var halb := daten.groesse * 0.5
+	var nummern := {}
+	var punkte := PackedVector3Array()
+	var tiefen := PackedVector2Array()
+	var gefaelle := PackedVector2Array()
+	var normalen := PackedVector3Array()
+	var indizes := PackedInt32Array()
+	for z in range(start.y, start.y + je):
+		for x in range(start.x, start.x + je):
+			var i := z * n + x
+			if not (w[i] > h[i] or w[i + 1] > h[i + 1] or w[i + n] > h[i + n] or w[i + n + 1] > h[i + n + 1]):
+				continue
+			if _ist_stufe(w[i], w[i + 1], w[i + n], w[i + n + 1]):
+				continue # Hier stuerzt ein Wasserfall hinab, der hat sein eigenes Mesh.
+			# Am Rand fehlende Ecken auf Hoehe der Nachbarn ergaenzen, das Ufer verdeckt sie.
+			var ersatz := maxf(maxf(w[i], w[i + 1]), maxf(w[i + n], w[i + n + 1]))
+			var ecken := PackedInt32Array()
+			for k: int in [i, i + 1, i + n, i + n + 1]:
+				if not nummern.has(k):
+					nummern[k] = punkte.size()
+					var kx := k % n
+					var kz := k / n
+					var y := w[k] if w[k] > KEIN_WASSER else ersatz
+					punkte.append(Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb))
+					tiefen.append(Vector2(y - h[k], 0))
+					var g := Vector2.ZERO
+					if kx > 0 and kx < n - 1 and absf(w[k - 1] - w[k]) < STUFE and absf(w[k + 1] - w[k]) < STUFE:
+						g.x = w[k - 1] - w[k + 1]
+					if kz > 0 and kz < n - 1 and absf(w[k - n] - w[k]) < STUFE and absf(w[k + n] - w[k]) < STUFE:
+						g.y = w[k - n] - w[k + n]
+					gefaelle.append(g / (2.0 * ZELLE))
+					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
+				ecken.append(nummern[k])
+			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
+	if punkte.is_empty():
+		return
+	var felder := []
+	felder.resize(Mesh.ARRAY_MAX)
+	felder[Mesh.ARRAY_VERTEX] = punkte
+	felder[Mesh.ARRAY_NORMAL] = normalen
+	felder[Mesh.ARRAY_TEX_UV] = tiefen
+	felder[Mesh.ARRAY_TEX_UV2] = gefaelle
+	felder[Mesh.ARRAY_INDEX] = indizes
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	anzeige.mesh = mesh
+
+
+## Baut die sichtbaren Felskanten: oben laeuft der Boden weiter, vorn faellt er senkrecht ab.
+## Sie nutzen das Material des Gelaendes, dadurch passen Wiese und Fels von selbst.
+func _baue_kanten() -> void:
+	_kanten.mesh = null
+	var k := daten.kanten
+	var orte := PackedVector3Array()
+	var normalen := PackedVector3Array()
+	var indizes := PackedInt32Array()
+	for i in range(0, k.size(), 4):
+		var a := Vector2(k[i], k[i + 1])
+		var b := Vector2(k[i + 2], k[i + 3])
+		if _kanten_fall(a, b) < 0.15:
+			continue
+		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var vorn_a := vorn
+		var vorn_b := vorn
+		# An Knicken die Richtung mitteln, damit keine Luecke klafft.
+		if i > 0 and a.is_equal_approx(Vector2(k[i - 2], k[i - 1])):
+			vorn_a = (vorn + TerrainDaten.sprungrichtung(Vector2(k[i - 4], k[i - 3]), a)).normalized()
+		if i + 4 < k.size() and b.is_equal_approx(Vector2(k[i + 4], k[i + 5])):
+			vorn_b = (vorn + TerrainDaten.sprungrichtung(b, Vector2(k[i + 6], k[i + 7]))).normalized()
+		for teil in 3:
+			var p := a.lerp(b, teil * 0.5)
+			var v := vorn_a.lerp(vorn_b, teil * 0.5).normalized()
+			var zufall := sin(p.x * 5.3 + p.y * 3.1) * 0.05 + sin(p.x * 11.7 - p.y * 9.1) * 0.03
+			var hinten := p - v * 0.6
+			var rand := p + v * (0.5 + zufall)
+			var y := daten.hoehe_bei(hinten) + 0.01
+			var fuss := minf(daten.hoehe_bei(rand + v * 0.1), y) - 0.15
+			var v3 := Vector3(v.x, 0, v.y)
+			var r3 := Vector3(rand.x, y, rand.y)
+			orte.append_array(PackedVector3Array([
+				Vector3(hinten.x, y, hinten.y), r3 - v3 * 0.1, r3 - v3 * 0.1,
+				r3 + Vector3.DOWN * 0.08, Vector3(rand.x, fuss, rand.y) - v3 * 0.05]))
+			normalen.append_array(PackedVector3Array([Vector3.UP, Vector3.UP, (Vector3.UP + v3 * 0.4).normalized(), (v3 + Vector3.UP * 0.6).normalized(), v3]))
+			if teil == 0:
+				continue
+			var n := orte.size() - 5
+			for zeile: int in [0, 2, 3]:
+				var links := n - 5 + zeile
+				var rechts := n + zeile
+				indizes.append_array(PackedInt32Array([links, rechts, links + 1, rechts, rechts + 1, links + 1]))
+	if indizes.is_empty():
+		return
+	var felder := []
+	felder.resize(Mesh.ARRAY_MAX)
+	felder[Mesh.ARRAY_VERTEX] = orte
+	felder[Mesh.ARRAY_NORMAL] = normalen
+	felder[Mesh.ARRAY_INDEX] = indizes
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	_kanten.mesh = mesh
+
+
+## Springt der Wasserspiegel innerhalb einer Zelle?
+func _ist_stufe(a: float, b: float, c: float, d: float) -> bool:
+	var hoch := maxf(maxf(a, b), maxf(c, d))
+	var tief := hoch
+	for w: float in [a, b, c, d]:
+		if w > KEIN_WASSER:
+			tief = minf(tief, w)
+	return hoch - tief > STUFE
+
+
+## Wasserspiegel in der Naehe eines Ortes, vom Fall aus gesehen. KEIN_WASSER, wenn dort nichts ist.
+func _spiegel_um(ort: Vector2, richtung: Vector2) -> float:
+	for weite: float in [0.8, 1.3, 1.8]:
+		var w := daten.wasser_bei(ort + richtung * weite)
+		if w > KEIN_WASSER:
+			return w
+	return KEIN_WASSER
+
+
+## Baut die Wasserfaelle. Ohne Wasser oben und unten verschwinden sie von selbst.
+func _baue_faelle() -> void:
+	_faelle.mesh = null
+	for kind in _faelle.get_children():
+		_faelle.remove_child(kind)
+		kind.queue_free()
+	var orte := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var farben := PackedColorArray()
+	var normalen := PackedVector3Array()
+	var indizes := PackedInt32Array()
+	for i in range(0, daten.faelle.size(), 4):
+		var a := Vector2(daten.faelle[i], daten.faelle[i + 1])
+		var b := Vector2(daten.faelle[i + 2], daten.faelle[i + 3])
+		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var mitte := (a + b) * 0.5
+		var oben := _spiegel_um(mitte, -vorn)
+		var unten := _spiegel_um(mitte, vorn)
+		if oben == KEIN_WASSER or unten == KEIN_WASSER or oben - unten < STUFE:
+			continue
+		var fall := oben - unten
+		var breite := a.distance_to(b)
+		var v3 := Vector3(vorn.x, 0, vorn.y)
+		var fuss := Transform3D(Basis(Vector3(vorn.y, 0, -vorn.x), Vector3.UP, v3), Vector3(mitte.x, unten + 0.1, mitte.y) + v3 * 1.2)
+		if wasserfall_nebel and fall > 1.0:
+			_faelle.add_child(_neuer_nebel(fuss, breite, fall))
+		if not Engine.is_editor_hint():
+			_faelle.add_child(_neuer_klang(fuss.origin, breite, fall))
+		# Profil: Abstand nach vorn, Hoehe, Schaum. Erst flach ueber die Kante, dann im Bogen hinab.
+		var weit := minf(0.75 + fall * 0.06, 1.2)
+		var profil: Array[Vector3] = [
+			Vector3(-0.8, oben + 0.015, 0.0), Vector3(0.0, oben + 0.01, 0.1), Vector3(weit * 0.6, oben - fall * 0.05, 0.35),
+			Vector3(weit * 0.85, oben - fall * 0.2, 0.1), Vector3(weit, oben - fall * 0.55, 0.0),
+			Vector3(weit + 0.05, unten + minf(fall * 0.2, 0.5), 0.25), Vector3(weit + 0.1, unten - 0.15, 0.9)]
+		# Gischt: liegt knapp ueber dem unteren Becken und laeuft nach vorn aus.
+		var gischt: Array[Vector3] = [Vector3(weit - 0.5, unten + 0.05, 1.0), Vector3(weit + 0.5, unten + 0.05, 1.0), Vector3(weit + 1.1 + minf(fall * 0.12, 0.8), unten + 0.04, 0.0)]
+		var teile := maxi(4, ceili(breite / 0.5))
+		for art in 2:
+			var zeilen := gischt if art else profil
+			var weg := 0.0
+			for z in zeilen.size():
+				if z > 0:
+					weg += Vector2(zeilen[z].x - zeilen[z - 1].x, zeilen[z].y - zeilen[z - 1].y).length()
+				for t in teile + 1:
+					var q := t / float(teile)
+					var p := a.lerp(b, q)
+					# In der Mitte woelbt sich das Wasser etwas weiter vor als am Rand.
+					var bauch := sin(q * PI) * 0.12 * clampf(zeilen[z].x + 0.5, 0.0, 1.0)
+					orte.append(Vector3(p.x, zeilen[z].y, p.y) + v3 * (zeilen[z].x + bauch))
+					uvs.append(Vector2(q * breite + i * 3.7, weg))
+					var rand := clampf(minf(q, 1.0 - q) * breite / 0.4, 0.0, 1.0)
+					farben.append(Color(rand * zeilen[z].z, 0, 1) if art else Color(rand, zeilen[z].z, 0))
+					normalen.append(Vector3.UP if art or z < 2 else v3)
+					if z > 0 and t > 0:
+						var k := orte.size() - 1
+						var d := k - teile - 1
+						indizes.append_array(PackedInt32Array([d - 1, d, k - 1, d, k, k - 1]))
+	if indizes.is_empty():
+		return
+	var felder := []
+	felder.resize(Mesh.ARRAY_MAX)
+	felder[Mesh.ARRAY_VERTEX] = orte
+	felder[Mesh.ARRAY_NORMAL] = normalen
+	felder[Mesh.ARRAY_TEX_UV] = uvs
+	felder[Mesh.ARRAY_COLOR] = farben
+	felder[Mesh.ARRAY_INDEX] = indizes
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	_faelle.mesh = mesh
+
+
+## Spruehnebel, der am Fuss des Falls aufsteigt.
+func _neuer_nebel(lage: Transform3D, breite: float, fall: float) -> GPUParticles3D:
+	if _nebel_mesh == null:
+		var verlauf := GradientTexture2D.new()
+		verlauf.width = 64
+		verlauf.height = 64
+		verlauf.fill = GradientTexture2D.FILL_RADIAL
+		verlauf.fill_from = Vector2(0.5, 0.5)
+		verlauf.fill_to = Vector2(0.5, 0.0)
+		verlauf.gradient = Gradient.new()
+		verlauf.gradient.set_color(0, Color.WHITE)
+		verlauf.gradient.set_color(1, Color(1, 1, 1, 0))
+		var material := StandardMaterial3D.new()
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+		material.vertex_color_use_as_albedo = true
+		material.albedo_texture = verlauf
+		material.render_priority = 2
+		_nebel_mesh = QuadMesh.new()
+		_nebel_mesh.size = Vector2.ONE * 2.2
+		_nebel_mesh.material = material
+	var ablauf := ParticleProcessMaterial.new()
+	ablauf.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
+	ablauf.emission_box_extents = Vector3(breite * 0.45, 0.1, 0.35)
+	ablauf.direction = Vector3(0, 1, 0.7)
+	ablauf.spread = 35.0
+	ablauf.initial_velocity_min = 0.3
+	ablauf.initial_velocity_max = 0.9 + minf(fall, 8.0) * 0.1
+	ablauf.gravity = Vector3(0, -0.15, 0)
+	ablauf.damping_min = 0.2
+	ablauf.damping_max = 0.4
+	ablauf.scale_min = 0.6
+	ablauf.scale_max = 1.3
+	var blende := Gradient.new()
+	blende.set_color(0, Color(1, 1, 1, 0))
+	blende.set_color(1, Color(1, 1, 1, 0))
+	blende.add_point(0.25, Color(0.96, 0.99, 1.0, 0.42))
+	var rampe := GradientTexture1D.new()
+	rampe.gradient = blende
+	ablauf.color_ramp = rampe
+	var nebel := GPUParticles3D.new()
+	nebel.transform = lage
+	nebel.amount = clampi(roundi(breite * (2.0 + minf(fall, 8.0) * 0.5)), 8, 64)
+	nebel.lifetime = 2.6
+	nebel.preprocess = 2.6
+	nebel.process_material = ablauf
+	nebel.draw_pass_1 = _nebel_mesh
+	nebel.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	nebel.visibility_aabb = AABB(Vector3(-breite, -1, -2), Vector3(breite * 2.0, 5, 7))
+	nebel.visibility_range_end = 80.0
+	return nebel
+
+
+func _neuer_klang(ort: Vector3, breite: float, fall: float) -> AudioStreamPlayer3D:
+	var klang := AudioStreamPlayer3D.new()
+	klang.stream = wasserfall_klang if wasserfall_klang else _rauschklang()
+	klang.position = ort
+	klang.bus = wasserfall_bus
+	# Grosse Faelle sind lauter, weiter zu hoeren und klingen tiefer.
+	var wucht := clampf(fall * breite / 20.0, 0.1, 2.0)
+	klang.volume_db = wasserfall_lautstaerke + linear_to_db(sqrt(wucht))
+	klang.unit_size = 4.0 + wucht * 3.0
+	klang.max_distance = 25.0 + wucht * 20.0
+	klang.pitch_scale = lerpf(1.25, 0.8, clampf(fall / 8.0, 0.0, 1.0))
+	klang.autoplay = true
+	return klang
+
+
+## Drei Sekunden Wasserrauschen, einmal berechnet, damit das Addon keine Tondatei braucht.
+static func _rauschklang() -> AudioStreamWAV:
+	if _klang:
+		return _klang
+	const RATE := 22050
+	var laenge := RATE * 3
+	var blende := RATE / 4
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 11
+	var werte := PackedFloat32Array()
+	werte.resize(laenge + blende)
+	var tief := 0.0
+	var mittel := 0.0
+	for i in werte.size():
+		var weiss := zufall.randf_range(-1.0, 1.0)
+		tief += (weiss - tief) * 0.03
+		mittel += (weiss - mittel) * 0.25
+		werte[i] = tief * 2.2 + mittel * 0.45 + weiss * 0.05
+	var bytes := PackedByteArray()
+	bytes.resize(laenge * 2)
+	for i in laenge:
+		var w := werte[i]
+		if i < blende: # Das Ende in den Anfang ueberblenden, dann knackt die Schleife nicht.
+			var t := i / float(blende)
+			w = w * sqrt(t) + werte[laenge + i] * sqrt(1.0 - t)
+		bytes.encode_s16(i * 2, int(clampf(w * 0.6, -1.0, 1.0) * 32767.0))
+	_klang = AudioStreamWAV.new()
+	_klang.format = AudioStreamWAV.FORMAT_16_BITS
+	_klang.mix_rate = RATE
+	_klang.data = bytes
+	_klang.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	_klang.loop_end = laenge
+	return _klang
+
+
+func _setze_nebel(wert: bool) -> void:
+	wasserfall_nebel = wert
+	if _faelle:
+		_baue_faelle()
+
+
+## Unsichtbare Waende am Ufer und an Sprungkanten. Sie halten nur von einer Seite auf:
+## Aus dem Wasser und die Kante hinunter kommt man immer.
+func _baue_sperren() -> void:
+	for alt: StaticBody3D in [_sperre, _kanten_sperre]:
+		if alt:
+			remove_child(alt)
+			alt.queue_free()
+	_sperre = null
+	_kanten_sperre = null
+	# Auf der Felskante kann man stehen, davor ragt die Wand auf.
+	var kanten := _kanten.mesh.get_faces() if _kanten.mesh else PackedVector3Array()
+	for i in range(0, daten.kanten.size(), 4):
+		var a := Vector2(daten.kanten[i], daten.kanten[i + 1])
+		var b := Vector2(daten.kanten[i + 2], daten.kanten[i + 3])
+		if _kanten_fall(a, b) < WATEN:
+			continue
+		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var oben := daten.hoehe_bei((a + b) * 0.5 - vorn * 0.6)
+		_wand(kanten, a + vorn * 0.5, b + vorn * 0.5, oben - 3.0, oben + WAND, vorn)
+	_kanten_sperre = _neue_sperre(kanten)
+	if daten.wasser.is_empty():
+		return
+	var ufer := _finde_ufer()
+	_sperre = _neue_sperre(_ufer_waende(ufer, PackedFloat32Array()))
+	_setze_wasser_sperrt(wasser_sperrt)
+	if _sperre:
+		_oeffne_bruecken(ufer)
+
+
+func _neue_sperre(flaechen: PackedVector3Array) -> StaticBody3D:
+	if flaechen.is_empty():
+		return null
+	var koerper := _neuer_koerper()
+	var form := CollisionShape3D.new()
+	form.shape = ConcavePolygonShape3D.new()
+	(form.shape as ConcavePolygonShape3D).set_faces(flaechen)
+	koerper.add_child(form)
+	add_child(koerper, false, INTERNAL_MODE_BACK)
+	return koerper
+
+
+## Senkrechte Flaeche zwischen a und b, die nur aus Richtung "vorn" aufhaelt.
+func _wand(flaechen: PackedVector3Array, a: Vector2, b: Vector2, unten: float, oben: float, vorn: Vector2) -> void:
+	if (b - a).orthogonal().dot(vorn) < 0.0:
+		var c := a
+		a = b
+		b = c
+	var a_u := Vector3(a.x, unten, a.y)
+	var a_o := Vector3(a.x, oben, a.y)
+	var b_u := Vector3(b.x, unten, b.y)
+	var b_o := Vector3(b.x, oben, b.y)
+	flaechen.append_array(PackedVector3Array([a_u, b_u, a_o, b_u, b_o, a_o]))
+
+
+## Verfolgt die Linie, an der das Wasser tiefer als WATEN wird.
+## Je Strecke: Anfang (x, z), Ende (x, z), Richtung zum Land (x, z), Wasserspiegel.
+func _finde_ufer() -> PackedFloat32Array:
+	var aus := PackedFloat32Array()
+	var n := daten.punkte()
+	var h := daten.hoehen
+	var w := daten.wasser
+	var halb := daten.groesse * 0.5
+	for z in n - 1:
+		for x in n - 1:
+			var i := z * n + x
+			if w[i] == KEIN_WASSER and w[i + 1] == KEIN_WASSER and w[i + n] == KEIN_WASSER and w[i + n + 1] == KEIN_WASSER:
+				continue
+			for dreieck: Array in [[i, i + 1, i + n], [i + 1, i + n + 1, i + n]]:
+				var orte: Array[Vector2] = []
+				var tief := Vector2.ZERO
+				var flach := Vector2.ZERO
+				var spiegel := KEIN_WASSER
+				for e in 3:
+					var a: int = dreieck[e]
+					var b: int = dreieck[(e + 1) % 3]
+					var ta := maxf(w[a] - h[a], -1.0) - WATEN
+					var tb := maxf(w[b] - h[b], -1.0) - WATEN
+					spiegel = maxf(spiegel, w[a])
+					if (ta > 0.0) != (tb > 0.0):
+						var pa := Vector2(a % n, a / n) * ZELLE - Vector2.ONE * halb
+						var pb := Vector2(b % n, b / n) * ZELLE - Vector2.ONE * halb
+						orte.append(pa.lerp(pb, ta / (ta - tb)))
+						tief = pa if ta > 0.0 else pb
+						flach = pb if ta > 0.0 else pa
+				if orte.size() == 2 and orte[0].distance_squared_to(orte[1]) > 0.0001:
+					var quer := (orte[1] - orte[0]).orthogonal().normalized()
+					if quer.dot(flach - tief) < 0.0:
+						quer = -quer
+					aus.append_array(PackedFloat32Array([orte[0].x, orte[0].y, orte[1].x, orte[1].y, quer.x, quer.y, spiegel]))
+	return aus
+
+
+func _ufer_waende(ufer: PackedFloat32Array, hoehen: PackedFloat32Array) -> PackedVector3Array:
+	var flaechen := PackedVector3Array()
+	for i in ufer.size() / 7:
+		var k := i * 7
+		var oben := ufer[k + 6] + (hoehen[i] if hoehen else WAND)
+		_wand(flaechen, Vector2(ufer[k], ufer[k + 1]), Vector2(ufer[k + 2], ufer[k + 3]), ufer[k + 6] - 1.0, oben, Vector2(ufer[k + 4], ufer[k + 5]))
+	return flaechen
+
+
+## Laesst die Wand unter Stegen und Bruecken enden, sonst kaeme man nicht hinueber.
+func _oeffne_bruecken(ufer: PackedFloat32Array) -> void:
+	var sperre := _sperre
+	for i in 3: # Stege und Bruecken muessen erst in der Physik angekommen sein.
+		await get_tree().physics_frame
+		if not is_inside_tree() or sperre != _sperre:
+			return
+	var raum := get_world_3d().direct_space_state
+	var hoehen := PackedFloat32Array()
+	hoehen.resize(ufer.size() / 7)
+	hoehen.fill(WAND)
+	var offen := false
+	var ausser: Array[RID] = [_sperre.get_rid(), _koerper.get_rid()]
+	if _kanten_sperre:
+		ausser.append(_kanten_sperre.get_rid())
+	if spieler is CollisionObject3D:
+		ausser.append((spieler as CollisionObject3D).get_rid())
+	for i in hoehen.size():
+		var k := i * 7
+		var ort := Vector3((ufer[k] + ufer[k + 2]) * 0.5, ufer[k + 6], (ufer[k + 1] + ufer[k + 3]) * 0.5)
+		var strahl := PhysicsRayQueryParameters3D.create(to_global(ort + Vector3.UP * (WAND + 0.1)), to_global(ort), kollision_maske | kollision_ebene, ausser)
+		var treffer := raum.intersect_ray(strahl)
+		if treffer:
+			hoehen[i] = maxf(to_local(treffer.position).y - ort.y - 0.12, -0.5)
+			offen = true
+	if offen:
+		var form := _sperre.get_child(0) as CollisionShape3D
+		(form.shape as ConcavePolygonShape3D).set_faces(_ufer_waende(ufer, hoehen))
+
+
+## Nach dem Hinzufuegen oder Entfernen einer Bruecke im laufenden Spiel aufrufen.
+func aktualisiere_sperren() -> void:
+	_baue_sperren()
+
+#endregion
+
+#region Hecken, Zaeune, Baeume
+
+func _hole_vorlage(szene: PackedScene) -> Vorlage:
+	if not _vorlagen.has(szene):
+		_vorlagen[szene] = Vorlage.new(szene)
+	return _vorlagen[szene]
+
+
+## Laenge eines Kettenglieds in Metern.
+## Bei mehreren Modellen zaehlt das erste.
+func laenge_von(typ: TerrainObjektTyp) -> float:
+	if typ.szenen.is_empty() or typ.szenen[0] == null:
+		return 1.0
+	var masse := _hole_vorlage(typ.szenen[0]).masse.size
+	return maxf(masse.x if _folgt_x(typ, _hole_vorlage(typ.szenen[0])) else masse.z, 0.1)
+
+
+func _folgt_x(typ: TerrainObjektTyp, vorlage: Vorlage) -> bool:
+	return vorlage.entlang_x if typ.laengsachse == TerrainObjektTyp.Achse.AUTOMATISCH else typ.laengsachse == TerrainObjektTyp.Achse.X
+
+
+func _baue_objekte(bloecke: Variant) -> void:
+	var gemeint := {}
+	for i: int in bloecke:
+		gemeint[i] = {}
+		if _objekte[i]:
+			remove_child(_objekte[i])
+			_objekte[i].queue_free()
+			_objekte[i] = null
+	var halb := daten.groesse * 0.5
+	var letzte := _bloecke() - 1
+	for nr in daten.typen.size():
+		var typ := daten.typen[nr]
+		if typ == null or typ.szenen.is_empty():
+			continue
+		var liste := daten.objekte[nr]
+		for i in range(0, liste.size(), TerrainDaten.SCHRITT):
+			var bx := clampi(int((liste[i] + halb) / BLOCK), 0, letzte)
+			var bz := clampi(int((liste[i + 1] + halb) / BLOCK), 0, letzte)
+			var block := bz * (letzte + 1) + bx
+			if not gemeint.has(block):
+				continue
+			var ort := Vector2(liste[i], liste[i + 1])
+			if typ.art == TerrainObjektTyp.Art.EINZELN:
+				_merke_objekt(gemeint[block], typ, int(liste[i + 5]), func(_v: Vorlage) -> Transform3D: return _lage_einzeln(ort, liste[i + 2], liste[i + 3]))
+				continue
+			# Ist das Modell kuerzer als sein Platz, fuellen mehrere die Laenge aus.
+			var meter := liste[i + 4]
+			var teile := maxi(1, roundi(meter / laenge_von(typ)))
+			var weg := Vector2.from_angle(liste[i + 2]) * meter / teile
+			for k in teile:
+				var mitte := ort + weg * (k - (teile - 1) * 0.5)
+				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile))
+	for block: int in gemeint:
+		if not gemeint[block].is_empty():
+			_objekte[block] = _baue_objekt_block(gemeint[block])
+			add_child(_objekte[block], false, INTERNAL_MODE_BACK)
+
+
+func _merke_objekt(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, lage: Callable) -> void:
+	var szene := typ.szenen[zufall % typ.szenen.size()]
+	if szene == null:
+		return
+	var vorlage := _hole_vorlage(szene)
+	if typ.auto_kollision and not typ.schwimmt:
+		vorlage.ergaenze_kollision(typ.art == TerrainObjektTyp.Art.KETTE)
+	vorlage.sichtweite = typ.sichtweite
+	if not gruppen.has(vorlage):
+		gruppen[vorlage] = []
+	gruppen[vorlage].append(lage.call(vorlage))
+
+
+func _lage_einzeln(ort: Vector2, drehung: float, skala: float) -> Transform3D:
+	# Tiefster Punkt unter dem Stamm, damit am Hang nichts schwebt.
+	var h := daten.hoehe_bei(ort)
+	for ab: Vector2 in [Vector2(0.25, 0), Vector2(-0.25, 0), Vector2(0, 0.25), Vector2(0, -0.25)]:
+		h = minf(h, daten.hoehe_bei(ort + ab))
+	return Transform3D(Basis(Vector3.UP, drehung).scaled(Vector3.ONE * skala), Vector3(ort.x, h, ort.y))
+
+
+## Worauf ein Objekt liegt: auf dem Grund oder knapp ueber dem Wasser.
+func _auflage(ort: Vector2, schwimmt: bool) -> float:
+	var h := daten.hoehe_bei(ort)
+	return maxf(h, daten.wasser_bei(ort) + 0.2) if schwimmt else h
+
+
+func _lage_kette(vorlage: Vorlage, typ: TerrainObjektTyp, ort: Vector2, drehung: float, meter: float) -> Transform3D:
+	var entlang_x := _folgt_x(typ, vorlage)
+	var laenge := maxf(vorlage.masse.size.x if entlang_x else vorlage.masse.size.z, 0.1)
+	var halb := Vector2.from_angle(drehung) * meter * 0.5
+	var a := ort - halb
+	var b := ort + halb
+	var von := Vector3(a.x, _auflage(a, typ.schwimmt), a.y)
+	var bis := Vector3(b.x, _auflage(b, typ.schwimmt), b.y)
+	var weg := bis - von
+	var streckung := weg.length() / laenge
+	var d := weg.normalized()
+	var seite := Vector3.UP.cross(d).normalized()
+	var oben := d.cross(seite)
+	var basis_ := Basis(d * streckung, oben, -seite) if entlang_x else Basis(seite, oben, d * streckung)
+	var mitte := vorlage.masse.get_center()
+	var ausgleich := Vector3(mitte.x, 0, 0) if entlang_x else Vector3(0, 0, mitte.z)
+	return Transform3D(basis_, (von + bis) * 0.5 - basis_ * ausgleich)
+
+
+func _baue_objekt_block(gruppen: Dictionary) -> Node3D:
+	var block := Node3D.new()
+	var koerper: StaticBody3D
+	for vorlage: Vorlage in gruppen:
+		var lagen: Array = gruppen[vorlage]
+		for m in vorlage.meshes.size():
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = vorlage.meshes[m]
+			mm.instance_count = lagen.size()
+			for i in lagen.size():
+				mm.set_instance_transform(i, lagen[i] * vorlage.mesh_lagen[m])
+			var anzeige := MultiMeshInstance3D.new()
+			anzeige.multimesh = mm
+			if vorlage.sichtweite > 0.0:
+				anzeige.visibility_range_end = vorlage.sichtweite
+				anzeige.visibility_range_end_margin = 4.0
+			block.add_child(anzeige)
+		if Engine.is_editor_hint():
+			continue # Kollision der Objekte wird nur im Spiel gebraucht.
+		for f in vorlage.formen.size():
+			if koerper == null:
+				koerper = _neuer_koerper()
+				block.add_child(koerper)
+			for lage: Transform3D in lagen:
+				_fuege_form_hinzu(koerper, vorlage.formen[f], lage * vorlage.form_lagen[f])
+	return block
+
+
+func _fuege_form_hinzu(koerper: StaticBody3D, form: Shape3D, lage: Transform3D) -> void:
+	var skala := lage.basis.get_scale()
+	var box := form as BoxShape3D
+	if box:
+		# Ungleich skalierte Formen mag die Physik nicht, darum die Box selbst anpassen.
+		var mass := (box.size * skala).snappedf(0.01)
+		if not _boxen.has(mass):
+			var neu := BoxShape3D.new()
+			neu.size = mass
+			_boxen[mass] = neu
+		form = _boxen[mass]
+		lage.basis = lage.basis.orthonormalized()
+	elif not is_equal_approx(skala.x, skala.y) or not is_equal_approx(skala.y, skala.z):
+		lage.basis = lage.basis.orthonormalized()
+	var besitzer := koerper.create_shape_owner(koerper)
+	koerper.shape_owner_set_transform(besitzer, lage)
+	koerper.shape_owner_add_shape(besitzer, form)
+
+#endregion
+
+#region Gemeinsame Bausteine
+
+static func _erzeuge_gemeinsames() -> void:
+	if _gitter_fein:
+		return
+	_gitter_fein = _baue_gitter(ZELLE)
+	_gitter_grob = _baue_gitter(ZELLE * 2.0)
+	_gras_mesh = _baue_grasbueschel()
+	var rauschen := FastNoiseLite.new()
+	rauschen.seed = 7
+	rauschen.frequency = 0.03
+	rauschen.fractal_octaves = 4
+	var bild := rauschen.get_seamless_image(256, 256)
+	bild.generate_mipmaps()
+	_rauschen = ImageTexture.create_from_image(bild)
+
+
+## Ein flaches Gitter von einem Block Groesse mit herabhaengender Schuerze gegen Ritzen.
+static func _baue_gitter(zelle: float) -> ArrayMesh:
+	var n := roundi(BLOCK / zelle) + 1
+	var punkte := PackedVector3Array()
+	var indizes := PackedInt32Array()
+	for z in n:
+		for x in n:
+			punkte.append(Vector3(x * zelle, 0, z * zelle))
+	for z in n - 1:
+		for x in n - 1:
+			var i := z * n + x
+			indizes.append_array(PackedInt32Array([i, i + 1, i + n, i + 1, i + n + 1, i + n]))
+	# Rand im Uhrzeigersinn (von oben gesehen) umlaufen.
+	var rand := PackedInt32Array()
+	for x in n - 1: rand.append(x)
+	for z in n - 1: rand.append(z * n + n - 1)
+	for x in range(n - 1, 0, -1): rand.append((n - 1) * n + x)
+	for z in range(n - 1, 0, -1): rand.append(z * n)
+	var unten := punkte.size()
+	for i in rand:
+		punkte.append(punkte[i] + Vector3.DOWN * SCHUERZE)
+	for k in rand.size():
+		var k2 := (k + 1) % rand.size()
+		indizes.append_array(PackedInt32Array([rand[k], unten + k, rand[k2], rand[k2], unten + k, unten + k2]))
+	var felder := []
+	felder.resize(Mesh.ARRAY_MAX)
+	felder[Mesh.ARRAY_VERTEX] = punkte
+	felder[Mesh.ARRAY_INDEX] = indizes
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	return mesh
+
+
+## Ein Bueschel aus sieben Halmen. UV.y laeuft vom Fuss (0) zur Spitze (1).
+static func _baue_grasbueschel() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 3
+	for i in 7:
+		var winkel := i * TAU / 7.0 + zufall.randf() * 0.5
+		var aussen := Vector3(cos(winkel), 0, sin(winkel))
+		var quer := aussen.cross(Vector3.UP) * 0.055
+		var fuss := aussen * (0.05 + zufall.randf() * 0.2)
+		var hoch := 0.6 + zufall.randf() * 0.3
+		var mitte := fuss + aussen * 0.07 + Vector3.UP * hoch * 0.55
+		var spitze := fuss + aussen * (0.2 + zufall.randf() * 0.1) + Vector3.UP * hoch
+		for p: Array in [[fuss - quer, 0.0], [fuss + quer, 0.0], [mitte - quer * 0.8, 0.55], [mitte - quer * 0.8, 0.55], [fuss + quer, 0.0], [mitte + quer * 0.8, 0.55], [mitte - quer * 0.8, 0.55], [mitte + quer * 0.8, 0.55], [spitze, 1.0]]:
+			st.set_normal(Vector3.UP)
+			st.set_uv(Vector2(0.5, p[1]))
+			st.add_vertex(p[0])
+	st.index()
+	return st.commit()
+
+#endregion
+
+#region Editor
+
+## Zeigt den Pinselkreis an einer lokalen Stelle. Radius 0 blendet ihn aus.
+func zeige_pinsel(ort: Vector2, radius: float, eckig: bool, farbe: Color) -> void:
+	if _material:
+		_material.set_shader_parameter(&"pinsel", Vector4(ort.x + daten.groesse * 0.5, ort.y + daten.groesse * 0.5, radius, 1.0 if eckig else 0.0))
+		_material.set_shader_parameter(&"pinsel_farbe", farbe)
+
+
+## Stellt einen Ausschnitt wieder her (Rueckgaengig und Wiederholen).
+func wende_an(zustand: Dictionary) -> void:
+	daten.schreibe(zustand)
+	if zustand.has("groesse"):
+		baue_neu()
+		return
+	var ebenen := 0
+	if zustand.has("hoehen"): ebenen |= TerrainDaten.Ebene.HOEHE
+	if zustand.has("boden_a"): ebenen |= TerrainDaten.Ebene.BODEN | TerrainDaten.Ebene.GRAS
+	if zustand.has("objekte"):
+		ebenen |= TerrainDaten.Ebene.OBJEKTE
+		_nutze_eigene_typen()
+	if zustand.has("wasser"): ebenen |= TerrainDaten.Ebene.WASSER
+	if zustand.has("kanten"): ebenen |= TerrainDaten.Ebene.KANTEN
+	if zustand.has("zonen"): ebenen |= TerrainDaten.Ebene.ZONEN
+	if zustand.has("foliage"):
+		ebenen |= TerrainDaten.Ebene.FOLIAGE
+		_nutze_eigene_typen()
+	aktualisiere(zustand.bereich, ebenen)
+
+
+## Das Terrain derselben Szene, das an dieser Seite anliegt: { terrain, laengs, hoehe } oder {}.
+func nachbar_an(seite: TerrainDaten.Seite) -> Dictionary:
+	var weg := TerrainDaten.aussen(seite)
+	for anderes: Node in get_tree().get_nodes_in_group(&"terrain_welt_editor"):
+		var t := anderes as TerrainWelt
+		if t == self or t == null or t.daten == null or not (t.owner == owner or t.owner == self or t == owner):
+			continue
+		var ab := t.global_position - global_position
+		var quer := ab.x * weg.x + ab.z * weg.y
+		var laengs := ab.x if weg.x == 0 else ab.z
+		var soll := (daten.groesse + t.daten.groesse) * 0.5
+		if absf(quer - soll) < 0.1 and absf(laengs) < soll - 1.0:
+			return { terrain = t, laengs = roundi(laengs / ZELLE), hoehe = ab.y }
+	return {}
+
+
+func _speichere_karte() -> void:
+	if daten == null or not Engine.is_editor_hint():
+		return
+	if aussehen and aussehen.geaendert and aussehen.resource_path.get_extension() == "tres":
+		if ResourceSaver.save(aussehen) == OK:
+			aussehen.geaendert = false
+	var wurzel := owner if owner else self
+	var szene := wurzel.scene_file_path
+	var neu := daten.resource_path.is_empty() or daten.resource_path.contains("::")
+	if not neu and not daten.geaendert:
+		return
+	var pfad := daten.resource_path
+	if neu:
+		var stamm := szene.get_basename() if szene else "res://" + String(wurzel.name).to_snake_case()
+		pfad = stamm + "_karte.res"
+		var nr := 2
+		while FileAccess.file_exists(pfad) or ResourceLoader.exists(pfad):
+			pfad = "%s_karte_%d.res" % [stamm, nr]
+			nr += 1
+	if daten.szene.is_empty():
+		daten.szene = szene
+	var fehler := ResourceSaver.save(daten, pfad, ResourceSaver.FLAG_COMPRESS)
+	if fehler != OK:
+		push_error("TerrainWelt: Karte konnte nicht gespeichert werden (%s): %s" % [pfad, error_string(fehler)])
+		return
+	daten.take_over_path(pfad)
+	daten.geaendert = false
+
+
+## Trennt die Karte von anderen Szenen. Beim naechsten Speichern entsteht eine eigene Datei.
+func eigene_kopie() -> TerrainDaten:
+	var kopie := TerrainDaten.new()
+	kopie.fassung = daten.fassung
+	kopie.angeschlossen = daten.angeschlossen
+	kopie.schreibe(daten.gesamt())
+	return kopie
+
+
+func ist_geteilt() -> bool:
+	if daten == null or not is_inside_tree():
+		return false
+	var wurzel := owner if owner else self
+	if daten.szene and wurzel.scene_file_path and daten.szene != wurzel.scene_file_path and FileAccess.file_exists(daten.szene):
+		return true
+	for anderes: Node in get_tree().get_nodes_in_group(&"terrain_welt_editor"):
+		if anderes != self and anderes.owner == owner and (anderes as TerrainWelt).daten == daten:
+			return true
+	return false
+
+
+func _enter_tree() -> void:
+	if Engine.is_editor_hint():
+		add_to_group(&"terrain_welt_editor")
+		update_configuration_warnings()
+
+
+func _get_configuration_warnings() -> PackedStringArray:
+	if ist_geteilt():
+		return ["Diese Karte wird auch an anderer Stelle benutzt. Änderungen wirken sich dort ebenfalls aus. Klicke links in der Werkzeugleiste auf „Eigene Kopie“."]
+	return []
+
+#endregion

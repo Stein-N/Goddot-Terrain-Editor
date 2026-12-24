@@ -1,0 +1,141 @@
+# Spec-Sheet: Modelle und Texturen für den Goddot Terrain Editor
+
+Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funktioniert. **Muss** heißt: sonst klappt es nicht richtig. **Empfohlen** heißt: sieht besser aus oder läuft schneller. Beim Hinzufügen prüft das Addon die wichtigsten Punkte und meldet Auffälligkeiten unten rechts im Editor.
+
+## Kurzfassung
+
+| | Hecke, Zaun, Mauer (Kette) | Baum, Busch, Laterne (Einzeln) | Steg, Brücke | Straße, Weg, Boden (Textur) |
+| --- | --- | --- | --- | --- |
+| **Datei** | `.glb`, `.gltf`, `.tscn`, `.scn` | wie links | wie links | `.png`, `.jpg`, `.webp`, `.tga` |
+| **Größe** | 1 bis 3 m lang, ideal 2 m | echte Größe in Metern | 1 m lang, ab 1,5 m breit | 1024 × 1024 Pixel |
+| **Ursprung** | unten in der Mitte | unten in der Mitte des Stamms | Mitte, auf Höhe der Lauffläche | – |
+| **Ausrichtung** | längere Seite auf X oder Z | egal | Laufrichtung auf X oder Z | ohne Laufrichtung |
+| **Dreiecke** | bis 5.000 je Teil | bis 10.000 | bis 1.000 | – |
+| **Kollision** | optional, sonst automatisch | optional, sonst automatisch | **Muss** | – |
+
+## Für alle Modelle
+
+**Muss**
+- **Maßstab:** 1 Einheit = 1 Meter. In Blender vor dem Export *Strg+A → Alle Transformationen anwenden*.
+- **Oben ist +Y.** Der glTF-Export aus Blender stellt das mit *+Y oben* selbst um.
+- **Ursprung am Boden:** Die Unterkante liegt bei Höhe 0. Wurzeln oder Fundament dürfen etwas darunter reichen, das hilft am Hang.
+- **Feste Meshes:** Übernommen werden sichtbare `MeshInstance3D` mit ihren Materialien und alle `CollisionShape3D`.
+- **Nicht übernommen** werden Skripte, Animationen, Skelette, Lichter, Partikel und Sounds. Solche Objekte stellst du als normale Szene auf die Karte.
+
+**Empfohlen**
+- **Wenige Materialien:** 1 bis 2 je Modell. Jedes weitere kostet pro 32-m-Block einen Zeichenaufruf mehr.
+- **Texturen** 512 bis 1024 Pixel. Blätter mit *Alpha-Schnitt* (Alpha Scissor) statt weicher Transparenz.
+- **LODs an:** Godot erzeugt sie beim Import von `.glb` von selbst, sofern *Generate LODs* an bleibt.
+- **Farbvielfalt über Varianten:** Mehrere Modelle in einem Typ werden zufällig gemischt.
+
+## Ketten: Hecke, Zaun, Mauer
+
+Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt.
+
+**Muss**
+- **Beide Enden passen aneinander.** Das linke Ende eines Teils stößt direkt an das rechte des nächsten.
+- **Nichts ragt über die Enden hinaus.** Als Länge zählt die gesamte Ausdehnung, auch ein einzelnes abstehendes Blatt.
+- **Quer zur Laufrichtung mittig** auf dem Ursprung. In Laufrichtung gleicht das Addon selbst aus.
+- **Längere Seite = Laufrichtung.** Ist ein Modell breiter als lang, unter *Weitere Einstellungen …* die *Laengsachse* auf X oder Z stellen.
+
+**Empfohlen**
+- **Pfosten nur an einem Ende oder in der Mitte.** Stehen sie an beiden Enden, verdoppeln sie sich an jeder Naht.
+- **2 m lang.** Kürzere Teile (1 m) folgen Kurven und Hügeln besser.
+- **Mehrere Varianten gleich lang** bauen. Die Länge des ersten Modells bestimmt die Einteilung.
+- **Leicht abgerundete Enden** kaschieren den Spalt außen an engen Kurven.
+
+Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht angepasst. Tauschst du ein Modell aus, füllt das neue die vorhandenen Plätze. Kürzere Teile werden wiederholt, deutlich längere gestaucht. Ist das neue Modell länger als etwa 3 m, die Reihe besser neu ziehen. Eigene Eck- oder Endstücke gibt es nicht.
+
+## Einzelne Objekte: Bäume, Büsche, Laternen
+
+- **Ursprung in der Stammmitte**, nicht in der Mitte der Krone. Darum wird gedreht.
+- **Rundum ansehnlich**, denn jedes Stück wird zufällig gedreht. Für Laternen *Zufaellig Drehen* ausschalten.
+- **Größe** schwankt ab Werk zwischen 90 und 115 %, einstellbar je Typ.
+- **Wurzeln 0,1 bis 0,3 m tief** unter den Ursprung ziehen, dann schwebt am Hang nichts.
+
+## Foliage: Bilder und Modelle für dichten Bewuchs
+
+**Aus Bildern**
+- **Muss:** PNG, WebP oder TGA mit durchsichtigem Hintergrund. Die Pflanze steht unten auf der Bildkante, ohne leeren Rand darunter.
+- **Harte Kanten:** Alles unter 50 % Deckkraft wird weggelassen, weiche Übergänge fransen aus.
+- **256 bis 512 Pixel** hoch reichen. Das Seitenverhältnis bleibt erhalten, die Höhe in Metern stellt man im Typ ein.
+- **Ohne Schatten** im Bild und von der Seite gesehen. Daraus entstehen drei gekreuzte Flächen.
+
+**Aus Modellen**
+- **Sehr sparsam:** 5 bis 200 Dreiecke, ein Material. Auf einer Wiese stehen schnell Tausende.
+- **Ursprung am Fuß**, der Wind biegt alles ab dort nach oben.
+- **Material:** Bei Wind über 0 übernimmt das Addon Farbe, Textur und Punktfarben eines normalen Materials. Eigene Shader bleiben unverändert und bekommen keinen Wind.
+- **Kollision** wird ignoriert.
+
+## Kleines zum Streuen: Pilze, Muscheln, Steine
+
+- **Sparsam:** bis 300 Dreiecke, ein Material. Davon stehen schnell Hunderte auf der Karte.
+- **Kleine Gruppen** (3 bis 5 Pilze) in einem Modell wirken voller als einzelne.
+- **Sichtweite** im Typ setzen, 60 m reichen für Blumen. *Auto Kollision* für Blumen ausschalten.
+
+## Monster für Spawn-Zonen
+
+- **Muss:** Die Szene hat einen 3D-Node als Wurzel, am besten `CharacterBody3D`. Hier bleiben Skripte und Animationen erhalten.
+- **Muss:** Ursprung zwischen den Füßen. Bei Schwimmern auf Höhe der Wasserlinie.
+- **Muss:** Es bewegt sich selbst. Die Zone sorgt nur für Erscheinen und Verschwinden.
+- **Revier:** `global_position` in `_ready()` ist der Erscheinungsort. Darum herum wandern lassen, sonst verlässt es die Zone.
+- **Blickrichtung** gibt die Zone zufällig vor.
+- **Schwimmer:** als *Wasser* markieren und *Platz* auf den Schwimmradius stellen, damit es nicht ans Ufer stößt.
+- **Dreiecke:** bis 10.000, denn oft sind 10 bis 20 gleichzeitig zu sehen.
+
+## Stege und Brücken
+
+- **Muss: eigene Kollision** mit ebener Lauffläche. Hier ergänzt das Addon nichts, weil Geländer sonst den Weg versperren.
+- **Muss:** Im Typ *Schwimmt* einschalten. Dann liegt das Modell auf dem Wasser und an Land auf dem Boden.
+- **Lauffläche auf Höhe 0 bis 0,06 m** über dem Ursprung. Der liegt 0,2 m über dem Wasser, so entsteht keine Stufe zum Ufer.
+- **1 m kurze Teile** und eine passende *Laengsachse* einstellen, weil sie meist breiter als lang sind.
+- **Geländer** nur an den Seiten, mit eigener schmaler Kollision.
+
+## Kollision
+
+Ohne eigene Form ergänzt das Addon eine einfache: Ketten bekommen eine Box in Modellgröße, einzelne Objekte einen Zylinder am Stamm. Abschalten lässt sich das je Typ mit *Auto Kollision*, etwa für Büsche zum Durchlaufen.
+
+Eigene Formen legst du so an:
+- **In Godot:** Szene mit `StaticBody3D` und `CollisionShape3D`. Box, Zylinder und Kapsel sind am schnellsten.
+- **In Blender:** Ein einfaches Objekt mit der Endung `-colonly` (nur Kollision) oder `-convcolonly` (konvex) benennen.
+
+Hecken und Zäune am besten höher als die Sprunghöhe deiner Figur machen.
+
+## Texturen für Straßen, Wege und Böden
+
+**Muss**
+- **Nahtlos kachelbar** in beide Richtungen.
+- **Quadratisch.** Andere Formate werden verzerrt.
+- **Nur Farbe** (Albedo, sRGB). Normal- und Roughness-Maps nutzt das Gelände nicht.
+- **Keine Laufrichtung.** Die Textur liegt von oben auf der Karte und dreht sich nicht mit der Straße. Mittelstreifen, Fahrspuren oder Schienen gehen daher nicht. Bretter und Platten schon, sie zeigen aber überall in dieselbe Richtung.
+
+**Empfohlen**
+- **1024 × 1024 Pixel** auf 2 m. 512 reicht für ruhige Böden, mehr als 2048 lohnt nicht.
+- **Keine Schatten oder Glanzlichter** in der Textur, das Licht kommt aus der Szene.
+- **Gleichmäßig:** Auffällige Flecken oder einzelne Blumen wiederholen sich sichtbar.
+- **Motiv passend zur Kachel:** Ein 25 cm breiter Pflasterstein ist bei 2 m Kachel und 1024 Pixeln 128 Pixel breit.
+- **Transparenz** weglassen, sie wird ignoriert.
+
+Mipmaps schaltet das Addon beim Auswählen selbst ein. Kachelgröße (0,5 bis 16 m), Rand und Randstein stellst du in der Werkzeugleiste ein. Je Aussehen sind acht eigene Typen möglich.
+
+## Zum Vergleich
+
+Gemessen an Modellen aus einem echten Spielprojekt, die alle funktionieren:
+
+| Modell | Größe (B × H × T) | Dreiecke | Materialien |
+| --- | --- | --- | --- |
+| Hecke im Holzkasten | 1,10 × 1,30 × 2,05 m | 15.728 | 6 Oberflächen in 2 Meshes |
+| Zaun | 2,07 × 0,97 × 0,14 m | 616 | 1 |
+| Laubbaum | 3,61 × 5,01 × 3,44 m | 2.356 | 4 |
+| Zehn Nadelbäume | 1,8 bis 4,9 m breit, 2,6 bis 7,5 m hoch | 5.830 bis 15.748 | 1 |
+
+Der Zaun ist ein gutes Vorbild. Die Hecke darf für lange Reihen gern sparsamer sein: weniger Dreiecke und höchstens zwei Materialien.
+
+## Checkliste vor dem Export
+
+- [ ] Transformationen angewendet, Größe in Metern stimmt
+- [ ] Unterkante auf Höhe 0, Ursprung mittig
+- [ ] Kette: Enden schließen bündig, nichts steht über
+- [ ] Höchstens zwei Materialien, Dreiecke im Rahmen
+- [ ] Kollision vorhanden oder automatische gewünscht
+- [ ] Textur: quadratisch, nahtlos, ohne Richtung und Schatten

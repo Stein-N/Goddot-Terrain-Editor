@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/zaun.res" id="1_pao7r"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_m3tum"]
+size = Vector3(2, 1.05, 0.16)
+
+[node name="Zaun" type="StaticBody3D" unique_id=1181456946]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=517903018]
+mesh = ExtResource("1_pao7r")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=1711354199]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.525, 0)
+shape = SubResource("BoxShape3D_m3tum")

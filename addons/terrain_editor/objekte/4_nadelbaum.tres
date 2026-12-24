@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_anwnu"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/nadelbaum_1.tscn" id="2_b2ag5"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/nadelbaum_2.tscn" id="3_8tfna"]
+
+[resource]
+script = ExtResource("1_anwnu")
+name = "Nadelbaum"
+szenen = Array[PackedScene]([ExtResource("2_b2ag5"), ExtResource("3_8tfna")])
+abstand = 2.4

@@ -1,0 +1,173 @@
+extends "res://tests/test_terrain.gd"
+## Prueft eigene Boeden, ausgetauschte Texturen und Modelle sowie die Umstellung alter Karten.
+## Aufruf: godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd
+
+
+func _laufe() -> void:
+	_pruefe_eigene_boeden()
+	_pruefe_modelltausch()
+	_pruefe_kollision()
+	_pruefe_vorlage()
+	_pruefe_alte_karte()
+	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
+	quit(1 if _fehler else 0)
+
+
+func _pruefe_eigene_boeden() -> void:
+	print("Eigene Boeden")
+	var a := TerrainAussehen.new()
+	for i in 8:
+		var typ := TerrainBodenTyp.new()
+		typ.name = "Weg %d" % i
+		a.setze_eigenen(a.freier_platz(), typ)
+	_pruefe(a.freier_platz() == -1 and a.boeden().size() == 16, "Acht eigene Typen passen hinein")
+	var d := TerrainDaten.neu(64)
+	var t := TerrainWelt.new()
+	t.daten = d
+	t.aussehen = a
+	root.add_child(t)
+	var p := _pinsel(W.STRASSE, 1.5)
+	p.boden = 9
+	var strich := _ziehe(p, d, Vector2(-20, 0), Vector2(20, 0))
+	p.boden = 15
+	_ziehe(p, d, Vector2(0, -20), Vector2(0, 20))
+	_pruefe(t.boden_bei(Vector3(-10, 0, 0)) == &"Weg 1" and t.boden_bei(Vector3(0, 0, 10)) == &"Weg 7", "Strassen aus eigenen Typen, boden_bei() nennt ihren Namen")
+	p = _pinsel(W.BODEN)
+	p.boden = B.SAND
+	_male(p, d, [Vector2(0, 10)])
+	_pruefe(t.boden_bei(Vector3(0, 0, 10)) == &"Sand" and d.boden_d[_punkt(d, Vector2(0, 10)) + 3] == 0, "Sand ersetzt den eigenen Boden vollstaendig")
+	a.setze_eigenen(9, null)
+	_pruefe(t.boden_bei(Vector3(-10, 0, 0)) == &"Wiese" and a.eigener(15).name == "Weg 7", "Entfernter Typ wird zu Wiese, die anderen bleiben an ihrem Platz")
+	d.schreibe(strich.vorher)
+	_pruefe(d.boden_bei(Vector2(-10, 0)) == B.WIESE, "Rueckgaengig entfernt die Strasse")
+	d.schreibe(d.in_groesse(128))
+	_pruefe(d.ist_gueltig() and d.boden_bei(Vector2(0, 15)) == 15, "Kartengroesse aendern behaelt eigene Boeden")
+	var pfad := "user://test_aussehen.tres"
+	a.setze(5, &"textur", PlaceholderTexture2D.new())
+	a.setze(15, &"lose", true)
+	ResourceSaver.save(a, pfad)
+	var b: TerrainAussehen = ResourceLoader.load(pfad, "", ResourceLoader.CACHE_MODE_IGNORE)
+	_pruefe(b.lies(5, &"textur") != null and b.lies(15, &"lose") and b.lies(15, &"name") == "Weg 7" and b.eigener(9) == null, "Aussehen laedt unveraendert")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(pfad))
+	t.free()
+
+
+func _punkt(d: TerrainDaten, ort: Vector2) -> int:
+	return (roundi((ort.y + d.groesse * 0.5) * 2.0) * d.punkte() + roundi((ort.x + d.groesse * 0.5) * 2.0)) * 4
+
+
+func _kasten(mass: Vector3) -> PackedScene:
+	var m := MeshInstance3D.new()
+	m.mesh = BoxMesh.new()
+	(m.mesh as BoxMesh).size = mass
+	m.position.y = mass.y * 0.5
+	var wurzel := Node3D.new()
+	wurzel.add_child(m)
+	m.owner = wurzel
+	var s := PackedScene.new()
+	s.pack(wurzel)
+	wurzel.free()
+	return s
+
+
+## Enden aller Teile entlang X, sortiert. Gemessen an der Kollision, denn ohne Grafikausgabe
+## kennt Godot die Lage gebuendelter Meshes nicht. Beide entstehen aus derselben Lage.
+func _strecken(t: TerrainWelt) -> Array[Vector2]:
+	var aus: Array[Vector2] = []
+	for block in t._objekte:
+		if block == null:
+			continue
+		for k in block.get_children():
+			if k is StaticBody3D:
+				for besitzer: int in k.get_shape_owners():
+					var form: BoxShape3D = k.shape_owner_get_shape(besitzer, 0)
+					var x: float = k.shape_owner_get_transform(besitzer).origin.x
+					aus.append(Vector2(x - form.size.x * 0.5, x + form.size.x * 0.5))
+	aus.sort_custom(func(a: Vector2, b: Vector2) -> bool: return a.x < b.x)
+	return aus
+
+
+func _groesste_luecke(strecken: Array[Vector2]) -> float:
+	var luecke := 0.0
+	for i in range(1, strecken.size()):
+		luecke = maxf(luecke, absf(strecken[i].x - strecken[i - 1].y))
+	return luecke
+
+
+func _pruefe_modelltausch() -> void:
+	print("Modelle austauschen")
+	var typ := TerrainObjektTyp.new()
+	typ.art = TerrainObjektTyp.Art.KETTE
+	typ.szenen = [_kasten(Vector3(2, 1, 0.5))] as Array[PackedScene]
+	var d := TerrainDaten.neu(64)
+	_ziehe(_reihe(typ, 2.0), d, Vector2(-10, 0), Vector2(10, 0))
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	_pruefe(_strecken(t).size() == 10, "Vorher: 10 Teile zu 2 m")
+	for fall: Array in [[1.0, 20], [0.7, 30], [3.0, 10]]:
+		typ.szenen = [_kasten(Vector3(fall[0], 1, 0.3))] as Array[PackedScene]
+		t._baue_alle_objekte()
+		var s := _strecken(t)
+		_pruefe(s.size() == fall[1] and _groesste_luecke(s) < 0.01 and absf(s[0].x + 10.0) < 0.01, "Modell mit %.1f m: %d Teile, weiterhin lueckenlos (%.3f m)" % [fall[0], s.size(), _groesste_luecke(s)])
+	typ.szenen = [_kasten(Vector3(2, 1, 0.5)), _kasten(Vector3(2, 2, 0.5))] as Array[PackedScene]
+	t._baue_alle_objekte()
+	var arten := {}
+	for block in t._objekte:
+		if block:
+			for m in block.get_children():
+				if m is MultiMeshInstance3D:
+					arten[m.multimesh.mesh] = true
+	_pruefe(arten.size() == 2 and _strecken(t).size() == 10, "Ein hinzugefuegtes Modell mischt sich in die vorhandene Reihe")
+	t.free()
+
+
+func _pruefe_kollision() -> void:
+	print("Kollision ohne eigene Form")
+	var v := TerrainWelt.Vorlage.new(_kasten(Vector3(2, 1, 0.5)))
+	v.ergaenze_kollision(true)
+	_pruefe(v.formen[0] is BoxShape3D and (v.formen[0] as BoxShape3D).size.is_equal_approx(Vector3(2, 1, 0.5)), "Ketten bekommen eine Box in Modellgroesse")
+	v = TerrainWelt.Vorlage.new(_kasten(Vector3(3, 5, 3)))
+	v.ergaenze_kollision(false)
+	_pruefe(v.formen[0] is CylinderShape3D and (v.formen[0] as CylinderShape3D).radius <= 0.5, "Einzelne Objekte bekommen einen Stamm")
+	v = TerrainWelt.Vorlage.new(load("res://addons/terrain_editor/modelle/hecke.tscn"))
+	var vorher := v.formen.duplicate()
+	v.ergaenze_kollision(true)
+	_pruefe(v.formen == vorher, "Vorhandene Kollision bleibt")
+
+
+func _pruefe_vorlage() -> void:
+	print("Modellpruefung")
+	for datei in DirAccess.get_files_at("res://addons/terrain_editor/objekte"):
+		var typ: TerrainObjektTyp = load("res://addons/terrain_editor/objekte/" + datei)
+		var hinweise := PackedStringArray()
+		for szene in typ.szenen:
+			hinweise.append_array(TerrainWelt.Vorlage.new(szene).pruefe(typ.art == TerrainObjektTyp.Art.KETTE, typ.schwimmt))
+		_pruefe(hinweise.is_empty(), "%s haelt das Spec-Sheet ein %s" % [typ.name, hinweise if hinweise else ""])
+	_pruefe(TerrainWelt.Vorlage.new(_kasten(Vector3(200, 100, 50))).pruefe(true, false).size() >= 2, "Falscher Massstab wird gemeldet")
+	var leer := PackedScene.new()
+	var n := Node3D.new()
+	leer.pack(n)
+	n.free()
+	_pruefe(TerrainWelt.Vorlage.new(leer).pruefe(true, false)[0].contains("kein sichtbares"), "Leere Szene wird gemeldet")
+
+
+func _pruefe_alte_karte() -> void:
+	print("Karte aus Version 1.0")
+	var d := TerrainDaten.neu(64)
+	_ziehe(_reihe(_typ("2_zaun"), 2.0), d, Vector2(-9, 0), Vector2(10, 0))
+	var soll := d.objekte[0].duplicate()
+	# So stand es bis Fassung 1 in der Datei: Faktor statt Meter.
+	d.fassung = 1
+	for i in range(0, d.objekte[0].size(), 6):
+		d.objekte[0][i + 4] /= 2.0
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	var gleich := true
+	for i in soll.size():
+		gleich = gleich and absf(soll[i] - d.objekte[0][i]) < 0.001
+	_pruefe(gleich and d.fassung == TerrainDaten.FASSUNG, "Zaeune werden beim Laden umgestellt")
+	t.baue_neu()
+	_pruefe(absf(d.objekte[0][4] - soll[4]) < 0.001, "und nur einmal")
+	t.free()

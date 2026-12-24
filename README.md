@@ -1,0 +1,195 @@
+# Goddot Terrain Editor
+
+Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Baumreihen, Blumenwiesen, hohes Gras, Sprungkanten und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
+
+## Ausprobieren
+
+Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung.
+
+## Installieren
+
+1. Auf der [Release-Seite](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest) die Datei `godot_terrain_editor.zip` herunterladen.
+2. Das ZIP in den Projektordner entpacken, in dem deine `project.godot` liegt. Danach gibt es dort `addons/terrain_editor/`.
+3. Das Projekt in Godot öffnen und unter *Projekt → Projekteinstellungen → Plugins* den **Goddot Terrain Editor** aktivieren.
+4. In einer 3D-Szene den Node **TerrainWelt** hinzufügen. Links erscheint die Werkzeugleiste.
+
+## Aktualisieren
+
+Ganz unten in der Werkzeugleiste steht **Version … · Update suchen**. Erst ein Klick darauf fragt bei GitHub nach, von selbst geht das Addon nie ins Netz.
+
+Gibt es eine neue Version, siehst du zuerst, was sich geändert hat, und entscheidest dann. Das Paket wird vollständig geprüft, bevor etwas geschrieben wird. Danach werden offene Szenen gespeichert und Godot startet neu.
+
+- Ersetzt wird nur `addons/terrain_editor/`. Eigene Änderungen in diesem Ordner gehen dabei verloren.
+- Deine Karten und alles in `terrain_objekte/` bleiben unberührt.
+- Klappt das Schreiben nicht, stellt das Addon die alte Version wieder her. Die letzte Sicherung liegt in `.godot/terrain_editor_update/sicherung/`.
+
+Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` löschen und das neue ZIP entpacken.
+
+## Werkzeuge
+
+| Werkzeug | Was es macht | Mit Umschalt |
+| --- | --- | --- |
+| Höher / Tiefer | Boden anheben oder absenken, solange du drückst | umgekehrt |
+| Glätten | Hügel und Kanten weicher machen | |
+| Ebnen | Alles auf die Höhe des ersten Klicks bringen | |
+| Plateau | Genau eine Stufe hinauf, mit steiler Kante | eine Stufe hinab |
+| Rampe | Von unten nach oben ziehen | |
+| Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies | zurück zu Wiese |
+| Straße | Weg ziehen, der Boden darunter wird geebnet | |
+| See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
+| Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
+| Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
+| Reihen | Hecken, Zäune, Bäume und Stege als Linie, ein Klick setzt eines | |
+| Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie | gewählte entfernen |
+| Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
+| Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
+| Sprungkante | Linie ziehen, die Pfeile zeigen die Sprungrichtung. Hinunter ja, hinauf nein | beim Ansetzen: andere Richtung |
+| Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
+| Anschließen | Zwei Karten nahtlos verbinden | |
+| Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
+
+- **Strg + Mausrad** ändert die Pinselgröße.
+- **Strg** beim Ziehen von Linien: gerade Linie. **Strg + Umschalt**: in 45°-Schritten.
+- **Strg + Z** macht jeden Strich rückgängig.
+- Mit **Auswählen** klickst du wieder normal in der Szene.
+- Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Eigene Modelle
+
+Bei **Reihen** einen Typ anklicken, darunter stehen seine Modelle:
+
+- **Auf ein Modell klicken** ersetzt es. Schon gesetzte Hecken und Bäume ändern sich mit.
+- **+ Modell hinzufügen …** mischt weitere Varianten dazu.
+- **Original wiederherstellen** holt das mitgelieferte Modell zurück.
+- **+ Neuer Typ …** legt einen eigenen Eintrag an, zum Beispiel Laterne oder Mauer.
+- **Weitere Einstellungen …** öffnet Name, Zufall und Kollision im Inspektor.
+
+## Eigene Straßen, Wege und Böden
+
+Bei **Straße** oder **Bemalen** einen Boden anklicken und unter **Textur** austauschen. **+ Eigener Typ …** legt aus einer Textur einen neuen Belag an, zum Beispiel Holzweg oder Schotter, mit Name, Kachelgröße, Rand und Randstein. Acht eigene Typen sind möglich.
+
+Alles Eigene liegt in `res://terrain_objekte/` und bleibt bei einem Update des Addons erhalten. Das Aussehen gilt für alle Karten, die `terrain_objekte/aussehen.tres` benutzen. Neue Karten tun das automatisch, bei älteren weist du es im Inspektor unter **Aussehen** zu.
+
+Was Modelle und Texturen erfüllen müssen, steht im **[Spec-Sheet](addons/terrain_editor/MODELLE.md)**.
+
+## Foliage: Blumenwiesen und dichter Bewuchs
+
+Einen oder mehrere Typen anklicken und malen, gewählte werden gemischt. **Dichte** stellt den Pinsel ein, **Je m²** den Typ. Straßen, Sand, Klippen und Wasser bleiben von selbst frei. Malst du später eine Straße durch die Wiese, weicht der Bewuchs, ohne sie kommt er wieder.
+
+- **+ Bild …** macht aus einem Bild mit durchsichtigem Hintergrund eine Pflanze, **+ Modell …** nimmt kleine 3D-Modelle. Mehrere auf einmal werden gemischt.
+- Darunter ersetzt, ergänzt oder entfernt man Bilder und Modelle eines Typs. Schon Gemaltes ändert sich mit.
+- **Weitere Einstellungen …** öffnet Größe, Farbe, Wind, Sichtweite, Schatten und Standort. Mit *Wo: Unter Wasser* wächst ein Typ nur am Grund.
+
+Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts auf und zählt nicht als hohes Gras. Für Dinge mit Kollision ist **Streuen** da.
+
+## Wassertiefe
+
+| Gewässer | Tiefe |
+| --- | --- |
+| Fluss | 1 bis 5 m |
+| See | 1 bis 15 m |
+| Meer | 1 bis 30 m |
+
+- **Fester Wert:** überall gleich tief.
+- **Variabel (von – bis):** wechselt weiträumig zwischen flachen und tiefen Stellen.
+- **Natürliche Schwankung:** unebener Grund, der um ±10 bis 50 % vom eingestellten Wert abweicht. Die Grenzen der Tabelle gelten trotzdem.
+
+Zum Ufer hin wird es immer flacher. Damit die volle Tiefe erreicht wird, muss das Wasser breit genug sein, die Werkzeugleiste nennt die nötige Breite. Ohne **Ufer bleibt begehbar** wird das Ufer steiler und auch schmales Wasser sehr tief, dann kommt man zu Fuß aber nicht mehr heraus. Mit anderer Tiefe übermalen ändert ein vorhandenes Gewässer.
+
+Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terrain.wassertiefe_bei(ort)` die Tiefe in Metern.
+
+## Wasser und Brücken
+
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+
+Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
+
+## Spawn-Zonen: sichtbare Monster in der offenen Welt
+
+1. **Spawn-Zone** wählen, **+ Neue Zone …** anklicken und die Szenen deiner Monster auswählen.
+2. Die Zone auf die Karte malen. Im Spiel ist sie unsichtbar.
+3. Je Monster die Häufigkeit einstellen und mit dem Symbol daneben zwischen Land und Wasser wechseln.
+
+Im Spiel erscheinen die Monster rund um die Figur, außerhalb des Blickfelds oder in einiger Entfernung. Läuft sie weit weg, verschwinden sie wieder. Für besiegte oder vom Spiel entfernte kommt nach einer Weile Nachschub. **Anzahl** und **Nachschub** stehen in der Werkzeugleiste, Entfernungen, Gruppen und Platzbedarf unter **Weitere Einstellungen …**.
+
+Die Zone setzt nur die Szenen, ihr Verhalten bringen die Monster selbst mit. Ihr Ort steht schon vor `_ready()` fest, sie können ihn also als Mitte ihres Reviers nehmen. Als Spieler gilt der im Inspektor zugewiesene Node, sonst der erste in der Gruppe `spieler`.
+
+```gdscript
+func _ready() -> void:
+	terrain.monster_erschienen.connect(_neues_monster)
+
+func _neues_monster(monster: Node3D, zone: TerrainSpawnZone) -> void:
+	print(monster.name, " in ", zone.name)
+
+func _nach_dem_kampf(monster: Node3D) -> void:
+	monster.queue_free() # Die Zone sorgt spaeter fuer Nachschub.
+```
+
+Für Kämpfe oder Zwischensequenzen: `terrain.monster_spawnen = false` hält alles an, `terrain.entferne_monster()` räumt auf.
+
+## Karten verbinden
+
+- **In einer Szene (offene Welt):** **Anschließen** wählen, Himmelsrichtung anklicken und **+ Neue Karte hier**. Die neue Karte liegt direkt daneben, Höhen, Wege und Flüsse laufen über die Grenze weiter.
+- **Getrennte Szenen (Stadt und Umland):** **An andere Szene angleichen …** und die `_karte.res` des Nachbarn wählen.
+
+Angeglichen wird immer nur der Rand der gerade gewählten Karte. Malst du später am Rand, einfach noch einmal angleichen. Bäume, Hecken und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
+
+## Sprungkanten
+
+Eine Kante hebt den Boden sanft an und bricht an der Linie ab. An beiden Enden läuft sie aus, dort kommt man wieder hinauf. Will man das nicht, stellt man Hecken oder Bäume daneben. Der Radierer entfernt Fels und Sperre, den Hügel danach mit **Ebnen** oder **Glätten** angleichen.
+
+Das Signal `sprungkante(richtung)` meldet, dass die Figur an der Kante ist. `beispiel/spieler.gd` zeigt mit `huepfe()`, wie sie dann hinunterhüpft.
+
+## Farben
+
+Im Inspektor unter **Aussehen** lassen sich auch Farben von Boden, Gras und Wasser ändern sowie der Winkel, ab dem Hänge zu Fels werden.
+
+## Karten und Dateien
+
+Beim Speichern der Szene legt das Addon die Karte daneben als `<szene>_karte.res` ab. War die Szene noch nie gespeichert, landet sie im Projektordner und heißt nach dem obersten Node. Kopierst du eine Szene, benutzen beide zunächst dieselbe Karte. Das Terrain zeigt dann eine Warnung, und **Eigene Kopie anlegen** trennt sie.
+
+## Im Spiel abfragen
+
+```gdscript
+@onready var terrain: TerrainWelt = $TerrainWelt
+
+func _ready() -> void:
+	terrain.spieler = $Spieler # Oder die Figur in die Gruppe "spieler" legen.
+
+func _schrittgeraeusch(ort: Vector3) -> void:
+	print(terrain.boden_bei(ort)) # z. B. "Pflaster"
+
+func _versteckt(ort: Vector3) -> bool:
+	return terrain.ist_hohes_gras(ort) # Zum Anschleichen
+```
+
+Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
+
+## Grenzen
+
+- Keine Höhlen und Überhänge. Dafür eigene Modelle verwenden.
+- Eine Karte ist höchstens 256 × 256 m groß. Größere Welten bestehen aus mehreren angeschlossenen Karten.
+- Karten werden nicht automatisch nachgeladen, wenn der Spieler sich nähert.
+- Der Compatibility-Renderer zeigt alle Farben heller als Forward+, Foliage wirkt dort dunkler als der Boden.
+
+## Für Entwickler
+
+```
+godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   # Prüfungen
+godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Sprungkanten
+godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
+godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
+godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
+godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
+godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
+godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
+godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
+```
+
+Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.5.0`) anlegen. Die Datei `release/godot_terrain_editor.zip` muss unter genau diesem Namen angehängt sein.
+
+## Lizenz
+
+[MIT](LICENSE), Copyright (c) 2026 Stein-N. Das gilt auch für die mitgelieferten Modelle, Symbole und Beispiele.
+
+Dies ist ein unabhängiges Projekt und kein offizielles Angebot der Godot Foundation.

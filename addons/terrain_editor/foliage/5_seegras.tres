@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainFoliageTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/foliage_seegras.tscn" id="1_75lbr"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_foliage_typ.gd" id="2_4aayb"]
+
+[resource]
+script = ExtResource("2_4aayb")
+name = "Seegras"
+modelle = Array[PackedScene]([ExtResource("1_75lbr")])
+dichte = 1.5
+wind = 0.9
+sichtweite = 40.0
+wo = 1

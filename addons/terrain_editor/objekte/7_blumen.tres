@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_uybay"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/blume_1.tscn" id="2_4fsw5"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/blume_2.tscn" id="3_a7gwy"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/blume_3.tscn" id="4_so3vv"]
+
+[resource]
+script = ExtResource("1_uybay")
+name = "Blumen"
+szenen = Array[PackedScene]([ExtResource("2_4fsw5"), ExtResource("3_a7gwy"), ExtResource("4_so3vv")])
+abstand = 1.1
+sichtweite = 60.0
+auto_kollision = false
+skala_min = 0.8
+skala_max = 1.25

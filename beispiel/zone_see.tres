@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="TerrainSpawnZone" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_eintrag.gd" id="1_kbrdj"]
+[ext_resource type="PackedScene" path="res://beispiel/monster_plitsch.tscn" id="2_m54ld"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_zone.gd" id="3_vb4kl"]
+
+[sub_resource type="Resource" id="Resource_ll2lc"]
+script = ExtResource("1_kbrdj")
+szene = ExtResource("2_m54ld")
+im_wasser = true
+platz = 2.0
+
+[resource]
+script = ExtResource("3_vb4kl")
+name = "Seemonster"
+farbe = Color(0.35, 0.65, 1, 1)
+monster = Array[ExtResource("1_kbrdj")]([SubResource("Resource_ll2lc")])
+hoechstens = 3
