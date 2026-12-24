@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/mauer_ziegel.res" id="1_lmdmy"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_fjm5j"]
+size = Vector3(1, 1.75, 0.32)
+
+[node name="MauerZiegel" type="StaticBody3D" unique_id=148440688]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=483263130]
+mesh = ExtResource("1_lmdmy")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=368393220]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.72, 0)
+shape = SubResource("BoxShape3D_fjm5j")

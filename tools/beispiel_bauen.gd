@@ -82,6 +82,11 @@ func _init() -> void:
 	_reihe("5_busch", [Vector2(15, 20), Vector2(19, 36)], 1.8)
 	_reihe("3_laubbaum", [Vector2(-37, -28)])
 
+	# Mauern: geschwungene Steinmauer am Weg, Ziegelmauer am Platz, Stadtmauer vor dem Wald.
+	_mauer("2a_steinmauer", _rund([Vector2(-31, 12), Vector2(-34, 5), Vector2(-31, -3), Vector2(-33, -11)]))
+	_mauer("2b_ziegelmauer", PackedVector2Array([Vector2(8.2, -10), Vector2(8.2, -22.5)]))
+	_mauer("2c_stadtmauer", _rund([Vector2(-38, 15), Vector2(-36, 23), Vector2(-30, 29), Vector2(-21, 31)]))
+
 	# Hohes Gras.
 	p = _neu(W.GRAS, 9)
 	_tupfe(p, [Vector2(-12, 32), Vector2(-16, 34), Vector2(-20, 31), Vector2(-24, 34)])
@@ -255,6 +260,15 @@ func _reihe(typ: String, pfad: Array[Vector2], abstand := 2.0, reihen := 1) -> v
 	p.reihen = reihen
 	p.beginne(d, pfad[0])
 	p.linie(PackedVector2Array(pfad))
+	p.beende()
+
+
+func _mauer(typ: String, pfad: PackedVector2Array) -> void:
+	var p := _neu(W.REIHE, 1)
+	p.typ = load("res://addons/terrain_editor/objekte/%s.tres" % typ)
+	p.abstand = 1.0
+	p.beginne(d, pfad[0])
+	p.linie(pfad)
 	p.beende()
 
 

@@ -37,6 +37,7 @@ Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt.
 - **Nichts ragt über die Enden hinaus.** Als Länge zählt die gesamte Ausdehnung, auch ein einzelnes abstehendes Blatt.
 - **Quer zur Laufrichtung mittig** auf dem Ursprung. In Laufrichtung gleicht das Addon selbst aus.
 - **Längere Seite = Laufrichtung.** Ist ein Modell breiter als lang, unter *Weitere Einstellungen …* die *Laengsachse* auf X oder Z stellen.
+- **Mauern:** Im Typ *Senkrecht* einschalten, dann bleiben sie am Hang aufrecht. Das Modell etwa 15 bis 40 cm unter den Boden ziehen, damit unten kein Spalt bleibt.
 
 **Empfohlen**
 - **Pfosten nur an einem Ende oder in der Mitte.** Stehen sie an beiden Enden, verdoppeln sie sich an jeder Naht.

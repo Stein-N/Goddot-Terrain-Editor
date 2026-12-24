@@ -86,6 +86,9 @@ func _init() -> void:
 	_typ("7_blumen", "Blumen", TerrainObjektTyp.Art.EINZELN, blumen, 1.1)
 	_typ("8_steine", "Steine", TerrainObjektTyp.Art.EINZELN, steine, 3.0)
 	_typ("6_steg", "Steg / Brücke", TerrainObjektTyp.Art.KETTE, [steg], 1.0, true)
+	_mauertyp("2a_steinmauer", "Steinmauer", [_steinmauer(1), _steinmauer(2)])
+	_mauertyp("2b_ziegelmauer", "Ziegelmauer", [_ziegelmauer()])
+	_mauertyp("2c_stadtmauer", "Stadtmauer", [_stadtmauer()])
 	_typ("1_hecke", "Hecke", TerrainObjektTyp.Art.KETTE, [hecke])
 	_typ("2_zaun", "Zaun", TerrainObjektTyp.Art.KETTE, [zaun])
 	_typ("3_laubbaum", "Laubbaum", TerrainObjektTyp.Art.EINZELN, laub, 2.8)
@@ -221,6 +224,76 @@ func _kugel(mitte: Vector3, radius: float, farbe: Color, saat: int) -> void:
 				_flaeche(a[0], c[0], b[0], [a[1], c[1], b[1]], [a[2], c[2], b[2]])
 			if r < ringe - 1:
 				_flaeche(a[0], d[0], c[0], [a[1], d[1], c[1]], [a[2], d[2], c[2]])
+
+
+## Mauern reichen etwas in den Boden, damit am Hang kein Spalt bleibt.
+func _mauertyp(datei: String, name_: String, szenen: Array[PackedScene]) -> void:
+	var t := TerrainObjektTyp.new()
+	t.name = name_
+	t.art = TerrainObjektTyp.Art.KETTE
+	t.szenen = szenen
+	t.laengsachse = TerrainObjektTyp.Achse.X
+	t.senkrecht = true
+	ResourceSaver.save(t, TYPEN + datei + ".tres")
+
+
+## Fuellt eine Reihe von -0,5 bis 0,5 m mit Steinen. "fugen" sind die Stellen dazwischen.
+func _steinreihe(fugen: Array[float], y: float, hoch: float, dick: float, farbe: Color, zufall: RandomNumberGenerator, streuung: float, fuge := 0.018) -> void:
+	var grenzen: Array[float] = [-0.5]
+	grenzen.append_array(fugen)
+	grenzen.append(0.5)
+	for i in grenzen.size() - 1:
+		# An den Enden liegt nur die halbe Fuge, die andere Haelfte bringt das Nachbarteil mit.
+		var von := grenzen[i] + fuge * 0.5
+		var bis := grenzen[i + 1] - fuge * 0.5
+		var tief := dick + zufall.randf_range(-streuung, streuung)
+		_quader(Vector3((von + bis) * 0.5, y + hoch * 0.5, 0), Vector3(bis - von, hoch - fuge, tief), farbe.lightened(zufall.randf() * 0.14).darkened(zufall.randf() * 0.14))
+
+
+func _steinmauer(saat: int) -> PackedScene:
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = saat
+	_beginne()
+	_quader(Vector3(0, 0.35, 0), Vector3(1.0, 1.0, 0.30), Color(0.34, 0.32, 0.30))
+	var y := -0.15
+	for hoch: float in [0.27, 0.22, 0.24, 0.19]:
+		var mitte := zufall.randf_range(-0.12, 0.12)
+		var fugen: Array[float] = []
+		fugen.assign([mitte] if zufall.randf() < 0.4 else [mitte - 0.2, mitte + 0.16])
+		_steinreihe(fugen, y, hoch, 0.42, Color(0.58, 0.55, 0.50), zufall, 0.035)
+		y += hoch
+	_steinreihe([zufall.randf_range(-0.1, 0.1)], y, 0.13, 0.52, Color(0.66, 0.63, 0.57), zufall, 0.02)
+	return _speichere("mauer_stein_%d" % saat, _box_form(Vector3(1.0, 1.05, 0.46)), Vector3(0, 0.375, 0))
+
+
+func _ziegelmauer() -> PackedScene:
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 7
+	_beginne()
+	_quader(Vector3(0, 0.70, 0), Vector3(1.0, 1.7, 0.25), Color(0.62, 0.58, 0.52))
+	var ziegel := Color(0.62, 0.29, 0.22)
+	for i in 14:
+		var fugen: Array[float] = []
+		fugen.assign([-0.25, 0.0, 0.25] if i % 2 == 0 else [-0.375, -0.125, 0.125, 0.375])
+		_steinreihe(fugen, -0.15 + i * 0.118, 0.118, 0.28, ziegel, zufall, 0.004, 0.016)
+	_steinreihe([0.0], 1.50, 0.09, 0.40, Color(0.70, 0.67, 0.61), zufall, 0.0)
+	return _speichere("mauer_ziegel", _box_form(Vector3(1.0, 1.75, 0.32)), Vector3(0, 0.72, 0))
+
+
+func _stadtmauer() -> PackedScene:
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 12
+	_beginne()
+	var stein := Color(0.60, 0.58, 0.55)
+	_quader(Vector3(0, 1.35, 0), Vector3(1.0, 3.5, 0.72), stein.darkened(0.45))
+	for i in 7:
+		var fugen: Array[float] = []
+		fugen.assign([0.0] if i % 2 == 0 else [-0.25, 0.25])
+		_steinreihe(fugen, -0.4 + i * 0.49, 0.49, 0.80, stein, zufall, 0.015, 0.03)
+	_steinreihe([], 3.03, 0.16, 0.98, stein.lightened(0.10), zufall, 0.0)
+	_quader(Vector3(0, 3.47, 0), Vector3(0.56, 0.56, 0.80), stein)
+	_quader(Vector3(0, 3.78, 0), Vector3(0.64, 0.08, 0.90), stein.lightened(0.12))
+	return _speichere("mauer_stadt", _box_form(Vector3(1.0, 4.1, 0.84)), Vector3(0, 1.65, 0))
 
 
 func _baue_foliage() -> void:

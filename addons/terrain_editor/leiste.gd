@@ -32,7 +32,7 @@ const INFO := {
 	W.RAMPE: ["Rampe", "rampe", "Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.", 4, 0],
 	W.BODEN: ["Bemalen", "boden", "Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.\nUmschalt: zurück zu Wiese.", 5, 100],
 	W.STRASSE: ["Straße", "strasse", "Weg ziehen und loslassen.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 3, 0],
-	W.REIHE: ["Reihen", "reihe", "Linie ziehen und loslassen, ein Klick setzt ein einzelnes Objekt.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 0, 0],
+	W.REIHE: ["Reihen", "reihe", "Setzt Hecken, Zäune, Mauern und Bäume. Linie oder Kurve ziehen und loslassen, ein Klick setzt ein einzelnes Objekt.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 0, 0],
 	W.GRAS: ["Hohes Gras", "gras", "Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht. Dein Spiel kann abfragen, ob jemand darin steht.\nUmschalt: entfernen.", 4, 0],
 	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, hohes Gras und die Sperre von Sprungkanten.", 4, 0],
 	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.", 10, 0],

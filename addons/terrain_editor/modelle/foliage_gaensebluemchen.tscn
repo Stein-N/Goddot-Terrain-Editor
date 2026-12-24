@@ -2,7 +2,7 @@
 
 [ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/foliage_gaensebluemchen.res" id="1_lgyba"]
 
-[node name="FoliageGaensebluemchen" type="StaticBody3D" unique_id=1741909001]
+[node name="FoliageGaensebluemchen" type="StaticBody3D" unique_id=1383779936]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=1712734098]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1471731399]
 mesh = ExtResource("1_lgyba")

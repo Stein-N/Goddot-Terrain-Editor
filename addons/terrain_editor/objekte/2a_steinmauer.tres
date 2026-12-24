@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_arfpm"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/mauer_stein_1.tscn" id="2_e6loh"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/mauer_stein_2.tscn" id="3_ikwb7"]
+
+[resource]
+script = ExtResource("1_arfpm")
+name = "Steinmauer"
+art = 0
+szenen = Array[PackedScene]([ExtResource("2_e6loh"), ExtResource("3_ikwb7")])
+laengsachse = 1
+senkrecht = true

@@ -6,11 +6,11 @@
 height = 2.4
 radius = 0.3
 
-[node name="Laubbaum2" type="StaticBody3D" unique_id=499416354]
+[node name="Laubbaum2" type="StaticBody3D" unique_id=1900894509]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=872383251]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=998442482]
 mesh = ExtResource("1_ojcu5")
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=480356197]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=230464485]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.2, 0)
 shape = SubResource("CylinderShape3D_a81jf")

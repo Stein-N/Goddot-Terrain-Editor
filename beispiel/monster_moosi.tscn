@@ -38,40 +38,40 @@ material = SubResource("StandardMaterial3D_faa2j")
 [sub_resource type="SphereShape3D" id="SphereShape3D_4ejke"]
 radius = 0.95
 
-[node name="Moosi" type="CharacterBody3D" unique_id=1849294121]
+[node name="Moosi" type="CharacterBody3D" unique_id=296071647]
 collision_layer = 2
 script = ExtResource("1_cnwbq")
 bezeichnung = "Moosi"
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=292704058]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=232495245]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.4, 0)
 shape = SubResource("SphereShape3D_lrome")
 
-[node name="Modell" type="Node3D" parent="." unique_id=57778592]
+[node name="Modell" type="Node3D" parent="." unique_id=64394661]
 
-[node name="Koerper" type="MeshInstance3D" parent="Modell" unique_id=671051548]
+[node name="Koerper" type="MeshInstance3D" parent="Modell" unique_id=762553872]
 transform = Transform3D(0.9, 0, 0, 0, 0.8, 0, 0, 0, 0.9, 0, 0.4, 0)
 mesh = SubResource("SphereMesh_osy3l")
 
-[node name="AugeL" type="MeshInstance3D" parent="Modell" unique_id=1109568435]
+[node name="AugeL" type="MeshInstance3D" parent="Modell" unique_id=1400298783]
 transform = Transform3D(0.12, 0, 0, 0, 0.16, 0, 0, 0, 0.08, -0.16, 0.5, -0.38)
 mesh = SubResource("SphereMesh_gsmck")
 
-[node name="OhrL" type="MeshInstance3D" parent="Modell" unique_id=1983233201]
+[node name="OhrL" type="MeshInstance3D" parent="Modell" unique_id=985712517]
 transform = Transform3D(0.16, 0, 0, 0, 0.34, 0, 0, 0, 0.12, -0.24, 0.86, 0)
 mesh = SubResource("SphereMesh_xvux6")
 
-[node name="AugeR" type="MeshInstance3D" parent="Modell" unique_id=1844414419]
+[node name="AugeR" type="MeshInstance3D" parent="Modell" unique_id=639274853]
 transform = Transform3D(0.12, 0, 0, 0, 0.16, 0, 0, 0, 0.08, 0.16, 0.5, -0.38)
 mesh = SubResource("SphereMesh_dwjh0")
 
-[node name="OhrR" type="MeshInstance3D" parent="Modell" unique_id=2010020290]
+[node name="OhrR" type="MeshInstance3D" parent="Modell" unique_id=4841615]
 transform = Transform3D(0.16, 0, 0, 0, 0.34, 0, 0, 0, 0.12, 0.24, 0.86, 0)
 mesh = SubResource("SphereMesh_orhsb")
 
-[node name="Naehe" type="Area3D" parent="." unique_id=1783911762]
+[node name="Naehe" type="Area3D" parent="." unique_id=1494549024]
 monitorable = false
 
-[node name="Form" type="CollisionShape3D" parent="Naehe" unique_id=775497188]
+[node name="Form" type="CollisionShape3D" parent="Naehe" unique_id=1713896173]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5, 0)
 shape = SubResource("SphereShape3D_4ejke")

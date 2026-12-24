@@ -1320,7 +1320,8 @@ func _lage_kette(vorlage: Vorlage, typ: TerrainObjektTyp, ort: Vector2, drehung:
 	var streckung := weg.length() / laenge
 	var d := weg.normalized()
 	var seite := Vector3.UP.cross(d).normalized()
-	var oben := d.cross(seite)
+	# Senkrechte Ketten werden geschert: Die Unterkante folgt dem Hang, die Fugen bleiben geschlossen.
+	var oben := Vector3.UP if typ.senkrecht else d.cross(seite)
 	var basis_ := Basis(d * streckung, oben, -seite) if entlang_x else Basis(seite, oben, d * streckung)
 	var mitte := vorlage.masse.get_center()
 	var ausgleich := Vector3(mitte.x, 0, 0) if entlang_x else Vector3(0, 0, mitte.z)

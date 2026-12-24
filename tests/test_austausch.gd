@@ -7,6 +7,7 @@ func _laufe() -> void:
 	_pruefe_eigene_boeden()
 	_pruefe_modelltausch()
 	_pruefe_kollision()
+	_pruefe_mauern()
 	_pruefe_vorlage()
 	_pruefe_alte_karte()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -134,6 +135,48 @@ func _pruefe_kollision() -> void:
 	var vorher := v.formen.duplicate()
 	v.ergaenze_kollision(true)
 	_pruefe(v.formen == vorher, "Vorhandene Kollision bleibt")
+
+
+func _pruefe_mauern() -> void:
+	print("Mauern")
+	for name_: String in ["2a_steinmauer", "2b_ziegelmauer", "2c_stadtmauer"]:
+		var typ := _typ(name_)
+		var d := TerrainDaten.neu(64)
+		# Ein Bogen ueber einen Hang mit 25 Grad.
+		for i in d.hoehen.size():
+			d.hoehen[i] = clampf((i % 129) * 0.5 - 24.0, 0.0, 16.0) * 0.47
+		var pfad := PackedVector2Array()
+		for i in 41:
+			pfad.append(Vector2.from_angle(PI + i * PI / 40.0) * 12.0)
+		var p := _reihe(typ, 1.0)
+		p.beginne(d, pfad[0])
+		p.linie(pfad)
+		p.beende()
+		var t := TerrainWelt.new()
+		t.daten = d
+		root.add_child(t)
+		var v := t._hole_vorlage(typ.szenen[0])
+		var liste := d.objekte[0]
+		var spalt := 0.0
+		var schief := 0.0
+		var letztes := Vector3.INF
+		for i in range(0, liste.size(), 6):
+			var lage := t._lage_kette(v, typ, Vector2(liste[i], liste[i + 1]), liste[i + 2], liste[i + 4])
+			schief = maxf(schief, lage.basis.y.angle_to(Vector3.UP))
+			# Oberkante am Anfang dieses Teils gegen das Ende des vorigen.
+			var anfang := lage * Vector3(v.masse.position.x, v.masse.end.y, 0)
+			if letztes != Vector3.INF:
+				spalt = maxf(spalt, anfang.distance_to(letztes))
+			letztes = lage * Vector3(v.masse.end.x, v.masse.end.y, 0)
+		_pruefe(liste.size() / 6 >= 37 and spalt < 0.03 and schief < 0.001, "%s: im Bogen am Hang geschlossen und senkrecht (Spalt %.3f m)" % [typ.name, spalt])
+		var formen := 0
+		for block in t._objekte:
+			if block:
+				for k in block.get_children():
+					if k is StaticBody3D:
+						formen += k.get_shape_owners().size()
+		_pruefe(formen == liste.size() / 6, "%s: jedes Teil haelt auf" % typ.name)
+		t.free()
 
 
 func _pruefe_vorlage() -> void:

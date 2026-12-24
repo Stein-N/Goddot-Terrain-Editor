@@ -39,7 +39,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
-| Reihen | Hecken, Zäune, Bäume und Stege als Linie, ein Klick setzt eines | |
+| Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines | |
 | Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie | gewählte entfernen |
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
 | Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
@@ -56,7 +56,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 
 ## Eigene Modelle
 
-Bei **Reihen** einen Typ anklicken, darunter stehen seine Modelle:
+Mitgeliefert sind Hecke, Zaun, Steinmauer, Ziegelmauer, Stadtmauer mit Zinnen, Bäume, Busch, Blumen, Steine und Steg. Bei **Reihen** einen Typ anklicken, darunter stehen seine Modelle:
 
 - **Auf ein Modell klicken** ersetzt es. Schon gesetzte Hecken und Bäume ändern sich mit.
 - **+ Modell hinzufügen …** mischt weitere Varianten dazu.

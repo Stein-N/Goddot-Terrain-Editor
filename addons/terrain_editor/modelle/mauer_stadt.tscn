@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/mauer_stadt.res" id="1_pa1ca"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ajkyi"]
+size = Vector3(1, 4.1, 0.84)
+
+[node name="MauerStadt" type="StaticBody3D" unique_id=767993148]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=6277732]
+mesh = ExtResource("1_pa1ca")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=87285473]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+shape = SubResource("BoxShape3D_ajkyi")

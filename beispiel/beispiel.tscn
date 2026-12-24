@@ -42,57 +42,57 @@ albedo_color = Color(0.85, 0.22, 0.2, 1)
 [sub_resource type="CylinderMesh" id="CylinderMesh_srq5i"]
 material = SubResource("StandardMaterial3D_u54s4")
 
-[node name="Beispiel" type="Node3D" unique_id=1947846615]
+[node name="Beispiel" type="Node3D" unique_id=1553159251]
 script = ExtResource("1_k6yxy")
 
-[node name="Sonne" type="DirectionalLight3D" parent="." unique_id=1965103348]
+[node name="Sonne" type="DirectionalLight3D" parent="." unique_id=717083382]
 transform = Transform3D(0.81915206, 0.4262504, -0.38379753, 0, 0.66913056, 0.74314487, 0.57357645, -0.6087487, 0.54811966, 0, 0, 0)
 light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 1.15
 shadow_enabled = true
 directional_shadow_max_distance = 90.0
 
-[node name="Umgebung" type="WorldEnvironment" parent="." unique_id=988547033]
+[node name="Umgebung" type="WorldEnvironment" parent="." unique_id=1578499809]
 environment = SubResource("Environment_xpus8")
 
-[node name="TerrainWelt" type="Node3D" parent="." unique_id=653298326 node_paths=PackedStringArray("spieler")]
+[node name="TerrainWelt" type="Node3D" parent="." unique_id=1869049941 node_paths=PackedStringArray("spieler")]
 script = ExtResource("2_r1yqa")
 daten = ExtResource("3_pjm1f")
 spieler = NodePath("../Spieler")
 
-[node name="Spieler" type="CharacterBody3D" parent="." unique_id=623374498 groups=["spieler"]]
+[node name="Spieler" type="CharacterBody3D" parent="." unique_id=222076673 groups=["spieler"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.5, 6)
 floor_snap_length = 0.4
 script = ExtResource("4_furcf")
 
-[node name="Form" type="CollisionShape3D" parent="Spieler" unique_id=2044238047]
+[node name="Form" type="CollisionShape3D" parent="Spieler" unique_id=1602394991]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
 shape = SubResource("CapsuleShape3D_kjaq6")
 
-[node name="Figur" type="Node3D" parent="Spieler" unique_id=1993889142]
+[node name="Figur" type="Node3D" parent="Spieler" unique_id=489644287]
 
-[node name="Koerper" type="MeshInstance3D" parent="Spieler/Figur" unique_id=371274566]
+[node name="Koerper" type="MeshInstance3D" parent="Spieler/Figur" unique_id=928076357]
 transform = Transform3D(0.6, 0, 0, 0, 0.65, 0, 0, 0, 0.6, 0, 0.65, 0)
 mesh = SubResource("CapsuleMesh_atrxd")
 
-[node name="Kopf" type="MeshInstance3D" parent="Spieler/Figur" unique_id=639838613]
+[node name="Kopf" type="MeshInstance3D" parent="Spieler/Figur" unique_id=494958115]
 transform = Transform3D(0.46, 0, 0, 0, 0.46, 0, 0, 0, 0.46, 0, 1.42, 0)
 mesh = SubResource("SphereMesh_ovh7f")
 
-[node name="Muetze" type="MeshInstance3D" parent="Spieler/Figur" unique_id=726255069]
+[node name="Muetze" type="MeshInstance3D" parent="Spieler/Figur" unique_id=1127725229]
 transform = Transform3D(0.46, 0, 0, 0, 0.07, 0, 0, 0, 0.6, 0, 1.6, -0.06)
 mesh = SubResource("CylinderMesh_srq5i")
 
-[node name="Arm" type="SpringArm3D" parent="Spieler" unique_id=1637951326]
+[node name="Arm" type="SpringArm3D" parent="Spieler" unique_id=324994042]
 transform = Transform3D(1, 0, 0, 0, 0.88294756, 0.46947157, 0, -0.46947157, 0.88294756, 0, 1.4, 0)
 spring_length = 7.0
 
-[node name="Kamera" type="Camera3D" parent="Spieler/Arm" unique_id=1038617740]
+[node name="Kamera" type="Camera3D" parent="Spieler/Arm" unique_id=1222894075]
 fov = 60.0
 
-[node name="Oberflaeche" type="CanvasLayer" parent="." unique_id=1906463561]
+[node name="Oberflaeche" type="CanvasLayer" parent="." unique_id=1640308052]
 
-[node name="Hilfe" type="Label" parent="Oberflaeche" unique_id=168113188]
+[node name="Hilfe" type="Label" parent="Oberflaeche" unique_id=2146727945]
 offset_left = 16.0
 offset_top = 12.0
 offset_right = 16.0
@@ -102,7 +102,7 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
 text = "WASD laufen · Umschalt rennen · Leertaste springen · Esc Maus freigeben"
 
-[node name="Boden" type="Label" parent="Oberflaeche" unique_id=1807387649]
+[node name="Boden" type="Label" parent="Oberflaeche" unique_id=107684837]
 offset_left = 16.0
 offset_top = 40.0
 offset_right = 16.0
@@ -112,7 +112,7 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
 text = "Boden: Wiese"
 
-[node name="Meldung" type="Label" parent="Oberflaeche" unique_id=342681039]
+[node name="Meldung" type="Label" parent="Oberflaeche" unique_id=1991009274]
 anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0

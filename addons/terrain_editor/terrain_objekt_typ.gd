@@ -26,6 +26,8 @@ const MITGELIEFERT := "res://addons/terrain_editor/objekte"
 @export_range(0.5, 20.0, 0.1, "suffix:m") var abstand := 3.0
 ## Welche Seite des Modells bei Ketten der Linie folgt.
 @export var laengsachse := Achse.AUTOMATISCH: set = _setze_achse
+## Bleibt am Hang senkrecht stehen wie eine Mauer, statt sich mit dem Boden zu neigen.
+@export var senkrecht := false: set = _setze_senkrecht
 ## Liegt auf dem Wasser statt auf dem Grund, z. B. Stege und Bruecken.
 @export var schwimmt := false: set = _setze_schwimmt
 ## Kleine Dinge wie Blumen in der Ferne weglassen. 0 zeigt sie immer.
@@ -55,4 +57,5 @@ func _setze_art(w: Art) -> void: art = w; emit_changed()
 func _setze_szenen(w: Array[PackedScene]) -> void: szenen = w; emit_changed()
 func _setze_achse(w: Achse) -> void: laengsachse = w; emit_changed()
 func _setze_sichtweite(w: float) -> void: sichtweite = w; emit_changed()
+func _setze_senkrecht(w: bool) -> void: senkrecht = w; emit_changed()
 func _setze_schwimmt(w: bool) -> void: schwimmt = w; emit_changed()

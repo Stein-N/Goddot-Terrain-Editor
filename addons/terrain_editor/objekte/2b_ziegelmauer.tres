@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_7a17m"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/mauer_ziegel.tscn" id="2_ekulv"]
+
+[resource]
+script = ExtResource("1_7a17m")
+name = "Ziegelmauer"
+art = 0
+szenen = Array[PackedScene]([ExtResource("2_ekulv")])
+laengsachse = 1
+senkrecht = true

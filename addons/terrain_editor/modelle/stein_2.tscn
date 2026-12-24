@@ -6,11 +6,11 @@
 height = 0.6
 radius = 0.45
 
-[node name="Stein2" type="StaticBody3D" unique_id=1131921916]
+[node name="Stein2" type="StaticBody3D" unique_id=1324027694]
 
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=1679171224]
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=951252535]
 mesh = ExtResource("1_fx7d4")
 
-[node name="Form" type="CollisionShape3D" parent="." unique_id=1042081910]
+[node name="Form" type="CollisionShape3D" parent="." unique_id=832801905]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
 shape = SubResource("CylinderShape3D_8xtyr")

@@ -1,0 +1,15 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/mauer_stein_1.res" id="1_tad00"]
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_u51qe"]
+size = Vector3(1, 1.05, 0.46)
+
+[node name="MauerStein1" type="StaticBody3D" unique_id=1297746580]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=1875856929]
+mesh = ExtResource("1_tad00")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=155807294]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.375, 0)
+shape = SubResource("BoxShape3D_u51qe")
