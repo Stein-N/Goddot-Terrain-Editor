@@ -398,6 +398,23 @@ func _pruefe_uebergang() -> void:
 	_pruefe(breiten.size() >= 2 and breiten.max() - breiten[0] < 0.2, "Faelle hintereinander bleiben gleich breit %s" % [breiten])
 	u.free()
 
+	# Neben dem Fall bleiben keine einzelnen Zacken stehen, egal wie schraeg der Fluss ankommt.
+	var zacken := 0
+	for neigung: float in [0.0, 0.3, 0.6]:
+		var e := TerrainDaten.neu(64)
+		var q := _pinsel(W.PLATEAU, 14.0)
+		q.eckig = true
+		q.stufe = 5.0
+		_male(q, e, [Vector2(-18, 0)])
+		_ziehe(_pinsel(W.FLUSS, 2.5), e, Vector2(-28, -9.6 * neigung), Vector2(28, 24 * neigung))
+		for i in range(130, 129 * 128 - 1):
+			var hoechster := -INF
+			for k: int in [-1, 1, -129, 129, -130, -128, 128, 130]:
+				hoechster = maxf(hoechster, e.hoehen[i + k])
+			if e.hoehen[i] > hoechster + 0.3:
+				zacken += 1
+	_pruefe(zacken == 0, "Keine Zacken neben dem Wasserfall (%d)" % zacken)
+
 	# Faellt der Fall weg, wird auch der Fluss davor wieder ruhig, selbst ausserhalb des Pinsels.
 	d.faelle = PackedFloat32Array()
 	t.aktualisiere(Rect2i(120, 120, 2, 2), TerrainDaten.Ebene.WASSER)

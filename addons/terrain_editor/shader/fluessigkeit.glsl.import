@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cmgq7nv1ail0m"
+path="res://.godot/imported/fluessigkeit.glsl-4f60da786ef25bec5bf5c2f3fa4ede47.res"
+
+[deps]
+
+source_file="res://addons/terrain_editor/shader/fluessigkeit.glsl"
+dest_files=["res://.godot/imported/fluessigkeit.glsl-4f60da786ef25bec5bf5c2f3fa4ede47.res"]
+
+[params]
+

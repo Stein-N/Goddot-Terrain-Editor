@@ -12,11 +12,9 @@ varying vec4 davor;
 varying vec4 danach;
 varying vec2 fluss;
 varying float spiegel;
-
-// Ringwellen um Figuren: Ort x, z, Alter in Sekunden, Staerke. Siehe terrain_wellen.gd.
-uniform vec4 ringe[64];
-uniform float ring_hoehen[64];
-uniform vec4 ring_kreis = vec4(0.0); // Mitte, Radius und Anzahl. Ausserhalb rechnet niemand.
+// Hier rechnet TerrainFliesswasser oder TerrainFluessigkeit, das gemalte Wasser macht Platz: x, z von und bis.
+uniform vec4 aussparung[8];
+uniform int aussparungen = 0;
 
 void vertex() {
 	vec3 welt = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -27,38 +25,12 @@ void vertex() {
 	danach = CUSTOM1;
 }
 
-// Laesst die Stroemung immer nur kurz am Muster ziehen und blendet dann ueber, sonst zerreisst es mit der Zeit.
-float bewegt(vec2 p, vec2 stroemung) {
-	if (stroemung == vec2(0.0)) {
-		return wellen(p, vec2(0.0));
-	}
-	float a = fract(TIME * 0.2);
-	float b = fract(TIME * 0.2 + 0.5);
-	return mix(wellen(p, stroemung * (a - 0.5) * 5.0), wellen(p + 7.3, stroemung * (b - 0.5) * 5.0), abs(a * 2.0 - 1.0));
-}
-
-// Summe aller Ringe: xy Neigung, z Hoehe. Sie laufen nach aussen, werden breiter und flacher.
-vec3 ringwellen(vec2 p) {
-	vec3 summe = vec3(0.0);
-	if (distance(p, ring_kreis.xy) > ring_kreis.z) {
-		return summe;
-	}
-	for (int i = 0; i < int(ring_kreis.w); i++) {
-		vec4 r = ringe[i];
-		vec2 ab = p - r.xy;
-		float d = length(ab);
-		float breit = 0.18 + r.z * 0.08;
-		float x = (d - 0.15 - r.z * 1.15) / breit;
-		if (abs(x) > 2.6 || abs(spiegel - ring_hoehen[i]) > 0.4) {
-			continue;
-		}
-		float hoch = r.w * exp(-x * x * 0.6) * exp(-r.z * 0.9) * (1.0 - smoothstep(2.2, 3.0, r.z)) / sqrt(1.0 + r.z * 1.5);
-		summe += vec3(ab / max(d, 0.05) * hoch * -(2.4 * sin(x * 2.4) + 1.2 * x * cos(x * 2.4)), hoch * cos(x * 2.4));
-	}
-	return summe;
-}
-
 void fragment() {
+	for (int i = 0; i < aussparungen; i++) {
+		if (all(greaterThan(ort, aussparung[i].xy)) && all(lessThan(ort, aussparung[i].zw))) {
+			discard;
+		}
+	}
 	float tiefe = UV.x;
 	float gefaelle = length(UV2);
 	// Fluesse ohne gespeicherte Stroemung folgen wenigstens dem Gefaelle.
@@ -89,7 +61,7 @@ void fragment() {
 	schaum = max(schaum, schaumfetzen(schlieren, davor.w) * 0.8);
 	schaum = max(schaum, schaumfetzen(wallen * 0.7 + (w * 0.5 + 0.5) * 0.3, pow(nah, 2.4) * 0.9));
 
-	vec3 ringe_hier = ring_kreis.w > 0.0 ? ringwellen(ort) : vec3(0.0);
+	vec3 ringe_hier = ring_kreis.w > 0.0 ? ringwellen(ort, spiegel) : vec3(0.0);
 	farbe *= 1.0 + clamp(ringe_hier.z, -0.6, 0.8) * 0.45;
 	schaum = max(schaum, smoothstep(0.22, 0.62, ringe_hier.z + w * 0.26) * 0.8);
 

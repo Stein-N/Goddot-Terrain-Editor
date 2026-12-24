@@ -101,6 +101,7 @@ var _kanten_sperre: StaticBody3D
 var _kanten: MeshInstance3D
 var _faelle: MeshInstance3D
 var _fall_liste: Array[Dictionary] = [] ## Sichtbare Wasserfaelle, siehe _suche_faelle.
+var _bereiche: Array[Node3D] = [] ## Nodes, die ihr Wasser selbst rechnen, siehe melde_bereich().
 var _spawner: Node
 var _foliage: Foliage
 var _aufkleber: Aufkleber
@@ -198,12 +199,17 @@ func boden_bei(welt: Vector3) -> StringName:
 
 ## Liegt an dieser Stelle Wasser?
 func ist_wasser(welt: Vector3) -> bool:
+	var live := _live_bei(welt)
+	if live:
+		return live.tiefe_bei(welt) > 0.0
 	return daten.wasser_bei(_lokal(welt)) > KEIN_WASSER
 
 
 ## Art des Wassers: Fluss, See, Meer oder leer an Land. Praktisch zum Angeln oder Surfen.
 func wasserart_bei(welt: Vector3) -> StringName:
 	var art := daten.wasserart_bei(_lokal(welt))
+	if _live_bei(welt):
+		art = maxi(art, 0) if ist_wasser(welt) else -1
 	return [&"Fluss", &"See", &"Meer"][art] if art >= 0 else &""
 
 
@@ -214,6 +220,9 @@ func wassertiefe_bei(welt: Vector3) -> float:
 
 ## Hoehe des Wasserspiegels in Weltkoordinaten. Ohne Wasser die Hoehe des Bodens.
 func wasserhoehe_bei(welt: Vector3) -> float:
+	var live := _live_bei(welt)
+	if live:
+		return live.spiegel_bei(welt) if live.tiefe_bei(welt) > 0.0 else hoehe_bei(welt)
 	var p := _lokal(welt)
 	var h := daten.wasser_bei(p)
 	return to_global(Vector3(p.x, h, p.y)).y if h > KEIN_WASSER else hoehe_bei(welt)
@@ -222,6 +231,9 @@ func wasserhoehe_bei(welt: Vector3) -> float:
 ## Stroemung in Metern je Sekunde und Weltrichtung, null an Land und in stillem Wasser. Fuer eigene Figuren:
 ## velocity += terrain.stroemung_bei(ort) oder den Ort direkt damit verschieben.
 func stroemung_bei(welt: Vector3) -> Vector3:
+	var live := _live_bei(welt)
+	if live:
+		return live.stroemung_bei(welt)
 	var p := _lokal(welt)
 	var h := daten.wasser_bei(p)
 	if h == KEIN_WASSER:
@@ -269,6 +281,59 @@ func mache_spur(wer: Node3D, unten := INF) -> void:
 		return # Darueber oder weit unter der Oberflaeche.
 	var v := stroemung_bei(ort)
 	Wellen.spur(wer.get_instance_id(), Vector3(ort.x, spiegel, ort.z), unten, Vector2(v.x, v.z))
+
+
+## Alle sichtbaren Wasserfaelle in Weltkoordinaten: Ort an der Kante, Richtung, Breite und Fallhoehe.
+func wasserfaelle() -> Array[Dictionary]:
+	var aus: Array[Dictionary] = []
+	var dreh := global_basis.orthonormalized()
+	for f in _fall_liste:
+		aus.append({ ort = to_global(Vector3(f.mitte.x, f.oben, f.mitte.y)), vorn = dreh * Vector3(f.vorn.x, 0, f.vorn.y),
+			breite = f.a.distance_to(f.b), hoehe = f.oben - f.unten })
+	return aus
+
+
+## Fuer TerrainFliesswasser und TerrainFluessigkeit: Dort macht das gemalte Wasser Platz.
+func melde_bereich(bereich: Node3D) -> void:
+	if bereich not in _bereiche:
+		_bereiche.append(bereich)
+		_richte_bereiche_ein()
+
+
+func vergiss_bereich(bereich: Node3D) -> void:
+	_bereiche.erase(bereich)
+	_richte_bereiche_ein()
+
+
+func _richte_bereiche_ein() -> void:
+	var rechtecke := PackedVector4Array()
+	for b in _bereiche:
+		var r: Rect2 = b.aussparung()
+		if r.has_area() and rechtecke.size() < 8:
+			rechtecke.append(Vector4(r.position.x, r.position.y, r.end.x, r.end.y))
+	_wasser_material.set_shader_parameter(&"aussparungen", rechtecke.size())
+	rechtecke.resize(8)
+	_wasser_material.set_shader_parameter(&"aussparung", rechtecke)
+	if is_inside_tree():
+		_baue_faelle()
+
+
+## Der Bereich mit gerechnetem Wasser an diesem Ort oder null.
+func _live_bei(welt: Vector3) -> Node3D:
+	for b in _bereiche:
+		if b.deckt(welt):
+			return b
+	return null
+
+
+## Gibt einem anderen Wassermaterial dieselben Farben und Muster.
+func richte_wasser_ein(material: ShaderMaterial) -> void:
+	for was: StringName in [&"farbe_flach", &"farbe_tief", &"farbe_tiefsee", &"rauschen"]:
+		material.set_shader_parameter(was, _wasser_material.get_shader_parameter(was))
+
+
+func stelle_wellen_ein(material: ShaderMaterial) -> void:
+	Wellen.stelle_ein(material)
 
 
 ## Die Karte unter diesem Ort, wenn mehrere in der Szene liegen. Sonst null.
@@ -1327,8 +1392,13 @@ func _baue_faelle() -> void:
 	var masse := PackedVector2Array()
 	var farben := PackedColorArray()
 	var normalen := PackedVector3Array()
+	var koerper := PackedFloat32Array()
 	var indizes := PackedInt32Array()
+	var hinten := PackedInt32Array() # Rueckseite, erst hinter der Kante.
 	for f in _fall_liste:
+		var ort_oben := to_global(Vector3(f.mitte.x, f.oben, f.mitte.y))
+		if _bereiche.any(func(b: Node3D) -> bool: return b.aussparung().has_point(Vector2(ort_oben.x, ort_oben.z))):
+			continue # Dort fliesst gerechnetes Wasser.
 		var vorn: Vector2 = f.vorn
 		var oben: float = f.oben
 		var unten: float = f.unten
@@ -1343,6 +1413,8 @@ func _baue_faelle() -> void:
 			_faelle.add_child(_neue_spritzer(fuss, breite, fall))
 		if not Engine.is_editor_hint():
 			_faelle.add_child(_neuer_klang(fuss.origin, breite, fall))
+		if _bereiche.any(func(b: Node3D) -> bool: return b.has_method(&"ersetzt_fall") and b.ersetzt_fall(ort_oben)):
+			continue # Nebel und Rauschen bleiben, das Wasser kommt aus Teilchen.
 		# Laengsschnitt: x nach vorn, y Hoehe. Flach auf dem Fluss, weich ueber die Kante, dann eine Wurfbahn.
 		const LIPPE := 0.55
 		var schnitt := PackedVector2Array()
@@ -1357,14 +1429,14 @@ func _baue_faelle() -> void:
 		for x: float in [0.1, 0.35, LIPPE]:
 			schnitt.append(Vector2(x, oben + 0.02 - 0.12 * pow((x + 0.2) / (LIPPE + 0.2), 2.0)))
 		var ab := schnitt[-1].y
-		var stufen := clampi(ceili(fall / 0.6), 5, 14)
+		var stufen := clampi(ceili(fall / 0.28), 8, 40)
 		for k in range(1, stufen + 1):
 			var t := k / float(stufen)
 			schnitt.append(Vector2(LIPPE + (weit - LIPPE) * t, lerpf(ab, unten + 0.10, t * t)))
 		# Der Fuss laeuft flach auf dem Becken aus, damit keine gerade Schnittkante bleibt.
 		schnitt.append(Vector2(weit + 0.15, unten + 0.05))
 		schnitt.append(Vector2(weit + 0.65, unten + 0.03))
-		var teile := maxi(6, ceili(breite / 0.4) + 4)
+		var teile := clampi(ceili(breite / 0.17) + 6, 12, 120)
 		var zeit := 0.0
 		for z in schnitt.size():
 			var p := schnitt[z]
@@ -1392,23 +1464,39 @@ func _baue_faelle() -> void:
 				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x) if z < schnitt.size() - 1 else 0.0, lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
 						gefallen, clampf((halb - absf(q)) / 0.6, 0.0, 1.0)))
 				normalen.append(v3 * -hang.y + Vector3.UP * hang.x)
+				# So dick ist der Koerper hier. An den Seiten laeuft er rund zu, am Fuss bauscht er sich auf.
+				var rund := sqrt(maxf(1.0 - pow(absf(q) / halb, 6.0), 0.0))
+				var dick := (0.17 + minf(fall, 10.0) * 0.012) * (0.22 * smoothstep(-0.3, LIPPE, p.x) + 0.78 * smoothstep(0.0, minf(1.6 / fall, 0.6), gefallen)) * (1.0 + 0.7 * smoothstep(0.75, 1.0, gefallen))
+				if z >= schnitt.size() - 2:
+					dick *= 0.4
+				koerper.append_array(PackedFloat32Array([laengs.x, laengs.y, dick * rund, 1.0]))
 				if z > 0 and t > 0:
 					var k := orte.size() - 1
 					var d := k - teile - 1
 					indizes.append_array(PackedInt32Array([d - 1, d, k - 1, d, k, k - 1]))
+					if p.x > 0.0:
+						hinten.append_array(PackedInt32Array([d - 1, k - 1, d, d, k - 1, k]))
 	if indizes.is_empty():
 		return
 	var felder := []
 	felder.resize(Mesh.ARRAY_MAX)
 	felder[Mesh.ARRAY_VERTEX] = orte
 	felder[Mesh.ARRAY_NORMAL] = normalen
+	felder[Mesh.ARRAY_CUSTOM0] = koerper
 	felder[Mesh.ARRAY_TEX_UV] = uvs
 	felder[Mesh.ARRAY_TEX_UV2] = masse
 	felder[Mesh.ARRAY_COLOR] = farben
 	felder[Mesh.ARRAY_INDEX] = indizes
 	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
+	const VIER := Mesh.ARRAY_CUSTOM_RGBA_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {}, VIER)
+	for i in range(3, koerper.size(), 4):
+		koerper[i] = -1.0
+	felder[Mesh.ARRAY_CUSTOM0] = koerper
+	felder[Mesh.ARRAY_INDEX] = hinten
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {}, VIER)
 	_faelle.mesh = mesh
+	_faelle.extra_cull_margin = 0.6
 
 
 ## Tropfen, die am Aufprall hochspringen und zurueckfallen.

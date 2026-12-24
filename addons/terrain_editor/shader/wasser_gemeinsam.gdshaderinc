@@ -34,3 +34,39 @@ float schaumfetzen(float muster, float menge) {
 	float grenze = mix(0.74, 0.26, menge);
 	return smoothstep(grenze, grenze + 0.09, muster) * smoothstep(0.0, 0.12, menge);
 }
+
+// Ringwellen um Figuren: Ort x, z, Alter in Sekunden, Staerke. Siehe terrain_wellen.gd.
+uniform vec4 ringe[64];
+uniform float ring_hoehen[64];
+uniform vec4 ring_kreis = vec4(0.0); // Mitte, Radius und Anzahl. Ausserhalb rechnet niemand.
+
+// Laesst die Stroemung immer nur kurz am Muster ziehen und blendet dann ueber, sonst zerreisst es mit der Zeit.
+float bewegt(vec2 p, vec2 stroemung) {
+	if (stroemung == vec2(0.0)) {
+		return wellen(p, vec2(0.0));
+	}
+	float a = fract(TIME * 0.2);
+	float b = fract(TIME * 0.2 + 0.5);
+	return mix(wellen(p, stroemung * (a - 0.5) * 5.0), wellen(p + 7.3, stroemung * (b - 0.5) * 5.0), abs(a * 2.0 - 1.0));
+}
+
+// Summe aller Ringe: xy Neigung, z Hoehe. Sie laufen nach aussen, werden breiter und flacher.
+vec3 ringwellen(vec2 p, float spiegel) {
+	vec3 summe = vec3(0.0);
+	if (distance(p, ring_kreis.xy) > ring_kreis.z) {
+		return summe;
+	}
+	for (int i = 0; i < int(ring_kreis.w); i++) {
+		vec4 r = ringe[i];
+		vec2 ab = p - r.xy;
+		float d = length(ab);
+		float breit = 0.18 + r.z * 0.08;
+		float x = (d - 0.15 - r.z * 1.15) / breit;
+		if (abs(x) > 2.6 || abs(spiegel - ring_hoehen[i]) > 0.4) {
+			continue;
+		}
+		float hoch = r.w * exp(-x * x * 0.6) * exp(-r.z * 0.9) * (1.0 - smoothstep(2.2, 3.0, r.z)) / sqrt(1.0 + r.z * 1.5);
+		summe += vec3(ab / max(d, 0.05) * hoch * -(2.4 * sin(x * 2.4) + 1.2 * x * cos(x * 2.4)), hoch * cos(x * 2.4));
+	}
+	return summe;
+}

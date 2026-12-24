@@ -810,6 +810,10 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 			continue
 		var s := mini(int(stelle), glatt.size() - 2)
 		var hier := lerpf(glatt[s], glatt[s + 1], stelle - s)
+		# Zwischen oben und unten gibt es keinen Mittelwert, sonst bleibt weit neben dem Fall ein Zacken stehen.
+		var am_fall := faelle.find(s)
+		if am_fall >= 0:
+			hier = glatt[s + 1] if (p - orte[am_fall]).dot(richtungen[am_fall]) > 0.0 else glatt[s]
 		# Neben einem Fall bleibt die Klippe, wie sie ist: nicht anheben, was davor liegt, nicht abtragen, was steht.
 		if naechster.abstand[i] >= radius and absf(_alt_h[i] - hier) > 0.9 and _an_klippe(p, orte):
 			continue
