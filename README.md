@@ -121,9 +121,25 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 ## Wasser und Brücken
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Das ist reine Optik und kostet keine Physik. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
 Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
+
+## Strömung, Auftrieb und Wellen
+
+- **Strömung:** Ein Fluss merkt sich beim Ziehen, wohin er fließt. Der Regler **Strömung** stellt das Tempo ein, an Hängen und vor Wasserfällen fließt er von selbst schneller, in Seen läuft die Strömung aus. Auf ebenem Boden zählt die Richtung, in der du ziehst. Flüsse aus älteren Karten einmal nachziehen, dann strömen sie auch.
+- **Spielfigur:** Steht sie tiefer als bis zu den Knien im Wasser, nimmt der Fluss sie mit. Das klappt mit jedem `CharacterBody3D` und lässt sich im Inspektor unter **Wasser** mit *Strömung schiebt* abschalten. Ins tiefe Wasser kommt sie nur mit `terrain.wasser_sperrt = false`. Wie eine Figur schwimmt, zeigt `beispiel/spieler.gd`.
+- **Treibende Dinge:** Einem `RigidBody3D` einen **TerrainSchwimmer** als Kind geben. Dann schwimmt es, treibt mit und stürzt Wasserfälle hinab. *Eintauchen* bestimmt, wie tief es im Wasser liegt. Beispiel: `beispiel/treibgut.gd`.
+- **Wellen:** Spielfigur, Monster und treibende Dinge ziehen Ringe und Kielwasser. Eigene Wellen, etwa für einen Angelhaken: `terrain.mache_welle(ort, 0.8)`.
+
+```gdscript
+# Eigene Monster oder Boote mitnehmen lassen
+func _physics_process(delta: float) -> void:
+	move_and_collide(terrain.stroemung_bei(global_position) * delta)
+	terrain.mache_spur(self) # Wellen, bei Monstern aus Spawn-Zonen nicht noetig.
+```
+
+Das Wasser selbst bleibt dabei, wo du es gemalt hast: Es staut sich nicht und läuft nicht aus. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
 
 ## Spawn-Zonen: sichtbare Monster in der offenen Welt
 
@@ -184,7 +200,7 @@ func _versteckt(ort: Vector3) -> bool:
 	return terrain.ist_hohes_gras(ort) # Zum Anschleichen
 ```
 
-Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
+Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
 
 ## Grenzen
 
@@ -200,6 +216,7 @@ Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserho
 godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   # Prüfungen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Sprungkanten
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
+godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax

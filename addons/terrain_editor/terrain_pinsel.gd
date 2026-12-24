@@ -37,6 +37,7 @@ var tiefe_modus := Tiefe.FEST
 var tiefe_von := 1.0 ## Fuer VON_BIS: Das Wasser wechselt zwischen flachen und tiefen Stellen.
 var tiefe_bis := 5.0
 var schwankung := 0.25 ## Fuer NATUERLICH: Anteil von "tiefe" nach oben und unten.
+var stroemung := 1.0 ## So schnell fliesst ein neuer Fluss in der Mitte, in Metern je Sekunde.
 var ufer_begehbar := true ## Sonst wird das Ufer so steil, wie es die Tiefe verlangt.
 var foliage_typen: Array[TerrainFoliageTyp] = []
 var toenfarbe := Color(0.5, 0.42, 0.2)
@@ -68,6 +69,7 @@ var _alt_kanten: PackedFloat32Array
 var _alt_faelle: PackedFloat32Array
 var _alt_soll: PackedFloat32Array
 var _alt_art: PackedByteArray
+var _alt_stroemung: Array[PackedByteArray] = []
 var _alt_foliage: Array[PackedByteArray] = []
 var _alt_toenung: PackedByteArray
 var _alt_aufkleber: Array[PackedFloat32Array] = []
@@ -116,6 +118,8 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 		# Vom angeklickten Boden genau eine Stufe hinauf oder hinab.
 		_ziel_hoehe = (roundf(_ziel_hoehe / stufe) + (-1.0 if umkehren else 1.0)) * stufe
 	elif werkzeug in [Werkzeug.SEE, Werkzeug.FLUSS, Werkzeug.MEER]:
+		if werkzeug == Werkzeug.FLUSS:
+			daten.stelle_stroemung_bereit()
 		daten.stelle_wasser_bereit()
 		_maske_ufer = _maske.duplicate()
 		# Wer im Wasser ansetzt, vergroessert den See auf gleicher Hoehe.
@@ -126,6 +130,7 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	_alt_w = daten.wasser.duplicate()
 	_alt_soll = daten.wasser_soll.duplicate()
 	_alt_art = daten.wasser_art.duplicate()
+	_alt_stroemung = [daten.stroemung_x.duplicate(), daten.stroemung_z.duplicate()]
 	_alt_foliage_typen = daten.foliage_typen.duplicate()
 	if werkzeug == Werkzeug.TOENUNG:
 		daten.stelle_toenung_bereit()
@@ -254,6 +259,9 @@ func beende() -> Dictionary:
 	var art := _d.wasser_art
 	_d.wasser_soll = _alt_soll
 	_d.wasser_art = _alt_art
+	var fliesst: Array[PackedByteArray] = [_d.stroemung_x, _d.stroemung_z]
+	_d.stroemung_x = _alt_stroemung[0]
+	_d.stroemung_z = _alt_stroemung[1]
 	var toenung := _d.toenung
 	_d.toenung = _alt_toenung
 	var foliage := _d.foliage
@@ -272,6 +280,8 @@ func beende() -> Dictionary:
 	_d.wasser = w
 	_d.wasser_soll = soll
 	_d.wasser_art = art
+	_d.stroemung_x = fliesst[0]
+	_d.stroemung_z = fliesst[1]
 	_d.toenung = toenung
 	if vorher.has("aufkleber"):
 		vorher.aufkleber = _alt_aufkleber
@@ -556,12 +566,18 @@ func _male_see(r: Rect2i, ort: Vector2) -> void:
 				_forme_ufer(i, e, _ziel_hoehe, false)
 
 
+func _beruhige(i: int) -> void:
+	if _d.stroemung_x:
+		_d.setze_stroemung(i, Vector2.ZERO)
+
+
 ## Entfernt Wasser und hebt den Grund wieder auf Uferhoehe.
 func _schuette_zu(i: int) -> void:
 	var spiegel := _alt_w[i]
 	if spiegel == Daten.KEIN_WASSER:
 		return
 	_d.wasser[i] = Daten.KEIN_WASSER
+	_beruhige(i)
 	_d.hoehen[i] = maxf(_alt_h[i], spiegel + UFER)
 	_setze_boden(i, Daten.Boden.WIESE, 1.0, _maske_ufer)
 
@@ -591,6 +607,8 @@ func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe :=
 		_d.wasser[i] = maxf(spiegel, _alt_w[i]) if muendet and war_wasser else spiegel
 		if not (muendet and war_wasser):
 			_d.wasser_art[i] = art
+			if art != Daten.Wasserart.FLUSS:
+				_beruhige(i)
 		_d.boden_b[i * 4 + 3] = 0
 	elif war_wasser:
 		return
@@ -767,6 +785,7 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 		becken.append(0.0 if eng else clampf(hoch * 0.4, 0.5, 2.5))
 		weitestes = maxf(weitestes, becken[k])
 	var naechster := _entlang(pfad, radius + BOESCHUNG + weitestes)
+	var tempo := _stroemung_entlang(pfad, glatt)
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
 	for i: int in naechster.punkte:
@@ -796,10 +815,39 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 			continue
 		if e < radius:
 			_d.wasser_soll[i] = zieltiefe(p) if _alt_w[i] <= _alt_h[i] else _alt_soll[i]
+			# In der Mitte am schnellsten, am Ufer und in Becken neben dem Lauf fast still.
+			var f: int = naechster.strecke[i]
+			var v: Vector2 = tempo[f - 1].lerp(tempo[f], naechster.anteil[i])
+			var quer := minf(naechster.abstand[i] / radius, 1.0)
+			_d.setze_stroemung(i, v * (1.0 - 0.8 * quer * quer))
 		_forme_ufer(i, e, hier, true, tiefer)
 	for k in orte.size():
 		_merke_fall(orte[k], richtungen[k], (pfad[faelle[k] + 1] - pfad[faelle[k]]).normalized())
 	return naechster.bereich
+
+
+## Stroemung an jedem Punkt des Laufs. An Haengen schneller, in Seen und im Meer laeuft sie nach wenigen Metern aus.
+func _stroemung_entlang(pfad: PackedVector2Array, spiegel: PackedFloat32Array) -> PackedVector2Array:
+	const AUSLAUF := 4.0
+	var im_see := PackedFloat32Array()
+	for p in pfad:
+		var art := -1
+		var i := _d._naechster_punkt(p) if _d.ist_auf_karte(p) else -1
+		if i >= 0 and _alt_w[i] > _alt_h[i]:
+			art = _alt_art[i]
+		im_see.append(0.0 if art in [-1, Daten.Wasserart.FLUSS] else INF)
+	for k in range(1, pfad.size()):
+		im_see[k] = minf(im_see[k], im_see[k - 1] + pfad[k].distance_to(pfad[k - 1]))
+	for k in range(pfad.size() - 2, -1, -1):
+		im_see[k] = minf(im_see[k], im_see[k + 1] + pfad[k].distance_to(pfad[k + 1]))
+	var aus := PackedVector2Array()
+	for k in pfad.size():
+		var a := maxi(k - 3, 0)
+		var b := mini(k + 3, pfad.size() - 1)
+		var weg := pfad[b] - pfad[a]
+		var gefaelle := clampf((spiegel[a] - spiegel[b]) / maxf(weg.length(), 0.1), 0.0, 0.5)
+		aus.append(weg.normalized() * stroemung * (1.0 + gefaelle * 3.0) * maxf(1.0 - im_see[k] / AUSLAUF, 0.0))
+	return aus
 
 
 func _spiegel_entlang(pfad: PackedVector2Array) -> PackedFloat32Array:

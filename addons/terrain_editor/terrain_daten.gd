@@ -18,6 +18,7 @@ const GROESSEN: Array[int] = [64, 128, 192, 256]
 const KEIN_WASSER := -10000.0
 const SCHRITT := 6 ## Werte je Objekt: x, z, Drehung, Skala, Laenge in m (nur Ketten), Zufallszahl fuer die Variante.
 const FASSUNG := 2
+const STROEMUNG_MAX := 6.0 ## Meter je Sekunde.
 ## Werte je Aufkleber: Ort, Normale, Drehung, Groesse, Zufallszahl fuer das Bild, auf dem Boden, auf fremdem Modell.
 const AUFKLEBER_SCHRITT := 11
 
@@ -40,6 +41,9 @@ const AUFKLEBER_SCHRITT := 11
 ## Gewuenschte Tiefe je Punkt. Am Ufer ist es flacher, darum steht sie extra.
 @export_storage var wasser_soll := PackedFloat32Array()
 @export_storage var wasser_art := PackedByteArray()
+## Fliessrichtung und Tempo je Punkt: 0 steht still, sonst 128 +- 127 fuer +- STROEMUNG_MAX. Leer ohne Fluesse.
+@export_storage var stroemung_x := PackedByteArray()
+@export_storage var stroemung_z := PackedByteArray()
 ## Sprungkanten als Strecken x1, z1, x2, z2. Gesprungen wird nach rechts, siehe sprungrichtung().
 @export_storage var kanten := PackedFloat32Array()
 ## Wasserfaelle als Strecken x1, z1, x2, z2 quer zum Fluss. Das Wasser faellt nach rechts.
@@ -196,6 +200,37 @@ func wasserart_bei(ort: Vector2) -> int:
 	return wasser_art[_naechster_punkt(ort)] if wasser_art else Wasserart.SEE
 
 
+## Legt den Speicher fuer Stroemung an, erst beim ersten Fluss.
+func stelle_stroemung_bereit() -> void:
+	if stroemung_x.size() != hoehen.size():
+		stroemung_x.resize(hoehen.size())
+		stroemung_z.resize(hoehen.size())
+
+
+func setze_stroemung(i: int, v: Vector2) -> void:
+	v = v.limit_length(STROEMUNG_MAX) / STROEMUNG_MAX * 127.0
+	var still := v.length_squared() < 1.0
+	stroemung_x[i] = 0 if still else 128 + roundi(v.x)
+	stroemung_z[i] = 0 if still else 128 + roundi(v.y)
+
+
+func stroemung_an(i: int) -> Vector2:
+	if stroemung_x.is_empty() or stroemung_x[i] == 0:
+		return Vector2.ZERO
+	return Vector2(stroemung_x[i] - 128, stroemung_z[i] - 128) / 127.0 * STROEMUNG_MAX
+
+
+## Stroemung in Metern je Sekunde, weich zwischen den Punkten. An Land und in Seen null.
+func stroemung_bei(ort: Vector2) -> Vector2:
+	if stroemung_x.is_empty() or wasser_bei(ort) == KEIN_WASSER:
+		return Vector2.ZERO
+	var n := punkte()
+	var p := ((ort + Vector2.ONE * groesse * 0.5) / ZELLE).clampf(0.0, n - 1.001)
+	var i := int(p.y) * n + int(p.x)
+	var t := p - p.floor()
+	return stroemung_an(i).lerp(stroemung_an(i + 1), t.x).lerp(stroemung_an(i + n).lerp(stroemung_an(i + n + 1), t.x), t.y)
+
+
 ## Hoehe eines schon vorhandenen Meeres, damit alle Teile gleich hoch stehen.
 func meeresspiegel() -> float:
 	var i := wasser_art.find(Wasserart.MEER)
@@ -297,6 +332,8 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 		z.faelle = faelle.duplicate()
 		z.wasser_soll = PackedFloat32Array() if wasser_soll.is_empty() else _schneide_f(wasser_soll, bereich)
 		z.wasser_art = PackedByteArray() if wasser_art.is_empty() else _schneide_z(wasser_art, bereich)
+		z.stroemung_x = PackedByteArray() if stroemung_x.is_empty() else _schneide_z(stroemung_x, bereich)
+		z.stroemung_z = PackedByteArray() if stroemung_z.is_empty() else _schneide_z(stroemung_z, bereich)
 	if ebenen & Ebene.FARBE:
 		z.toenung = PackedByteArray() if toenung.is_empty() else _schneide_b(toenung, bereich)
 	if ebenen & Ebene.AUFKLEBER:
@@ -354,6 +391,16 @@ func schreibe(z: Dictionary) -> void:
 			if z.wasser_soll:
 				_setze_f(wasser_soll, z.wasser_soll, bereich)
 				_setze_z(wasser_art, z.wasser_art, bereich)
+	if z.has("stroemung_x"):
+		if bereich == alles():
+			stroemung_x = (z.stroemung_x as PackedByteArray).duplicate()
+			stroemung_z = (z.stroemung_z as PackedByteArray).duplicate()
+		elif z.stroemung_x or stroemung_x:
+			stelle_stroemung_bereit()
+			var still := PackedByteArray()
+			still.resize(bereich.get_area())
+			_setze_z(stroemung_x, z.stroemung_x if z.stroemung_x else still, bereich)
+			_setze_z(stroemung_z, z.stroemung_z if z.stroemung_z else still, bereich)
 	if z.has("faelle"):
 		faelle = (z.faelle as PackedFloat32Array).duplicate()
 	if z.has("angeschlossen"):
@@ -465,6 +512,8 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 	var b := d.boden_b
 	if wasser:
 		d.stelle_wasser_bereit()
+	if stroemung_x:
+		d.stelle_stroemung_bereit()
 	var w := d.wasser
 	if boden_c:
 		d.stelle_eigene_boeden_bereit()
@@ -501,6 +550,9 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 				if wasser_soll:
 					d.wasser_soll[k] = wasser_soll[i]
 					d.wasser_art[k] = wasser_art[i]
+			if innen and stroemung_x:
+				d.stroemung_x[k] = stroemung_x[i]
+				d.stroemung_z[k] = stroemung_z[i]
 			if innen:
 				for f in foliage.size():
 					neue_foliage[f][k] = foliage[f][i]
@@ -527,7 +579,7 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 		bereich = d.alles(), groesse = neue_groesse, hoehen = h, boden_a = a, boden_b = b,
 		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, kanten = d._strecken_auf_karte(kanten), faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d,
 		zonen = neue_zonen, zonen_typen = zonen_typen.duplicate(), angeschlossen = 0,
-		wasser_soll = d.wasser_soll, wasser_art = d.wasser_art,
+		wasser_soll = d.wasser_soll, wasser_art = d.wasser_art, stroemung_x = d.stroemung_x, stroemung_z = d.stroemung_z,
 		toenung = neue_toenung, aufkleber_typen = aufkleber_typen.duplicate(), aufkleber = neue_aufkleber,
 		foliage = neue_foliage, foliage_typen = foliage_typen.duplicate(),
 	}
@@ -590,6 +642,8 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 	var drueben := gegenueber(seite)
 	if nachbar.wasser:
 		stelle_wasser_bereit()
+	if nachbar.stroemung_x:
+		stelle_stroemung_bereit()
 	if nachbar.boden_c:
 		stelle_eigene_boeden_bereit()
 	if nachbar.toenung:
@@ -633,6 +687,9 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 					wasser[i] = spiegel + hoehen_versatz
 					wasser_soll[i] = maxf(wasser[i] - hoehen[i], 0.0)
 					wasser_art[i] = nachbar.wasser_art[j] if nachbar.wasser_art else Wasserart.SEE
+					# Was schon fliesst, behaelt seine Richtung. Neues Wasser fliesst weiter wie nebenan.
+					if stroemung_x and stroemung_an(i) == Vector2.ZERO:
+						setze_stroemung(i, nachbar.stroemung_an(j))
 				elif anteil > 0.6:
 					wasser[i] = KEIN_WASSER
 	angeschlossen |= 1 << seite

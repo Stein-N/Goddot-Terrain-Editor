@@ -28,10 +28,18 @@ func _baue_alles() -> void:
 	var aussehen := _baue_aussehen()
 	_baue_szene("schau", Vector3(30, 0.6, 6), func(wurzel: Node, t: TerrainWelt) -> void:
 		t.aussehen = aussehen
+		t.wasser_sperrt = false # Hier darf man schwimmen.
+		var treibgut := Node3D.new()
+		treibgut.name = "Treibgut"
+		treibgut.set_script(load("res://beispiel/treibgut.gd"))
+		treibgut.position = Vector3(-70, 11, -69)
+		treibgut.gleich_da = PackedVector3Array([Vector3(-60, 6, -42), Vector3(-55, 1, -20), Vector3(-41, 1, 0), Vector3(-9, 1, 41)])
+		_haenge(wurzel, treibgut)
 		var ost := TerrainWelt.new()
 		ost.name = "TerrainWeltOst"
 		ost.daten = zweite
 		ost.aussehen = aussehen
+		ost.wasser_sperrt = false
 		ost.position.x = 192.0
 		_haenge(wurzel, ost)
 		var umgebung: Environment = wurzel.get_node("Umgebung").environment

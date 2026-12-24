@@ -24,6 +24,7 @@ const Spawner := preload("terrain_spawner.gd")
 const Foliage := preload("terrain_foliage.gd")
 const Aufkleber := preload("terrain_aufkleber.gd")
 const Relief := preload("terrain_relief.gd")
+const Wellen := preload("terrain_wellen.gd")
 const SHADER := preload("shader/terrain.gdshader")
 const GRAS_SHADER := preload("shader/gras.gdshader")
 const WASSER_SHADER := preload("shader/wasser.gdshader")
@@ -57,6 +58,11 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export var spieler: Node3D: set = _setze_spieler
 ## Laesst Monster aus den gemalten Spawn-Zonen erscheinen. Fuer Zwischensequenzen ausschalten.
 @export var monster_spawnen := true
+@export_group("Wasser")
+## Fluesse nehmen die Spielfigur mit, sobald sie tiefer als bis zu den Knien darin steht. Dafuer muss sie ein CharacterBody3D sein.
+@export var stroemung_schiebt := true
+## Ringe und Kielwasser um Spielfigur, Monster und alles mit einem TerrainSchwimmer.
+@export var wellen := true
 @export_group("Wasserfall")
 @export var wasserfall_nebel := true: set = _setze_nebel
 ## Eigenes Rauschen als Schleife. Leer nutzt das eingebaute.
@@ -132,6 +138,8 @@ func _ready() -> void:
 		# Neue Karten uebernehmen im Editor das gemeinsame Aussehen des Projekts.
 		if Engine.is_editor_hint() and aussehen == null and ResourceLoader.exists(TerrainAussehen.GEMEINSAM):
 			aussehen = load(TerrainAussehen.GEMEINSAM)
+	add_to_group(&"terrain_welt")
+	set_process(not Engine.is_editor_hint())
 	_bereit = true
 	baue_neu()
 	_setze_spieler(spieler)
@@ -211,6 +219,66 @@ func wasserhoehe_bei(welt: Vector3) -> float:
 	return to_global(Vector3(p.x, h, p.y)).y if h > KEIN_WASSER else hoehe_bei(welt)
 
 
+## Stroemung in Metern je Sekunde und Weltrichtung, null an Land und in stillem Wasser. Fuer eigene Figuren:
+## velocity += terrain.stroemung_bei(ort) oder den Ort direkt damit verschieben.
+func stroemung_bei(welt: Vector3) -> Vector3:
+	var p := _lokal(welt)
+	var h := daten.wasser_bei(p)
+	if h == KEIN_WASSER:
+		return Vector3.ZERO
+	var v := daten.stroemung_bei(p)
+	for f in _fall_liste:
+		v = _stroemung_am_fall(f, p, h, v)
+	return global_basis.orthonormalized() * Vector3(v.x, 0, v.y)
+
+
+## Zur Kante hin zieht jeder Fluss an, am Fuss drueckt das Wasser vom Wasserfall weg.
+static func _stroemung_am_fall(f: Dictionary, p: Vector2, spiegel: float, v: Vector2) -> Vector2:
+	var vorn: Vector2 = f.vorn
+	var ab: Vector2 = p - f.mitte
+	var halb: float = f.a.distance_to(f.b) * 0.5
+	var quer := ab.dot(Vector2(vorn.y, -vorn.x))
+	var weg := ab.dot(vorn)
+	if absf(spiegel - f.oben) < STUFE and weg < 1.0 and weg > -FALL_VORLAUF:
+		var d := maxf(-weg, 0.0)
+		var naehe := (1.0 - smoothstep(0.5, FALL_VORLAUF, d)) * (1.0 - smoothstep(halb, halb + 1.0, absf(quer)))
+		return v.lerp(vorn * lerpf(FALL_TEMPO, 0.7, d / FALL_VORLAUF), naehe)
+	if absf(spiegel - f.unten) < STUFE and weg > -1.0 and weg < FALL_AUSLAUF + f.weit:
+		var rest := Vector2(quer - clampf(quer, -halb, halb), maxf(weg - f.weit, 0.0))
+		var naehe := 1.0 - smoothstep(0.0, FALL_AUSLAUF, rest.length())
+		var weiter := (vorn * (rest.y + 0.3) + Vector2(vorn.y, -vorn.x) * rest.x).normalized()
+		return v.lerp(weiter * 1.6, naehe)
+	return v
+
+
+## Setzt eine Ringwelle auf das Wasser, z. B. fuer einen Angelhaken oder einen Steinwurf. "staerke" von 0 bis 1,5.
+func mache_welle(welt: Vector3, staerke := 0.8) -> void:
+	if wellen and ist_wasser(welt):
+		var v := stroemung_bei(welt)
+		Wellen.ring(Vector3(welt.x, wasserhoehe_bei(welt), welt.z), staerke, Vector2(v.x, v.z))
+
+
+## Laesst einen Node im Wasser Wellen ziehen. Jeden Physik-Schritt aufrufen. "unten" ist sein tiefster Punkt.
+func mache_spur(wer: Node3D, unten := INF) -> void:
+	var ort := wer.global_position
+	if not wellen or not ist_wasser(ort):
+		return
+	var spiegel := wasserhoehe_bei(ort)
+	unten = minf(unten, ort.y)
+	if unten > spiegel - 0.05 or unten < spiegel - 2.5:
+		return # Darueber oder weit unter der Oberflaeche.
+	var v := stroemung_bei(ort)
+	Wellen.spur(wer.get_instance_id(), Vector3(ort.x, spiegel, ort.z), unten, Vector2(v.x, v.z))
+
+
+## Die Karte unter diesem Ort, wenn mehrere in der Szene liegen. Sonst null.
+static func karte_bei(wer: Node, welt: Vector3) -> TerrainWelt:
+	for karte: TerrainWelt in wer.get_tree().get_nodes_in_group(&"terrain_welt"):
+		if karte.ist_auf_karte(welt):
+			return karte
+	return null
+
+
 ## Die Spawn-Zone an dieser Stelle oder null.
 func spawn_zone_bei(welt: Vector3) -> TerrainSpawnZone:
 	var nr := daten.zone_bei(_lokal(welt))
@@ -240,7 +308,12 @@ func ist_auf_karte(welt: Vector3) -> bool:
 	return daten.ist_auf_karte(_lokal(welt))
 
 
-func _physics_process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	Wellen.weiter(delta)
+	Wellen.stelle_ein(_wasser_material)
+
+
+func _physics_process(delta: float) -> void:
 	if not is_instance_valid(spieler) or not spieler.is_inside_tree():
 		return
 	var ort := spieler.global_position
@@ -261,6 +334,23 @@ func _physics_process(_delta: float) -> void:
 			hohes_gras_schritt.emit()
 	# Auf einem Steg steht man ueber dem Wasser, nicht darin.
 	var nass := ist_wasser(ort) and ort.y < wasserhoehe_bei(ort) - 0.05
+	if nass:
+		mache_spur(spieler)
+		if stroemung_schiebt and spieler is CharacterBody3D:
+			# Im flachen Wasser steht man fest, brusttief nimmt es einen ganz mit.
+			var halt := smoothstep(WATEN, 1.2, wasserhoehe_bei(ort) - ort.y)
+			var schub := stroemung_bei(ort) * halt * delta
+			for versuch in 3: # An Ufer und Steinen entlanggleiten statt haengen zu bleiben.
+				if schub.length_squared() < 0.0000001:
+					break
+				var stoss := (spieler as CharacterBody3D).move_and_collide(schub)
+				if stoss == null:
+					break
+				schub = stoss.get_remainder().slide(stoss.get_normal())
+	if wellen:
+		for m in monster():
+			if is_instance_valid(m) and m.is_inside_tree():
+				mache_spur(m, m.global_position.y - 0.1)
 	if nass != _im_wasser:
 		_im_wasser = nass
 		if nass:
@@ -988,6 +1078,7 @@ func _baue_wasser(block: int) -> void:
 	var normalen := PackedVector3Array()
 	var davor := PackedFloat32Array()
 	var danach := PackedFloat32Array()
+	var fluss := PackedFloat32Array()
 	var faelle := _faelle_bei(block)
 	var indizes := PackedInt32Array()
 	for z in range(start.y, start.y + je):
@@ -1019,6 +1110,9 @@ func _baue_wasser(block: int) -> void:
 					gefaelle.append(g / (2.0 * ZELLE))
 					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
 					_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
+					var v := daten.stroemung_an(k)
+					fluss.append(v.x)
+					fluss.append(v.y)
 				ecken.append(nummern[schluessel])
 			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
 	if punkte.is_empty():
@@ -1031,11 +1125,12 @@ func _baue_wasser(block: int) -> void:
 	felder[Mesh.ARRAY_TEX_UV2] = gefaelle
 	felder[Mesh.ARRAY_CUSTOM0] = davor
 	felder[Mesh.ARRAY_CUSTOM1] = danach
+	felder[Mesh.ARRAY_CUSTOM2] = fluss
 	felder[Mesh.ARRAY_INDEX] = indizes
 	var mesh := ArrayMesh.new()
 	const VIER := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {},
-			VIER << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT)
+			VIER << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT | Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
 	anzeige.mesh = mesh
 
 

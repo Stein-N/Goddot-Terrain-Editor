@@ -73,7 +73,7 @@ var strasse_ebnen := true
 var auch_boden := false
 ## Tiefe je Wasserart: Modus, fester Wert, Bereich und Schwankung in Prozent.
 var tiefen := {
-	W.FLUSS: { modus = 0, tiefe = 1.5, von = 1.0, bis = 3.0, schwankung = 25.0, begehbar = true },
+	W.FLUSS: { modus = 0, tiefe = 1.5, von = 1.0, bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0 },
 	W.SEE: { modus = 0, tiefe = 3.0, von = 1.0, bis = 8.0, schwankung = 25.0, begehbar = true },
 	W.MEER: { modus = 2, tiefe = 12.0, von = 4.0, bis = 20.0, schwankung = 25.0, begehbar = true },
 }
@@ -247,6 +247,7 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
 		p.tiefe_bis = t.bis
 		p.schwankung = t.schwankung / 100.0
 		p.ufer_begehbar = t.begehbar
+		p.stroemung = t.get("stroemung", 1.0)
 	p.foliage_typen = foliage_gewaehlt
 	p.toenfarbe = toenfarbe
 	p.form_bild = form_bild
@@ -984,6 +985,8 @@ func _zeige_tiefe() -> void:
 		_regler("Meter", Pinsel.MIN_TIEFE, hoechstens, 0.5, t.tiefe, "m", setze.call(&"tiefe"))
 	if t.modus == Pinsel.Tiefe.NATUERLICH:
 		_regler("Schwankt", 10, 50, 5, t.schwankung, "%", setze.call(&"schwankung")).tooltip_text = "So weit weicht der Grund nach oben und unten ab, höchstens bis zur erlaubten Tiefe."
+	if werkzeug == W.FLUSS:
+		_regler("Strömung", 0.0, 4.0, 0.1, t.get("stroemung", 1.0), "m/s", setze.call(&"stroemung")).tooltip_text = "So schnell fließt der Fluss in der Mitte. Er nimmt Figuren und treibende Dinge mit.\n0 ist stilles Wasser. An Hängen fließt er von selbst schneller.\nNochmal nachziehen ändert einen vorhandenen Fluss."
 	_haken("Ufer bleibt begehbar", "An: flacher als 45°, man kommt aus dem Wasser wieder heraus.\nAus: steiles Ufer, dafür auch in schmalem Wasser sehr tief.", t.begehbar, func(w: bool) -> void:
 		t.begehbar = w
 		_zeige_tiefen_hinweis())
