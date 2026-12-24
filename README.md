@@ -121,7 +121,7 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 ## Wasser und Brücken
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
 Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
 
@@ -164,7 +164,7 @@ Alle Abfragen wie `ist_wasser()`, `wasserhoehe_bei()` und `stroemung_bei()` kenn
 2. Oder eine **TerrainQuelle** als Kind anhängen. Mit *Druck* schießt das Wasser in Richtung ihrer blauen Rückseite (Minus-Z), etwa nach oben für einen Springbrunnen.
 3. Die Spielfigur und alles in der Gruppe `verdraengt` drückt das Wasser weg.
 
-*Zelle* und *Teilchen* bestimmen Feinheit und Rechenzeit. Außerhalb der *Sichtweite* steht die Rechnung still.
+*Zelle* und *Teilchen* bestimmen Feinheit und Rechenzeit. Reichen die Teilchen für einen breiten Fluss nicht, wird der Wasserfall dünner. Außerhalb der *Sichtweite* steht die Rechnung still.
 
 **Grenzen:** Beide brauchen Forward+ oder Mobile. Mit dem Compatibility-Renderer bleibt einfach das gemalte Wasser. Die Teilchen sind nur zu sehen, sie heben nichts an und Schwimmer reagieren nicht auf sie. Rechne mit ein bis zwei Kästen gleichzeitig, auf schwächeren Grafikkarten mit größerer *Zelle*.
 

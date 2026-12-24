@@ -19,10 +19,10 @@ const NICHTS := -10000.0
 ## Kantenlaenge einer Rechenzelle. Kleiner ist feiner und deutlich teurer.
 @export_range(0.08, 0.3, 0.01, "suffix:m") var zelle := 0.14
 ## Hoechstens so viele Teilchen. Reichen sie nicht, laeuft weniger Wasser nach.
-@export_range(2000, 120000, 1000) var teilchen := 40000
+@export_range(2000, 120000, 1000) var teilchen := 60000
 ## Gemalte Wasserfaelle im Kasten durch echte Fluessigkeit ersetzen.
 @export var ersetzt_wasserfall := true
-## So viel Wasser bringt der ersetzte Wasserfall mit.
+## So viel Wasser bringt der ersetzte Wasserfall mit. 1 passt zum Fluss darueber.
 @export_range(0.2, 3.0, 0.1) var wassermenge := 1.0
 ## So lange bleibt ein Teilchen hoechstens. Im gemalten Wasser geht es frueher auf.
 @export_range(1.0, 60.0, 0.5, "suffix:s") var dauer := 8.0
@@ -289,7 +289,10 @@ func _sammle_quellen(zeit: float) -> PackedFloat32Array:
 	for f in _faelle:
 		# Der Fall beginnt ein Stueck vor der Kante, so breit wie der Fluss.
 		var tempo: float = TerrainWelt.FALL_TEMPO
-		var dick := 0.32 * wassermenge
+		# So dick wie beim gemalten Wasserfall, aber nie mehr, als mit den Teilchen dauerhaft zu schaffen ist.
+		var dick: float = f.dick * wassermenge
+		var je_sekunde: float = f.breite * dick * tempo / pow(zelle, 3) * RUHE
+		dick *= minf(1.0, teilchen * 0.85 / (je_sekunde * (0.9 + sqrt(f.hoehe / 4.9))))
 		var ort: Vector3 = f.ort - f.vorn * 0.7 + Vector3.DOWN * (dick - 0.05)
 		_fuege_quelle_an(aus, ort, f.vorn * tempo, f.breite * 0.5 - 0.1, dick, f.breite * dick * tempo * zeit)
 	for q in find_children("*", "TerrainQuelle", true, false):

@@ -395,6 +395,7 @@ func _finde_kanten() -> void:
 	_strang_material = ShaderMaterial.new()
 	_strang_material.shader = STRANG_SHADER
 	_strang_material.render_priority = 1
+	_strang_material.set_shader_parameter(&"zelle", _zelle)
 	_karte.richte_wasser_ein(_strang_material)
 	_straenge = MultiMeshInstance3D.new()
 	_straenge.multimesh = MultiMesh.new()
@@ -441,23 +442,34 @@ func _stelle_straenge() -> void:
 		return
 	var mm := _straenge.multimesh
 	var zahl := 0
+	var fuesse := PackedVector4Array() # Wo die Straenge aufschlagen, schaeumt das Becken.
+	var jeder := maxi(ceili(_kanten.size() / 40.0) if mm.visible_instance_count > 40 else 1, 1)
 	for k in _kanten:
 		var i: int = k.zelle * 4
 		var oben := _stand[i]
 		var unten := maxf(_stand[k.fuss * 4], _boden[k.fuss])
 		var tiefe := _stand[i + 1]
 		var tempo := maxf(Vector2(_stand[i + 2], _stand[i + 3]).dot(k.ab), 0.0)
-		var soll := clampf(tiefe * 3.0, 0.0, 1.0) * clampf(tempo * 1.5, 0.0, 1.0) if oben - unten > 0.5 else 0.0
+		# Direkt an der Kante ist es schon schnell und flach. Was zaehlt, sind Kubikmeter je Sekunde und Meter Breite.
+		var strom := tiefe * tempo
+		var soll := clampf(strom * 3.0, 0.0, 1.0) if oben - unten > 0.5 else 0.0
 		k.menge = lerpf(k.menge, soll, 0.35)
 		if k.menge < 0.03:
 			continue
+		var dick := clampf(strom * 1.3, 0.12, 2.2) * _karte.wasserfall_dicke
 		var quer := Vector3(k.ab.y, 0, -k.ab.x)
 		var vorn := Vector3(k.ab.x, 0, k.ab.y)
-		var ort := Vector3(k.ort.x - _ecke.x, oben, k.ort.y - _ecke.y)
+		var ort := Vector3(k.ort.x - _ecke.x, maxf(oben, _boden[k.zelle] + dick * 0.55), k.ort.y - _ecke.y)
 		mm.set_instance_transform(zahl, Transform3D(quer, Vector3.UP, vorn, ort))
-		mm.set_instance_custom_data(zahl, Color(clampf(0.75 + tempo * 0.22, 0.8, 2.2), oben - unten, k.menge, _zelle))
+		mm.set_instance_custom_data(zahl, Color(0.9 + dick * 0.75, oben - unten, k.menge, dick))
+		if zahl % jeder == 0 and fuesse.size() < 40:
+			var auf: Vector2 = k.ort + k.ab * (0.9 + dick * 0.6)
+			fuesse.append(Vector4(auf.x, auf.y, unten, k.menge * minf(0.5 + dick * 0.5, 1.2)))
 		zahl += 1
 	mm.visible_instance_count = zahl
+	_material.set_shader_parameter(&"fuesse", fuesse.size())
+	fuesse.resize(40)
+	_material.set_shader_parameter(&"fuss", fuesse)
 
 #endregion
 

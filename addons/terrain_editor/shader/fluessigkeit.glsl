@@ -247,6 +247,7 @@ void giesse(int i) {
 		vec3 quer = cross(normalize(quelle[j].quer.xyz), vec3(0.0, 1.0, 0.0));
 		// Je Bild schliesst die neue Scheibe genau an die vorige an.
 		ort += length(v) > 0.1 ? v * w.zeit * fein.z : quer * a.w * (fein.z * 2.0 - 1.0);
+		if (ort.y < grund(ort.xz) + 0.6) return; // Nicht aus der Boeschung spritzen.
 		v += (vec3(zufall(n + 3u), zufall(n + 4u), zufall(n + 5u)) - 0.5) * 0.14 * length(v);
 		teilchen[i].ort = vec4(ort, w.dauer * (0.8 + 0.4 * zufall(n + 6u)));
 		teilchen[i].tempo = vec4(v, w.ruhe);

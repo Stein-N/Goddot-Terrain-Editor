@@ -50,8 +50,8 @@ void fragment() {
 	farbe *= mix(1.0 + (muster - 0.5) * 0.40, 0.72 + 0.42 * h, smoothstep(0.02, 0.3, fall));
 	float schaum = schaumfetzen(muster * 0.6 + h * 0.32, COLOR.g) * mix(0.8, 0.95, fall);
 	// Weisser Rand, der oben in den Ufersaum uebergeht, und ein aufgewuehlter Fuss.
-	float rand = min(COLOR.a, tiefe / 0.5);
-	schaum = max(schaum, (1.0 - smoothstep(0.10, 0.34, rand + (muster - 0.5) * 0.4)) * mix(1.0, 0.6, fall));
+	float rand = min(mix(COLOR.a, 1.0, smoothstep(0.0, 0.06, fall)), tiefe / 0.5);
+	schaum = max(schaum, (1.0 - smoothstep(0.10, 0.34, rand + (muster - 0.5) * 0.4)) * (1.0 - smoothstep(0.0, 0.2, fall)));
 	schaum = max(schaum, (1.0 - smoothstep(0.0, 0.7, UV2.y + (muster - 0.5) * 1.8)) * step(0.3, fall));
 
 	// Zum Rand des Umrisses hin schaut man durch mehr Wasser und auf die Kante.
@@ -59,9 +59,8 @@ void fragment() {
 	farbe = mix(farbe, farbe_flach * 1.15, streif * 0.6 * smoothstep(0.02, 0.2, fall));
 
 	ALBEDO = mix(farbe, schaumfarbe(muster + 0.12 * (1.0 - fall)) * mix(1.0, 0.80 + 0.24 * h, smoothstep(0.05, 0.3, fall)), schaum);
-	ALPHA = mix(mix(0.97, 0.90, fall), 0.98, schaum) * COLOR.r;
-	// Oben schneidet das Ufer ihn zu, im Fallen fransen nur noch die duennen Raender aus.
-	ALPHA *= smoothstep(0.0, 0.06, rand - muster * 0.22 * smoothstep(0.0, 0.4, fall));
+	// So dickes Wasser ist kaum durchsichtig. Oben schneidet das Ufer den Koerper zu.
+	ALPHA = mix(0.97, 1.0, smoothstep(0.0, 0.1, fall)) * COLOR.r * smoothstep(0.0, 0.06, rand);
 	ROUGHNESS = mix(0.18, 0.7, schaum);
 	SPECULAR = 0.5;
 	NORMAL = normalize(n + (VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz * 0.85);

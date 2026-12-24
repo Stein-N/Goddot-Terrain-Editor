@@ -6,6 +6,9 @@ render_mode blend_mix, depth_draw_always, cull_disabled;
 
 uniform sampler2D zustand : filter_nearest, repeat_disable;
 uniform float zelle = 0.5;
+// Hier schlagen Wasserfaelle auf: Ort x, z, Hoehe und Wucht.
+uniform vec4 fuss[40];
+uniform int fuesse = 0;
 
 varying vec2 ort;
 varying float hoch;
@@ -52,6 +55,19 @@ void fragment() {
 	float schaum = (1.0 - smoothstep(saum - 0.10, saum + 0.10, ufer)) * 0.8;
 	schaum = max(schaum, smoothstep(0.36, 0.44, w) * 0.22);
 	schaum = max(schaum, schaumfetzen(w * 0.5 + 0.5, smoothstep(2.0, 6.0, tempo) * 0.6 + smoothstep(0.15, 0.6, steil) * 0.8));
+	float wucht = 0.0;
+	vec2 weg = vec2(0.0);
+	for (int i = 0; i < fuesse; i++) {
+		vec2 ab = ort - fuss[i].xy;
+		float s = fuss[i].w * exp(-dot(ab, ab) * 0.42) * step(abs(hoch - fuss[i].z), 1.2);
+		weg += ab * s;
+		wucht = max(wucht, s);
+	}
+	if (wucht > 0.02) {
+		// Der Schaum laeuft vom Aufprall weg.
+		float muster = bewegt(ort * 1.6, normalize(weg + vec2(0.001)) * 0.16) * 0.5 + 0.5;
+		schaum = max(schaum, schaumfetzen(muster, min(wucht * 1.05, 0.95)));
+	}
 	vec3 ringe_hier = ring_kreis.w > 0.0 ? ringwellen(ort, hoch) : vec3(0.0);
 	farbe *= 1.0 + clamp(ringe_hier.z, -0.6, 0.8) * 0.45;
 	schaum = max(schaum, smoothstep(0.22, 0.62, ringe_hier.z + w * 0.26) * 0.8);

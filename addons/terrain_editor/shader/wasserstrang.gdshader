@@ -1,9 +1,11 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_back;
 // Wasser, das in TerrainFliesswasser ueber eine Klippe stuerzt: je Zelle an der Kante ein runder Strang.
-// Nebeneinander verschmelzen sie zu einem Vorhang mit Tiefe. INSTANCE_CUSTOM: Weite, Fallhoehe, Menge, Zellbreite.
+// Nebeneinander verschmelzen sie zu einem Vorhang mit Tiefe. INSTANCE_CUSTOM: Weite, Fallhoehe, Menge, Dicke.
 
 #include "wasser_gemeinsam.gdshaderinc"
+
+uniform float zelle = 0.5;
 
 varying vec2 bahn;
 varying float fall;
@@ -24,12 +26,14 @@ void vertex() {
 	vec3 aussen = vec3(0.0, -achse.z, achse.y) * -1.0;
 	vec4 lippe = MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0);
 	float quer = dot(lippe.xz, normalize(MODEL_MATRIX[0].xz));
-	float breit = INSTANCE_CUSTOM.w * 0.95 * mix(0.6, 1.0, menge);
+	float breit = zelle * 0.95 * mix(0.6, 1.0, menge);
 	bahn = vec2(quer + cos(w) * breit, (sqrt(4.0 + 9.0 * ab) - 2.0) / 4.5 + vor * 0.3);
 	float b = textureLod(rauschen, vec2(bahn.x * 0.3, (bahn.y - TIME) * 0.22), 0.0).r;
 	buckel = smoothstep(0.28, 0.74, b);
-	float dick = mix(0.05, 0.13 + 0.03 * min(hoch, 6.0) * 0.4, smoothstep(0.0, 0.5, s)) * mix(0.4, 1.0, menge) * (0.55 + 1.1 * buckel);
-	VERTEX = vec3(cos(w) * breit, -ab, vor) + aussen * sin(w) * dick;
+	// Halbe Dicke: an der Kante so viel, wie der Fluss tief ist, im Fallen schneller und duenner.
+	float voll = INSTANCE_CUSTOM.w * 0.5 * max(sqrt(2.2 / sqrt(4.84 + 6.0 * ab)), 0.62) * mix(0.4, 1.0, menge);
+	float dick = voll * mix(1.0, 0.65 + 0.75 * buckel, smoothstep(0.0, 0.4, s));
+	VERTEX = vec3(cos(w) * breit, -ab, vor) + aussen * (sin(w) * dick - voll);
 	NORMAL = normalize(vec3(cos(w) * dick, 0.0, 0.0) + aussen * sin(w) * breit);
 	fall = s;
 	ueber = hoch - ab;

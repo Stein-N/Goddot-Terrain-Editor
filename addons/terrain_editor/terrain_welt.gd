@@ -65,6 +65,8 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export var wellen := true
 @export_group("Wasserfall")
 @export var wasserfall_nebel := true: set = _setze_nebel
+## Wie dick das Wasser faellt. 1 passt zu Tiefe und Stroemung des Flusses.
+@export_range(0.3, 3.0, 0.05, "suffix:×") var wasserfall_dicke := 1.0: set = _setze_fall_dicke
 ## Eigenes Rauschen als Schleife. Leer nutzt das eingebaute.
 @export var wasserfall_klang: AudioStream
 @export_range(-60.0, 12.0, 0.5, "suffix:dB") var wasserfall_lautstaerke := -8.0
@@ -289,7 +291,7 @@ func wasserfaelle() -> Array[Dictionary]:
 	var dreh := global_basis.orthonormalized()
 	for f in _fall_liste:
 		aus.append({ ort = to_global(Vector3(f.mitte.x, f.oben, f.mitte.y)), vorn = dreh * Vector3(f.vorn.x, 0, f.vorn.y),
-			breite = f.a.distance_to(f.b), hoehe = f.oben - f.unten })
+			breite = f.a.distance_to(f.b), hoehe = f.oben - f.unten, dick = f.dick })
 	return aus
 
 
@@ -1305,8 +1307,15 @@ func _suche_faelle() -> PackedInt32Array:
 		a = mitte - laengs * links
 		b = mitte + laengs * rechts
 		mitte = (a + b) * 0.5
-		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten,
-			weit = 0.95 + minf((oben - unten) * 0.07, 0.45) })
+		# Ueber die Kante geht, was der Fluss bringt: Je tiefer und schneller, desto dicker und weiter faellt es.
+		var tiefe := 0.0
+		for d: float in [0.8, 1.4, 2.0]:
+			tiefe = maxf(tiefe, oben - daten.hoehe_bei(mitte - vorn * d))
+		var tempo := maxf(daten.stroemung_bei(mitte - vorn * 2.0).length(), 0.5)
+		var dick := clampf(tiefe * 0.85 * pow(tempo, 0.35), 0.25, 2.6) * wasserfall_dicke
+		dick = minf(dick, maxf((oben - unten) * 0.45, 0.3)) # Kleine Stufen bleiben flach.
+		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten, dick = dick,
+			weit = 0.85 + minf((oben - unten) * 0.07, 0.45) + dick * 0.8 })
 	var aus := PackedInt32Array()
 	for f in vorher + _fall_liste:
 		if f in vorher and f in _fall_liste:
@@ -1393,6 +1402,7 @@ func _baue_faelle() -> void:
 	var farben := PackedColorArray()
 	var normalen := PackedVector3Array()
 	var koerper := PackedFloat32Array()
+	var rueckseite := PackedVector3Array()
 	var indizes := PackedInt32Array()
 	var hinten := PackedInt32Array() # Rueckseite, erst hinter der Kante.
 	for f in _fall_liste:
@@ -1453,7 +1463,9 @@ func _baue_faelle() -> void:
 			var ueber := (0.0 if f.frei else 0.9) * (1.0 - smoothstep(-1.2, -0.3, p.x))
 			var halb := breite * 0.5 + ueber
 			for t in teile + 1:
-				var q := lerpf(-halb, halb, t / float(teile))
+				# Zu den Seiten hin dichter, damit sie rund werden.
+				var anteil := t / float(teile) * 2.0 - 1.0
+				var q := lerpf(anteil, sin(anteil * PI * 0.5), 0.8) * halb
 				var bauch := cos(clampf(q / (breite * 0.5), -1.0, 1.0) * PI * 0.5) * 0.14 * smoothstep(0.0, 1.0, p.x)
 				var ort: Vector2 = f.mitte + laengs * q + vorn * (p.x + bauch)
 				orte.append(Vector3(ort.x, p.y, ort.y))
@@ -1464,12 +1476,18 @@ func _baue_faelle() -> void:
 				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x) if z < schnitt.size() - 1 else 0.0, lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
 						gefallen, clampf((halb - absf(q)) / 0.6, 0.0, 1.0)))
 				normalen.append(v3 * -hang.y + Vector3.UP * hang.x)
-				# So dick ist der Koerper hier. An den Seiten laeuft er rund zu, am Fuss bauscht er sich auf.
-				var rund := sqrt(maxf(1.0 - pow(absf(q) / halb, 6.0), 0.0))
-				var dick := (0.17 + minf(fall, 10.0) * 0.012) * (0.22 * smoothstep(-0.3, LIPPE, p.x) + 0.78 * smoothstep(0.0, minf(1.6 / fall, 0.6), gefallen)) * (1.0 + 0.7 * smoothstep(0.75, 1.0, gefallen))
+				# Querschnitt: ein flacher, an den Seiten runder Wulst. Hinter der Kante reicht er bis zum Grund des
+				# Flusses, im Fallen wird das Wasser schneller und damit duenner, am Fuss bauscht es sich auf.
+				var rund := sqrt(maxf(1.0 - pow(absf(q) / halb, 4.0), 0.0))
+				var duenner := sqrt(FALL_TEMPO / sqrt(FALL_TEMPO * FALL_TEMPO + 6.0 * gefallen * fall))
+				var dick: float = f.dick * smoothstep(-0.4, LIPPE, p.x) * maxf(duenner, 0.62) * (1.0 + 0.35 * smoothstep(0.8, 1.0, gefallen))
 				if z >= schnitt.size() - 2:
 					dick *= 0.4
-				koerper.append_array(PackedFloat32Array([laengs.x, laengs.y, dick * rund, 1.0]))
+				# Die Straehnen woelben sich erst im Fallen, an der Kante bleibt die Flaeche ruhig.
+				var wulst := minf(dick * 0.45, 0.34) * (0.2 + 0.8 * smoothstep(0.0, minf(1.6 / fall, 0.6), gefallen)) * rund
+				orte[-1] -= normalen[-1] * dick * 0.5 * (1.0 - rund)
+				rueckseite.append(orte[-1] - normalen[-1] * dick * rund)
+				koerper.append_array(PackedFloat32Array([laengs.x, laengs.y, wulst, 1.0]))
 				if z > 0 and t > 0:
 					var k := orte.size() - 1
 					var d := k - teile - 1
@@ -1492,6 +1510,7 @@ func _baue_faelle() -> void:
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {}, VIER)
 	for i in range(3, koerper.size(), 4):
 		koerper[i] = -1.0
+	felder[Mesh.ARRAY_VERTEX] = rueckseite
 	felder[Mesh.ARRAY_CUSTOM0] = koerper
 	felder[Mesh.ARRAY_INDEX] = hinten
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {}, VIER)
@@ -1641,6 +1660,14 @@ static func _rauschklang() -> AudioStreamWAV:
 	_klang.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	_klang.loop_end = laenge
 	return _klang
+
+
+func _setze_fall_dicke(wert: float) -> void:
+	wasserfall_dicke = wert
+	if _bereit:
+		for i in _suche_faelle():
+			_baue_wasser(i)
+		_baue_faelle()
 
 
 func _setze_nebel(wert: bool) -> void:

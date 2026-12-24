@@ -385,6 +385,37 @@ func _pruefe_uebergang() -> void:
 					haengt += 1
 	_pruefe(haengt == 0, "Kein Wasser neben der Kante in der Luft (%d)" % haengt)
 
+	# Je mehr Wasser der Fluss bringt, desto dicker faellt es.
+	var dicken: Array[float] = []
+	for fluss: Array in [[1.2, 1.0, 0.8], [2.0, 1.5, 1.0], [4.5, 3.0, 2.0]]:
+		var e := TerrainDaten.neu(64)
+		var q := _pinsel(W.PLATEAU, 14.0)
+		q.eckig = true
+		q.stufe = 6.0
+		_male(q, e, [Vector2(-18, 0)])
+		q = _pinsel(W.FLUSS, fluss[0])
+		q.tiefe = fluss[1]
+		q.stroemung = fluss[2]
+		_ziehe(q, e, Vector2(-28, 0), Vector2(28, 0))
+		var w := TerrainWelt.new()
+		w.daten = e
+		root.add_child(w)
+		var f: Dictionary = w._fall_liste[0]
+		dicken.append(snappedf(f.dick, 0.01))
+		# Der Koerper ist geschlossen und reicht nicht in die Klippe.
+		var vorn_: PackedVector3Array = (w._faelle.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
+		var hinten_: PackedVector3Array = (w._faelle.mesh as ArrayMesh).surface_get_arrays(1)[Mesh.ARRAY_VERTEX]
+		var dickste := 0.0
+		var im_fels := 0
+		for i in vorn_.size():
+			if vorn_[i].y < f.oben - 1.0 and vorn_[i].y > f.unten + 0.5:
+				dickste = maxf(dickste, vorn_[i].distance_to(hinten_[i]))
+				if hinten_[i].y < e.hoehe_bei(Vector2(hinten_[i].x, hinten_[i].z)):
+					im_fels += 1
+		_pruefe(dickste > f.dick * 0.5 and im_fels == 0, "Fluss %.0f m breit: %.2f m dicker Wasserfall, frei vor dem Fels (%d)" % [fluss[0] * 2, dickste, im_fels])
+		w.free()
+	_pruefe(dicken[0] < dicken[1] and dicken[1] < dicken[2], "Mehr Fluss gibt einen dickeren Fall %s" % [dicken])
+
 	# Mehrere Faelle am Steilhang werden nach unten nicht breiter.
 	var hang := TerrainDaten.neu(64)
 	for i in 129:
