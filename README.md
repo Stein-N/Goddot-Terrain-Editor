@@ -51,6 +51,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
 
 - **Strg + Mausrad** ändert die Pinselgröße.
+- Neben jedem Regler steht sein Wert. Hineinklicken, eintippen, **Enter**. **Esc** bricht ab.
 - **Strg** beim Ziehen von Linien: gerade Linie. **Strg + Umschalt**: in 45°-Schritten.
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
@@ -145,7 +146,10 @@ Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und l�
 
 1. **Spawn-Zone** wählen, **+ Neue Zone …** anklicken und die Szenen deiner Monster auswählen.
 2. Die Zone auf die Karte malen. Im Spiel ist sie unsichtbar.
-3. Je Monster die Häufigkeit einstellen und mit dem Symbol daneben zwischen Land und Wasser wechseln.
+3. Mit **Radieren** oder gedrückter Umschalttaste wieder wegnehmen, was zu viel ist.
+4. Je Monster die Häufigkeit einstellen und mit dem Symbol daneben zwischen Land und Wasser wechseln.
+
+Die Mülltonne neben dem Namen löscht eine Zone samt allem, was in der offenen Szene damit gemalt ist. **Strg + Z** holt sie zurück. Benutzt eine andere Karte sie noch, bleibt sie in der Liste, und ein Hinweis nennt die Datei.
 
 Im Spiel erscheinen die Monster rund um die Figur, außerhalb des Blickfelds oder in einiger Entfernung. Läuft sie weit weg, verschwinden sie wieder. Für besiegte oder vom Spiel entfernte kommt nach einer Weile Nachschub. **Anzahl** und **Nachschub** stehen in der Werkzeugleiste, Entfernungen, Gruppen und Platzbedarf unter **Weitere Einstellungen …**.
 
@@ -229,7 +233,7 @@ godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```
 
-Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.5.0`) anlegen. Die Datei `release/godot_terrain_editor.zip` muss unter genau diesem Namen angehängt sein.
+Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.0.0`) anlegen. Die Datei `release/godot_terrain_editor.zip` muss unter genau diesem Namen angehängt sein.
 
 ## Lizenz
 

@@ -9,6 +9,7 @@ signal kopie_gewuenscht
 signal boden_gewuenscht(boden: int, was: StringName, wert: Variant)
 signal eigener_boden_gewuenscht(typ: TerrainBodenTyp, boden: int) ## typ null entfernt den Boden.
 signal zone_gewuenscht(zone: TerrainSpawnZone, was: StringName, wert: Variant)
+signal zone_weg_gewuenscht(zone: TerrainSpawnZone)
 signal foliage_gewuenscht(typ: TerrainFoliageTyp, was: StringName, wert: Variant)
 signal aufkleber_gewuenscht(typ: TerrainAufkleberTyp, was: StringName, wert: Variant)
 signal anschluss_gewuenscht(seite: int, datei: String, uebergang: float) ## Ohne Datei zaehlt der Nachbar in der Szene.
@@ -69,6 +70,7 @@ var boden := 1
 var belag := 1
 var stufe := 2.0
 var eckig := false
+var zonen_radieren := false
 var strasse_ebnen := true
 var auch_boden := false
 ## Tiefe je Wasserart: Modus, fester Wert, Bereich und Schwankung in Prozent.
@@ -98,12 +100,14 @@ var aufkleber_typ: TerrainAufkleberTyp
 var streuung := 0.0
 var _aufkleber_typen: Array[TerrainAufkleberTyp] = []
 var _zonen: Array[TerrainSpawnZone] = []
+var geloescht: Array[TerrainSpawnZone] = [] ## Aus der Liste entfernt, die Datei wartet noch aufs Speichern der Szene.
 var _foliage_typen: Array[TerrainFoliageTyp] = []
 var _tiefen_hinweis: Label
 var _knoepfe := {}
 var _hilfe: Label
 var _titel: Label
 var _optionen: VBoxContainer
+var _baut_um := false ## Halb getippte Zahlen gelten beim Umbau der Optionen nicht mehr.
 var _regler_groesse: HSlider
 var _typen_liste: ItemList
 var _typen: Array[TerrainObjektTyp] = []
@@ -195,7 +199,7 @@ func _ready() -> void:
 	_dialog.files_selected.connect(func(pfade: PackedStringArray) -> void: _nach_wahl.call(pfade))
 	_dialog.file_selected.connect(func(pfad: String) -> void: _nach_wahl.call(PackedStringArray([pfad])))
 	add_child(_dialog)
-	EditorInterface.get_resource_filesystem().filesystem_changed.connect(lade_typen)
+	EditorInterface.get_resource_filesystem().filesystem_changed.connect(lade_typen.bind(true))
 	lade_typen()
 	_zeige_optionen()
 
@@ -264,6 +268,10 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
 		p.abstand = terrain.laenge_von(typ) if typ.art == TerrainObjektTyp.Art.KETTE else abstand
 
 
+func radiert() -> bool:
+	return werkzeug == W.ZONE and zonen_radieren
+
+
 func hat_ecken() -> bool:
 	return werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.FOLIAGE, W.TOENUNG]
 
@@ -328,19 +336,47 @@ func _regler(text: String, von: float, bis: float, schritt: float, wert: float, 
 	s.value = wert
 	s.size_flags_horizontal = SIZE_EXPAND_FILL
 	s.size_flags_vertical = SIZE_SHRINK_CENTER
-	var zahl := Label.new()
-	zahl.custom_minimum_size.x = 50 * EditorInterface.get_editor_scale()
-	zahl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	var zeige := func(w: float) -> void: zahl.text = String.num(w, 1).trim_suffix(".0").replace(".", ",") + " " + einheit
-	zeige.call(wert)
+	kasten.add_child(s)
+	kasten.add_child(_zahlenfeld(s, wert, einheit))
 	s.value_changed.connect(func(w: float) -> void:
-		zeige.call(w)
 		setze.call(w)
 		einstellung_geaendert.emit())
-	kasten.add_child(s)
-	kasten.add_child(zahl)
 	_optionen.add_child(_zeile(text, kasten))
 	return s
+
+
+## Zeigt den Wert eines Reglers und nimmt ihn auch getippt an, mit Komma oder Punkt, mit oder ohne Einheit.
+func _zahlenfeld(s: HSlider, wert: float, einheit: String) -> LineEdit:
+	var schreibe := func(w: float) -> String:
+		return (String.num(w, 2 if s.step < 0.1 else 1).trim_suffix(".0").replace(".", ",") + " " + einheit).strip_edges()
+	var feld := LineEdit.new()
+	feld.custom_minimum_size.x = 58 * EditorInterface.get_editor_scale()
+	feld.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	feld.select_all_on_focus = true
+	feld.context_menu_enabled = false
+	feld.tooltip_text = "Wert eintippen, %s bis %s.\nEnter übernimmt, Esc bricht ab." % [schreibe.call(s.min_value), schreibe.call(s.max_value)]
+	var stand := [schreibe.call(wert)] # Was zuletzt im Feld stand, bevor jemand tippt.
+	feld.text = stand[0]
+	var zeige := func(w: float) -> void:
+		stand[0] = schreibe.call(w)
+		feld.text = stand[0]
+	s.value_changed.connect(zeige)
+	feld.text_submitted.connect(func(_text: String) -> void: feld.release_focus())
+	feld.focus_exited.connect(func() -> void:
+		if _baut_um or feld.text == stand[0]:
+			return
+		var text := feld.text.strip_edges().trim_suffix(einheit).strip_edges().replace(",", ".")
+		if text.is_valid_float():
+			s.value = text.to_float()
+			zeige.call(s.value) # Auch wenn der Regler den Wert nur begrenzt oder rundet.
+		else:
+			feld.text = stand[0])
+	feld.gui_input.connect(func(event: InputEvent) -> void:
+		if event.is_action_pressed(&"ui_cancel"):
+			feld.text = stand[0]
+			feld.release_focus()
+			feld.accept_event())
+	return feld
 
 
 func _haken(text: String, tipp: String, an: bool, setze: Callable) -> void:
@@ -571,9 +607,11 @@ func _melde(text: String, fehler := false) -> void:
 func _zeige_optionen() -> void:
 	if _optionen == null:
 		return
+	_baut_um = true
 	for kind in _optionen.get_children():
 		_optionen.remove_child(kind)
 		kind.queue_free()
+	_baut_um = false
 	_regler_groesse = null
 	_typen_liste = null
 	_tiefen_hinweis = null
@@ -636,7 +674,10 @@ func _zeige_optionen() -> void:
 #region Objekttypen
 
 ## Sucht mitgelieferte und eigene Objekttypen. Angepasste ersetzen das Original an seinem Platz.
-func lade_typen() -> void:
+## Mit nur_neue bauen sich die Optionen nur neu auf, wenn wirklich Typen dazukamen oder fehlen. Jeder Regler,
+## der einen Typ speichert, meldet eine geaenderte Datei und risse sonst unter der Maus ab.
+func lade_typen(nur_neue := false) -> void:
+	var vorher := [_typen.duplicate(), _zonen.duplicate()]
 	_typen.clear()
 	for datei in _tres_dateien(MITGELIEFERT):
 		var t := load(MITGELIEFERT.path_join(datei)) as TerrainObjektTyp
@@ -656,7 +697,7 @@ func lade_typen() -> void:
 	_zonen.clear()
 	for datei in _tres_dateien(ZONEN):
 		var z := load(ZONEN.path_join(datei)) as TerrainSpawnZone
-		if z:
+		if z and not geloescht.has(z):
 			_zonen.append(z)
 	if not _zonen.has(zone):
 		zone = _zonen[0] if _zonen else null
@@ -687,8 +728,8 @@ func lade_typen() -> void:
 			_aufkleber_typen.append(a)
 	if not _aufkleber_typen.has(aufkleber_typ):
 		_waehle_aufkleber(_aufkleber_typen[0] if _aufkleber_typen else null)
-	# Nur bei echten Aenderungen neu aufbauen, sonst risse ein Regler unter der Maus ab.
-	if werkzeug in [W.REIHE, W.STREUEN, W.ZONE] or (werkzeug == W.FOLIAGE and bisher != _foliage_typen) or (werkzeug == W.AUFKLEBER and bisherige != _aufkleber_typen):
+	if (werkzeug in [W.REIHE, W.STREUEN] and (not nur_neue or vorher[0] != _typen)) or (werkzeug == W.ZONE and (not nur_neue or vorher[1] != _zonen)) \
+			or (werkzeug == W.FOLIAGE and bisher != _foliage_typen) or (werkzeug == W.AUFKLEBER and bisherige != _aufkleber_typen):
 		_zeige_optionen()
 
 
@@ -1188,19 +1229,49 @@ func _zeige_streuen() -> void:
 #region Spawn-Zonen
 
 func _zeige_zonen() -> void:
+	var wahl := HBoxContainer.new()
+	var gruppe := ButtonGroup.new()
+	for weg: bool in [false, true]:
+		var k := Button.new()
+		k.text = "Radieren" if weg else "Malen"
+		k.icon = _symbol("radierer" if weg else "zone")
+		k.add_theme_constant_override(&"icon_max_width", int(18 * EditorInterface.get_editor_scale()))
+		k.size_flags_horizontal = SIZE_EXPAND_FILL
+		k.toggle_mode = true
+		k.button_group = gruppe
+		k.button_pressed = weg == zonen_radieren
+		k.tooltip_text = "Entfernt jede Zone unter dem Pinsel. Geht auch mit Umschalt beim Malen." if weg else "Malt die gewählte Zone."
+		k.pressed.connect(func() -> void:
+			zonen_radieren = weg
+			einstellung_geaendert.emit())
+		_markiere_auswahl(k)
+		wahl.add_child(k)
+	_optionen.add_child(wahl)
 	if _zonen:
-		var liste := ItemList.new()
-		liste.auto_height = true
+		var liste := Tree.new()
+		liste.hide_root = true
+		liste.scroll_vertical_enabled = false
+		liste.scroll_horizontal_enabled = false
+		liste.allow_search = false
+		_optionen.add_child(liste)
+		var wurzel := liste.create_item()
 		for z in _zonen:
 			var bild := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
 			bild.fill(z.farbe)
-			var i := liste.add_item(z.name, ImageTexture.create_from_image(bild))
+			var eintrag := liste.create_item(wurzel)
+			eintrag.set_text(0, z.name)
+			eintrag.set_icon(0, ImageTexture.create_from_image(bild))
+			eintrag.set_metadata(0, z)
+			eintrag.add_button(0, get_theme_icon(&"Remove", &"EditorIcons"), -1, false, "Zone löschen, auch alles, was damit gemalt ist.\nRückgängig holt sie zurück.")
 			if z == zone:
-				liste.select(i)
-		liste.item_selected.connect(func(i: int) -> void:
-			zone = _zonen[i]
+				eintrag.select(0)
+		liste.item_selected.connect(func() -> void:
+			zone = liste.get_selected().get_metadata(0)
+			zonen_radieren = false
 			_zeige_optionen.call_deferred())
-		_optionen.add_child(liste)
+		# Erst nach dem Klick, denn beim Loeschen baut sich die Liste neu auf.
+		liste.button_clicked.connect(func(eintrag: TreeItem, _spalte: int, _id: int, _maus: int) -> void:
+			zone_weg_gewuenscht.emit.call_deferred(eintrag.get_metadata(0)))
 	var neu := Button.new()
 	neu.text = "+ Neue Zone …"
 	neu.tooltip_text = "Szenen der Monster wählen, die hier leben sollen."
@@ -1278,7 +1349,7 @@ func _aendere_monster(z: TerrainSpawnZone, i: int, was: StringName, wert: Varian
 	liste[i].set(was, wert)
 	if was == &"im_wasser" and wert:
 		liste[i].platz = maxf(liste[i].platz, 2.0)
-	zone_gewuenscht.emit(z, &"monster", liste)
+	zone_gewuenscht.emit(z, &"haeufigkeit" if was == &"haeufigkeit" else &"monster", liste)
 
 
 func _waehle_monster(titel: String, danach: Callable) -> void:
@@ -1305,13 +1376,15 @@ func _erstelle_zone(pfade: PackedStringArray) -> void:
 		return
 	DirAccess.make_dir_recursive_absolute(ZONEN)
 	var nr := 1
-	while FileAccess.file_exists("%s/zone_%d.tres" % [ZONEN, nr]):
+	# Geloeschte Zonen leben fuer Rueckgaengig weiter und behalten ihren Pfad.
+	while FileAccess.file_exists("%s/zone_%d.tres" % [ZONEN, nr]) or ResourceLoader.has_cached("%s/zone_%d.tres" % [ZONEN, nr]):
 		nr += 1
 	z.name = "Zone %d" % nr
 	z.farbe = ZONEN_FARBEN[(nr - 1) % ZONEN_FARBEN.size()]
 	var ziel := "%s/zone_%d.tres" % [ZONEN, nr]
 	if speichere(z, ziel):
 		zone = load(ziel)
+		zonen_radieren = false
 		lade_typen()
 
 #endregion

@@ -269,6 +269,23 @@ func stelle_zonen_bereit() -> void:
 		zonen.resize(hoehen.size())
 
 
+## Zustand fuer schreibe(), in dem diese Zone nirgends mehr gemalt ist. Die Nummern dahinter ruecken auf.
+func ohne_zone(zone: TerrainSpawnZone) -> Dictionary:
+	var z := lies(alles(), Ebene.ZONEN)
+	var stelle := zonen_typen.find(zone)
+	if stelle < 0:
+		return z
+	z.zonen_typen.remove_at(stelle)
+	var neu := PackedByteArray()
+	if z.zonen_typen:
+		neu = zonen.duplicate()
+		for i in neu.size():
+			if neu[i] > stelle:
+				neu[i] = 0 if neu[i] == stelle + 1 else neu[i] - 1
+	z.zonen = neu
+	return z
+
+
 ## In welche Richtung man von einer Kante springt, die von a nach b gezogen wurde.
 static func sprungrichtung(a: Vector2, b: Vector2) -> Vector2:
 	var d := (b - a).normalized()

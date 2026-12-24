@@ -36,10 +36,13 @@ func _enter_tree() -> void:
 	_leiste.eigener_boden_gewuenscht.connect(_setze_eigenen_boden)
 	_leiste.modelle_gewuenscht.connect(_tausche_modelle)
 	_leiste.zone_gewuenscht.connect(_aendere_eigenes)
+	_leiste.zone_weg_gewuenscht.connect(_loesche_zone)
 	_leiste.foliage_gewuenscht.connect(_aendere_eigenes)
 	_leiste.aufkleber_gewuenscht.connect(_aendere_eigenes)
 	_leiste.anschluss_gewuenscht.connect(_schliesse_an)
 	_leiste.neue_karte_gewuenscht.connect(_lege_nachbar_an)
+	scene_saved.connect(func(_datei: String) -> void: _raeume_zonen_auf())
+	scene_closed.connect(_szene_geschlossen)
 	set_process(false)
 
 
@@ -110,7 +113,7 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 	_finde_ort(kamera, maus.position)
 	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
 		if klick.pressed and _ort != Vector2.INF and not _malt:
-			_beginne_strich(klick.shift_pressed)
+			_beginne_strich(klick.shift_pressed or _leiste.radiert())
 		elif not klick.pressed and _malt:
 			_fuehre_strich(maus)
 			_beende_strich()
@@ -334,7 +337,7 @@ func _zeige_pinsel(umkehren := false) -> void:
 	if _ort == Vector2.INF or w in OHNE_PINSEL or w == Pinsel.Werkzeug.AUFKLEBER:
 		_terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
 		return
-	var weg := umkehren or w == Pinsel.Werkzeug.RADIERER
+	var weg := umkehren or w == Pinsel.Werkzeug.RADIERER or _leiste.radiert()
 	if w == Pinsel.Werkzeug.ZONE and _leiste.zone and not weg:
 		_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig, _leiste.zone.farbe)
 		return
@@ -469,11 +472,14 @@ func _setze_modelle(typ: TerrainObjektTyp, szenen: Array[PackedScene]) -> void:
 
 ## Aendert eine Zone oder einen Foliage-Typ, speichert ihn und macht es rueckgaengig machbar.
 func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
-	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft"]
+	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft", &"haeufigkeit"]
+	var feld := &"monster" if was == &"haeufigkeit" else was # Die Haeufigkeit steckt in der Liste der Monster.
 	var u := get_undo_redo()
 	u.create_action("Terrain: %s anpassen (%s)" % [was_.name, was], UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
-	u.add_do_method(self, &"_setze_eigenes", was_, was, wert)
-	u.add_undo_method(self, &"_setze_eigenes", was_, was, was_.get(was))
+	u.add_do_method(self, &"_setze_eigenes", was_, feld, wert)
+	u.add_undo_method(self, &"_setze_eigenes", was_, feld, was_.get(feld))
+	if was == &"haeufigkeit":
+		u.add_undo_method(_leiste, &"zeige_spaeter")
 	if not regler and was != &"farbe":
 		_frische_leiste_auf(u)
 	u.commit_action()
@@ -482,6 +488,119 @@ func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 func _setze_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 	was_.set(was, wert)
 	_leiste.speichere(was_)
+
+
+## Loescht eine Zone samt allem, was in der offenen Szene damit gemalt ist.
+## Ihre Datei verschwindet erst, wenn keine gespeicherte Karte sie mehr braucht. Sonst liesse sich die Karte nicht mehr laden.
+func _loesche_zone(zone: TerrainSpawnZone) -> void:
+	if not is_instance_valid(_terrain):
+		return
+	var szene := EditorInterface.get_edited_scene_root()
+	var karten := _karten_mit(zone, szene)
+	var woanders := _andere_nutzer(zone, szene)
+	if woanders and karten.is_empty():
+		_leiste._melde("%s wird noch benutzt von %s. Dort öffnen, löschen und speichern." % [zone.name, ", ".join(woanders)])
+		return
+	var u := get_undo_redo()
+	u.create_action("Terrain: %s löschen" % zone.name, UndoRedo.MERGE_DISABLE, _terrain)
+	for t in karten:
+		u.add_do_method(t, &"wende_an", t.daten.ohne_zone(zone))
+		u.add_undo_method(t, &"wende_an", t.daten.lies(t.daten.alles(), TerrainDaten.Ebene.ZONEN))
+	if woanders.is_empty():
+		u.add_do_method(self, &"_nimm_zone_weg", zone)
+		u.add_undo_method(self, &"_hole_zone_zurueck", zone, ResourceLoader.get_resource_uid(zone.resource_path))
+	u.commit_action()
+	if woanders:
+		_leiste._melde("%s ist hier entfernt, bleibt aber in der Liste. Benutzt wird sie noch von %s. Dort öffnen, löschen und speichern." % [zone.name, ", ".join(woanders)])
+
+
+func _nimm_zone_weg(zone: TerrainSpawnZone) -> void:
+	_leiste.geloescht.append(zone)
+	_leiste.lade_typen()
+	_raeume_zonen_auf()
+
+
+func _hole_zone_zurueck(zone: TerrainSpawnZone, uid: int) -> void:
+	_leiste.geloescht.erase(zone)
+	var datei := zone.resource_path
+	if not FileAccess.file_exists(datei) and _leiste.speichere(zone, datei) and uid != ResourceUID.INVALID_ID:
+		ResourceSaver.set_uid(datei, uid)
+		EditorInterface.get_resource_filesystem().update_file(datei)
+	_leiste.zone = zone
+	_leiste.lade_typen()
+
+
+## Legt die Dateien geloeschter Zonen in den Papierkorb, sobald nichts Gespeichertes mehr auf sie zeigt.
+func _raeume_zonen_auf() -> void:
+	for zone: TerrainSpawnZone in _leiste.geloescht.duplicate():
+		var datei := zone.resource_path
+		if not _dateien_mit(datei).is_empty():
+			continue
+		_leiste.geloescht.erase(zone)
+		if FileAccess.file_exists(datei) and OS.move_to_trash(ProjectSettings.globalize_path(datei)) != OK:
+			_leiste._melde("%s konnte nicht gelöscht werden." % datei, true)
+		EditorInterface.get_resource_filesystem().update_file(datei)
+
+
+## Ohne Speichern geschlossen: Die Zone ist auf der Karte noch da und kommt zurueck in die Liste.
+func _szene_geschlossen(_datei: String) -> void:
+	if _leiste.geloescht:
+		_leiste.geloescht.clear()
+		_leiste.lade_typen()
+
+
+func _karten_in(szene: Node) -> Array[TerrainWelt]:
+	var aus: Array[TerrainWelt] = []
+	if szene is TerrainWelt:
+		aus.append(szene)
+	for n in szene.find_children("*", "Node3D", true, false):
+		if n is TerrainWelt and n.daten:
+			aus.append(n)
+	return aus
+
+
+func _karten_mit(zone: TerrainSpawnZone, szene: Node) -> Array[TerrainWelt]:
+	return _karten_in(szene).filter(func(t: TerrainWelt) -> bool: return t.daten.zonen_typen.has(zone))
+
+
+## Namen aller Dateien ausserhalb dieser Szene, die die Zone brauchen, auch in anderen offenen Szenen.
+func _andere_nutzer(zone: TerrainSpawnZone, szene: Node) -> PackedStringArray:
+	var hier := [szene.scene_file_path]
+	for t in _karten_in(szene):
+		hier.append(t.daten.resource_path)
+	var aus := PackedStringArray()
+	for datei in _dateien_mit(zone.resource_path):
+		if datei not in hier:
+			aus.append(datei.get_file())
+	for andere: Node in EditorInterface.get_open_scene_roots():
+		var name_ := andere.scene_file_path.get_file() if andere.scene_file_path else String(andere.name)
+		if andere != szene and not aus.has(name_) and _karten_mit(zone, andere).any(func(t: TerrainWelt) -> bool: return t.daten.resource_path.is_empty() or t.daten.resource_path not in hier):
+			aus.append(name_)
+	return aus
+
+
+## Alle gespeicherten Szenen und Ressourcen, die diese Datei brauchen.
+## Sucht direkt in den Ordnern, denn eben erst gespeicherte Karten kennt das Dateisystem des Editors noch nicht.
+func _dateien_mit(gesucht: String) -> PackedStringArray:
+	var uid := ResourceUID.id_to_text(ResourceLoader.get_resource_uid(gesucht))
+	var aus := PackedStringArray()
+	var offen: Array[String] = ["res://"]
+	while offen:
+		var ordner: String = offen.pop_back()
+		if FileAccess.file_exists(ordner.path_join(".gdignore")):
+			continue
+		for name_ in DirAccess.get_directories_at(ordner):
+			if not name_.begins_with("."):
+				offen.append(ordner.path_join(name_))
+		for name_ in DirAccess.get_files_at(ordner):
+			if name_.get_extension() in ["tscn", "scn", "tres", "res"]:
+				var datei := ordner.path_join(name_)
+				for braucht in ResourceLoader.get_dependencies(datei):
+					var teile := braucht.split("::")
+					if gesucht in teile or uid in teile:
+						aus.append(datei)
+						break
+	return aus
 
 #endregion
 

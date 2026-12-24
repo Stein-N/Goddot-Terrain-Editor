@@ -109,6 +109,21 @@ func _pruefe_zonen() -> void:
 	_pruefe(d.zone_bei(Vector2(-10, 0)) == 0 and d.zonen_typen.is_empty(), "Rueckgaengig")
 	d.schreibe(strich.nachher)
 	_pruefe(d.zone_bei(Vector2(-10, 0)) == 1, "Wiederholen")
+	var erste := p.zone
+	for i in 2:
+		p.zone = _neue_zone(4 + i)
+		_male(p, d, [Vector2(-10 + 20 * (i + 1), 0)])
+	var vorher := d.lies(d.alles(), TerrainDaten.Ebene.ZONEN)
+	var mitte := d.zonen_typen[1]
+	var letzte := d.zonen_typen[2]
+	d.schreibe(d.ohne_zone(mitte))
+	_pruefe(d.ist_gueltig() and not d.zonen_typen.has(mitte) and d.zone_bei(Vector2(10, 0)) == 0, "Geloeschte Zone ist von der Karte weg")
+	_pruefe(d.zonen_typen[d.zone_bei(Vector2(-10, 0)) - 1] == erste and d.zonen_typen[d.zone_bei(Vector2(30, 0)) - 1] == letzte, "Die anderen Zonen bleiben, wo sie sind")
+	d.schreibe(vorher)
+	_pruefe(d.zonen_typen[d.zone_bei(Vector2(10, 0)) - 1] == mitte and d.zonen_typen[d.zone_bei(Vector2(30, 0)) - 1] == letzte, "Loeschen rueckgaengig")
+	for z in d.zonen_typen.duplicate():
+		d.schreibe(d.ohne_zone(z))
+	_pruefe(d.ist_gueltig() and d.zonen.is_empty() and d.zonen_typen.is_empty(), "Nach der letzten Zone ist nichts mehr uebrig")
 
 
 func _pruefe_spawner() -> void:
