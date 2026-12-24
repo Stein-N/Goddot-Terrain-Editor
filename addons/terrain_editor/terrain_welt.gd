@@ -1126,7 +1126,26 @@ func _suche_faelle() -> PackedInt32Array:
 		var unten := _spiegel_um(mitte, vorn)
 		if oben == KEIN_WASSER or unten == KEIN_WASSER or oben - unten < STUFE:
 			continue
-		_fall_liste.append({ a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten,
+		# So breit wie das Wasser im Fluss, nicht wie der Pinsel: Die Boeschung nimmt davon einen Teil weg.
+		var laengs := Vector2(vorn.y, -vorn.x)
+		var weite := a.distance_to(b) * 0.5 + 1.0
+		var links := _ufer_an_kante(mitte, vorn, -laengs, oben, weite)
+		var rechts := _ufer_an_kante(mitte, vorn, laengs, oben, weite)
+		# Am Steilhang fehlt seitlich das Ufer. Dann ist er so breit wie der Fall, der ihn speist.
+		var frei := links >= weite or rechts >= weite
+		if frei:
+			var hoechstens := weite - 1.0
+			for f in _fall_liste:
+				if absf(f.unten - oben) < STUFE and f.mitte.distance_to(mitte) < weite + 4.0:
+					hoechstens = minf(hoechstens, f.a.distance_to(f.b) * 0.5)
+			links = minf(links, hoechstens)
+			rechts = minf(rechts, hoechstens)
+		if links + rechts < 0.4:
+			continue
+		a = mitte - laengs * links
+		b = mitte + laengs * rechts
+		mitte = (a + b) * 0.5
+		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten,
 			weit = 0.95 + minf((oben - unten) * 0.07, 0.45) })
 	var aus := PackedInt32Array()
 	for f in vorher + _fall_liste:
@@ -1136,6 +1155,22 @@ func _suche_faelle() -> PackedInt32Array:
 			if i not in aus and _reicht_bis(f, i):
 				aus.append(i)
 	return aus
+
+
+## Abstand von der Mitte des Falls bis zum Ufer des Flusses, gemessen kurz vor der Kante und bis zu ihr verlaengert.
+func _ufer_an_kante(mitte: Vector2, vorn: Vector2, seite: Vector2, spiegel: float, weite: float) -> float:
+	var nah := _bis_zum_ufer(mitte - vorn * 0.8, seite, spiegel, weite)
+	var fern := _bis_zum_ufer(mitte - vorn * 1.6, seite, spiegel, weite)
+	# Steht das Ufer direkt an der Kante noch enger, gilt das.
+	var kante := minf(_bis_zum_ufer(mitte - vorn * 0.4, seite, spiegel, weite), _bis_zum_ufer(mitte - vorn * 0.1, seite, spiegel, weite))
+	return clampf(minf(nah + clampf(nah - fern, -0.5, 0.5), kante), 0.0, weite)
+
+
+func _bis_zum_ufer(von: Vector2, seite: Vector2, spiegel: float, weite: float) -> float:
+	var d := 0.0
+	while d < weite and daten.hoehe_bei(von + seite * d) < spiegel:
+		d += 0.05
+	return minf(d, weite)
 
 
 func _reicht_bis(f: Dictionary, block: int) -> bool:
@@ -1248,7 +1283,7 @@ func _baue_faelle() -> void:
 			var folge := schnitt[mini(z + 1, schnitt.size() - 1)]
 			var hang := (folge - davor).normalized()
 			# Auf dem Fluss reicht das Tuch bis unter die Boeschung, die schneidet es passend zu.
-			var ueber := 0.9 * (1.0 - smoothstep(-1.2, -0.3, p.x))
+			var ueber := (0.0 if f.frei else 0.9) * (1.0 - smoothstep(-1.2, -0.3, p.x))
 			var halb := breite * 0.5 + ueber
 			for t in teile + 1:
 				var q := lerpf(-halb, halb, t / float(teile))

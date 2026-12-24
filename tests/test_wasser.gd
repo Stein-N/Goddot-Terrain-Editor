@@ -328,6 +328,19 @@ func _pruefe_uebergang() -> void:
 	var fall: Dictionary = t._fall_liste[0]
 	var kante: float = fall.mitte.x
 
+	# So breit wie der Fluss: Rand des Tuchs hinter der Kante gegen das Ufer davor.
+	var ufer := []
+	for seite: float in [-1.0, 1.0]:
+		var z := 0.0
+		while d.wasser_bei(Vector2(kante - 1.0, z)) > LEER:
+			z += 0.02 * seite
+		ufer.append(z)
+	var rand := [INF, -INF]
+	for o: Vector3 in (t._faelle.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
+		if o.x > kante:
+			rand = [minf(rand[0], o.z), maxf(rand[1], o.z)]
+	_pruefe(absf(rand[0] - ufer[0]) < 0.1 and absf(rand[1] - ufer[1]) < 0.1, "Der Fall ist so breit wie der Fluss (%.2f m, Fluss %.2f m)" % [rand[1] - rand[0], ufer[1] - ufer[0]])
+
 	# Zum Rand hin zieht das Wasser immer staerker, weit weg bleibt der Fluss ruhig.
 	var zug := _stroemung(t, 0).filter(func(w: Array) -> bool: return absf(w[0].z) < 0.3 and w[0].x < kante)
 	zug.sort_custom(func(a: Array, b: Array) -> bool: return a[0].x < b[0].x)
@@ -371,6 +384,19 @@ func _pruefe_uebergang() -> void:
 				if d.wasser_bei(Vector2(o.x, o.z)) == LEER and f[Mesh.ARRAY_TEX_UV][i].x > 0.05:
 					haengt += 1
 	_pruefe(haengt == 0, "Kein Wasser neben der Kante in der Luft (%d)" % haengt)
+
+	# Mehrere Faelle am Steilhang werden nach unten nicht breiter.
+	var hang := TerrainDaten.neu(64)
+	for i in 129:
+		for k in 129:
+			hang.hoehen[i * 129 + k] = clampf((8.0 - (k * 0.5 - 28.0)) * 1.43, 0.0, 11.4)
+	_ziehe(_pinsel(W.FLUSS, 2.5), hang, Vector2(-28, 0), Vector2(28, 0))
+	var u := TerrainWelt.new()
+	u.daten = hang
+	root.add_child(u)
+	var breiten := u._fall_liste.map(func(f: Dictionary) -> float: return snappedf(f.a.distance_to(f.b), 0.01))
+	_pruefe(breiten.size() >= 2 and breiten.max() - breiten[0] < 0.2, "Faelle hintereinander bleiben gleich breit %s" % [breiten])
+	u.free()
 
 	# Faellt der Fall weg, wird auch der Fluss davor wieder ruhig, selbst ausserhalb des Pinsels.
 	d.faelle = PackedFloat32Array()
