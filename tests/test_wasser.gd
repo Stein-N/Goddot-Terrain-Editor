@@ -72,6 +72,9 @@ func _pruefe_fluss() -> void:
 	_pruefe(is_equal_approx(d.wasser_bei(Vector2(20, 3)), -0.2), "Der Spiegel des Sees bleibt unveraendert")
 
 
+var _splitter := 0
+
+
 ## Zahl der Wasserfaelle, die wirklich angezeigt werden.
 func _sichtbare_faelle(d: TerrainDaten) -> int:
 	var t := TerrainWelt.new()
@@ -79,6 +82,14 @@ func _sichtbare_faelle(d: TerrainDaten) -> int:
 	root.add_child(t)
 	var mesh := t._faelle.mesh
 	var tris := mesh.get_faces().size() / 3 if mesh else 0
+	# Die Wasserflaeche selbst darf nirgends steil sein, sonst ragen Splitter neben dem Fall heraus.
+	for flaeche in t._wasser:
+		if flaeche.mesh:
+			var f := flaeche.mesh.get_faces()
+			for i in range(0, f.size(), 3):
+				var hoch := maxf(f[i].y, maxf(f[i + 1].y, f[i + 2].y)) - minf(f[i].y, minf(f[i + 1].y, f[i + 2].y))
+				if hoch > 0.5:
+					_splitter += 1
 	t.free()
 	return tris
 
@@ -123,6 +134,7 @@ func _pruefe_faelle() -> void:
 		_male(p, d, [Vector2(-3, 0)])
 		_pruefe(_sichtbare_faelle(d) == 0, "Zuschuetten laesst ihn verschwinden")
 
+	_pruefe(_splitter == 0, "Neben den Faellen ragen keine Wassersplitter heraus (%d)" % _splitter)
 	# Klippe schraeg zum Fluss.
 	var d := TerrainDaten.neu(64)
 	for i in 129:

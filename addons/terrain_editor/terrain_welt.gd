@@ -22,6 +22,7 @@ signal sprungkante(richtung: Vector3)
 const Vorlage := preload("terrain_vorlage.gd")
 const Spawner := preload("terrain_spawner.gd")
 const Foliage := preload("terrain_foliage.gd")
+const Aufkleber := preload("terrain_aufkleber.gd")
 const SHADER := preload("shader/terrain.gdshader")
 const GRAS_SHADER := preload("shader/gras.gdshader")
 const WASSER_SHADER := preload("shader/wasser.gdshader")
@@ -77,6 +78,10 @@ var _kanten: MeshInstance3D
 var _faelle: MeshInstance3D
 var _spawner: Node
 var _foliage: Foliage
+var _aufkleber: Aufkleber
+var _textur_toenung: ImageTexture
+var merke_treffbar := Engine.is_editor_hint() ## Nur zum Bekleben noetig, im Spiel nicht.
+var _treffbar := {} ## Block -> gesetzte Objekte mit ihrer Lage, damit der Aufkleber-Pinsel sie findet.
 var _textur_zonen: ImageTexture
 var _koerper: StaticBody3D
 var _form: CollisionShape3D
@@ -94,6 +99,7 @@ static var _gitter_fein: ArrayMesh
 static var _gitter_grob: ArrayMesh
 static var _gras_mesh: ArrayMesh
 static var _rauschen: ImageTexture
+static var _mittelwerte := {}
 static var _nebel_mesh: QuadMesh
 static var _klang: AudioStreamWAV
 
@@ -349,7 +355,7 @@ func _aktualisiere_aussehen() -> void:
 		vorhanden.append(da)
 		texturen.append(t)
 		mit_textur.append(t != null)
-		farben.append(a.lies(i, &"farbe") if da else Color.WHITE)
+		farben.append(_mittlere_farbe(t) if t and daten.toenung else (a.lies(i, &"farbe") if da else Color.WHITE))
 		groessen.append(maxf(a.lies(i, &"groesse"), 0.1) if da else 1.0)
 		randsteine.append(da and a.lies(i, &"randstein"))
 		lose.append(da and a.lies(i, &"lose"))
@@ -408,6 +414,7 @@ func baue_neu() -> void:
 			var m := MeshInstance3D.new()
 			m.mesh = _gitter_grob if grob else _gitter_fein
 			m.material_override = _material
+			m.layers |= Aufkleber.EBENE
 			m.position = Vector3(kachel.x - daten.groesse * 0.5, 0, kachel.y - daten.groesse * 0.5)
 			m.set_instance_shader_parameter(&"kachel", kachel)
 			if grob:
@@ -431,6 +438,7 @@ func baue_neu() -> void:
 
 	_kanten = MeshInstance3D.new()
 	_kanten.material_override = _material
+	_kanten.layers |= Aufkleber.EBENE
 	_kanten.set_instance_shader_parameter(&"kachel", Vector2.ONE * daten.groesse * 0.5)
 	_kanten.set_instance_shader_parameter(&"frei", true)
 	add_child(_kanten, false, INTERNAL_MODE_BACK)
@@ -451,6 +459,10 @@ func baue_neu() -> void:
 	add_child(_foliage, false, INTERNAL_MODE_BACK)
 	aktualisiere(daten.alles(), TerrainDaten.Ebene.ALLES)
 	_foliage.baue_neu()
+	_aufkleber = Aufkleber.new()
+	_aufkleber.terrain = self
+	add_child(_aufkleber, false, INTERNAL_MODE_BACK)
+	_aufkleber.baue_neu()
 	_setze_versatz()
 	if not Engine.is_editor_hint() and daten.zonen_typen:
 		_spawner = Spawner.new()
@@ -498,12 +510,27 @@ func _nutze_eigene_typen() -> void:
 			daten.geaendert = true
 		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_foliage_geaendert):
 			gueltig.changed.connect(_foliage_geaendert)
+	for nr in daten.aufkleber_typen.size():
+		var typ := daten.aufkleber_typen[nr]
+		if typ == null:
+			continue
+		var gueltig := typ.gueltige_fassung()
+		if gueltig != typ:
+			daten.aufkleber_typen[nr] = gueltig
+			daten.geaendert = true
+		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_aufkleber_geaendert):
+			gueltig.changed.connect(_aufkleber_geaendert)
 
 
 func _typ_geaendert() -> void:
 	if is_inside_tree() and not _typen_offen:
 		_typen_offen = true
 		_baue_alle_objekte.call_deferred()
+
+
+func _aufkleber_geaendert() -> void:
+	if is_inside_tree() and _aufkleber:
+		_aufkleber.baue_neu()
 
 
 func _foliage_geaendert() -> void:
@@ -522,7 +549,7 @@ func _baue_alle_objekte() -> void:
 
 
 func _raeume_auf() -> void:
-	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage]]:
+	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage, _aufkleber]]:
 		for knoten: Node in liste:
 			if knoten:
 				remove_child(knoten)
@@ -533,6 +560,8 @@ func _raeume_auf() -> void:
 	_wasser.clear()
 	_spawner = null
 	_foliage = null
+	_aufkleber = null
+	_treffbar.clear()
 	_koerper = null
 	_sperre = null
 	_kanten_sperre = null
@@ -573,7 +602,7 @@ func _bloecke_in(bereich: Rect2i, rand := 0) -> PackedInt32Array:
 
 ## Waehrend eines Strichs: nur das Noetigste fuer eine fluessige Vorschau.
 func vorschau(bereich: Rect2i, ebenen: int) -> void:
-	if not bereich.has_area() and not ebenen & TerrainDaten.Ebene.OBJEKTE:
+	if not bereich.has_area() and not ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
 		return
 	_lade_texturen(ebenen)
 	if ebenen & TerrainDaten.Ebene.HOEHE:
@@ -585,6 +614,8 @@ func vorschau(bereich: Rect2i, ebenen: int) -> void:
 	if ebenen & TerrainDaten.Ebene.WASSER:
 		for i in _bloecke_in(bereich):
 			_baue_wasser(i)
+	if ebenen & TerrainDaten.Ebene.AUFKLEBER:
+		_aufkleber.baue_neu()
 	if ebenen & TerrainDaten.Ebene.FOLIAGE:
 		_foliage.aktualisiere(bereich, true)
 	if ebenen & TerrainDaten.Ebene.OBJEKTE:
@@ -615,6 +646,8 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 	if ebenen & (e.HOEHE | e.GRAS | e.BODEN):
 		for i in _bloecke_in(bereich):
 			_baue_gras(i)
+	if ebenen & (e.HOEHE | e.AUFKLEBER) and _aufkleber:
+		_aufkleber.baue_neu()
 	if ebenen & (e.HOEHE | e.WASSER | e.BODEN | e.FOLIAGE):
 		_foliage.aktualisiere(bereich)
 	if ebenen & (e.HOEHE | e.WASSER):
@@ -657,6 +690,8 @@ func zeige_zonen(an: bool) -> void:
 func _lade_texturen(ebenen: int) -> void:
 	var n := daten.punkte()
 	var e := TerrainDaten.Ebene
+	if ebenen & e.FARBE or _textur_h == null:
+		_lade_toenung(n)
 	if ebenen & e.ZONEN and Engine.is_editor_hint() and _material.get_shader_parameter(&"zeige_zonen"):
 		zeige_zonen(true)
 	if _textur_h == null:
@@ -675,6 +710,37 @@ func _lade_texturen(ebenen: int) -> void:
 		_textur_a.update(_bild(daten.boden_a, Image.FORMAT_RGBA8, n))
 		_textur_b.update(_bild(daten.boden_b, Image.FORMAT_RGBA8, n))
 		_lade_eigene_boeden(n)
+
+
+func _lade_toenung(n: int) -> void:
+	var erste := _textur_toenung == null
+	if daten.toenung.is_empty():
+		_textur_toenung = null
+	elif erste or _textur_toenung.get_width() != n:
+		_textur_toenung = ImageTexture.create_from_image(_bild(daten.toenung, Image.FORMAT_RGBA8, n))
+	else:
+		_textur_toenung.update(_bild(daten.toenung, Image.FORMAT_RGBA8, n))
+		return
+	_material.set_shader_parameter(&"toenung", _textur_toenung)
+	if erste and _textur_toenung:
+		_aktualisiere_aussehen() # Erst jetzt werden die Durchschnittsfarben eigener Texturen gebraucht.
+
+
+## Mittlere Farbe einer Textur. Die Toenung vergleicht damit, wo das Muster heller oder dunkler ist.
+static func _mittlere_farbe(textur: Texture2D) -> Color:
+	if not _mittelwerte.has(textur):
+		var bild: Image = textur.get_image().duplicate() if textur.get_image() else null
+		if bild and (not bild.is_compressed() or bild.decompress() == OK):
+			bild.clear_mipmaps()
+			bild.convert(Image.FORMAT_RGBA8)
+			bild.resize(8, 8, Image.INTERPOLATE_BILINEAR)
+			var summe := Color(0, 0, 0)
+			for i in 64:
+				summe += bild.get_pixel(i % 8, i / 8) / 64.0
+			_mittelwerte[textur] = Color(summe, 1.0)
+		else:
+			_mittelwerte[textur] = Color(0.5, 0.5, 0.5)
+	return _mittelwerte[textur]
 
 
 ## Die beiden Zusatztexturen gibt es nur, wenn eigene Boeden gemalt sind.
@@ -801,11 +867,13 @@ func _baue_wasser(block: int) -> void:
 			var ersatz := maxf(maxf(w[i], w[i + 1]), maxf(w[i + n], w[i + n + 1]))
 			var ecken := PackedInt32Array()
 			for k: int in [i, i + 1, i + n, i + n + 1]:
-				if not nummern.has(k):
-					nummern[k] = punkte.size()
+				# Ergaenzte Ecken koennen in Nachbarzellen verschieden hoch liegen und zaehlen dann getrennt.
+				var y := w[k] if w[k] > KEIN_WASSER else ersatz
+				var schluessel := Vector2i(k, roundi(y * 20.0))
+				if not nummern.has(schluessel):
+					nummern[schluessel] = punkte.size()
 					var kx := k % n
 					var kz := k / n
-					var y := w[k] if w[k] > KEIN_WASSER else ersatz
 					punkte.append(Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb))
 					tiefen.append(Vector2(y - h[k], 0))
 					var g := Vector2.ZERO
@@ -815,7 +883,7 @@ func _baue_wasser(block: int) -> void:
 						g.y = w[k - n] - w[k + n]
 					gefaelle.append(g / (2.0 * ZELLE))
 					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
-				ecken.append(nummern[k])
+				ecken.append(nummern[schluessel])
 			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
 	if punkte.is_empty():
 		return
@@ -1276,7 +1344,10 @@ func _baue_objekte(bloecke: Variant) -> void:
 				var mitte := ort + weg * (k - (teile - 1) * 0.5)
 				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile))
 	for block: int in gemeint:
+		_treffbar.erase(block)
 		if not gemeint[block].is_empty():
+			if merke_treffbar:
+				_treffbar[block] = gemeint[block]
 			_objekte[block] = _baue_objekt_block(gemeint[block])
 			add_child(_objekte[block], false, INTERNAL_MODE_BACK)
 
@@ -1342,6 +1413,7 @@ func _baue_objekt_block(gruppen: Dictionary) -> Node3D:
 				mm.set_instance_transform(i, lagen[i] * vorlage.mesh_lagen[m])
 			var anzeige := MultiMeshInstance3D.new()
 			anzeige.multimesh = mm
+			anzeige.layers |= Aufkleber.EBENE
 			if vorlage.sichtweite > 0.0:
 				anzeige.visibility_range_end = vorlage.sichtweite
 				anzeige.visibility_range_end_margin = 4.0
@@ -1474,6 +1546,10 @@ func wende_an(zustand: Dictionary) -> void:
 	if zustand.has("wasser"): ebenen |= TerrainDaten.Ebene.WASSER
 	if zustand.has("kanten"): ebenen |= TerrainDaten.Ebene.KANTEN
 	if zustand.has("zonen"): ebenen |= TerrainDaten.Ebene.ZONEN
+	if zustand.has("toenung"): ebenen |= TerrainDaten.Ebene.FARBE
+	if zustand.has("aufkleber"):
+		ebenen |= TerrainDaten.Ebene.AUFKLEBER
+		_nutze_eigene_typen()
 	if zustand.has("foliage"):
 		ebenen |= TerrainDaten.Ebene.FOLIAGE
 		_nutze_eigene_typen()

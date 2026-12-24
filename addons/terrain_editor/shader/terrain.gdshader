@@ -8,6 +8,7 @@ uniform sampler2D boden_a : filter_linear, repeat_disable;
 uniform sampler2D boden_b : filter_linear, repeat_disable;
 uniform sampler2D boden_c : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D boden_d : filter_linear, repeat_disable, hint_default_transparent;
+uniform sampler2D toenung : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D rauschen : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D texturen[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec3 farben[16] : source_color;
@@ -134,6 +135,7 @@ void fragment() {
 	}
 
 	vec3 farbe = vec3(0.0);
+	vec3 grundfarbe = vec3(0.0);
 	float rau = 0.0;
 	vec2 dx = dFdx(ort);
 	vec2 dy = dFdy(ort);
@@ -197,6 +199,7 @@ void fragment() {
 			f = t;
 		}
 		farbe += f * w[i];
+		grundfarbe += farben[i] * w[i];
 		rau += r * w[i];
 	}
 	farbe /= summe;
@@ -205,6 +208,14 @@ void fragment() {
 	// Randstein, ab Werk an Pflaster und Asphalt.
 	float stein = smoothstep(0.49, 0.52, weg) * (1.0 - smoothstep(0.64, 0.67, weg)) * (1.0 - steil);
 	farbe = mix(farbe, vec3(0.34, 0.33, 0.30) * mix(0.85, 1.1, fein), stein);
+
+	// Farbtoenung: Der Ton wechselt, das Muster des Bodens bleibt.
+	vec4 ton = texture(toenung, uv);
+	if (ton.a > 0.004) {
+		const vec3 HELL = vec3(0.2126, 0.7152, 0.0722);
+		float muster = clamp(dot(farbe, HELL) / max(dot(grundfarbe / summe, HELL), 0.01), 0.4, 1.7);
+		farbe = mix(farbe, pow(ton.rgb / ton.a, vec3(2.2)) * muster, ton.a);
+	}
 
 	if (zeige_zonen) {
 		int zone = int(round(texelFetch(zonenkarte, clamp(ivec2(round(ort / zelle)), ivec2(0), ivec2(punkte - 1)), 0).r * 255.0));

@@ -17,6 +17,8 @@ var _zuletzt := Vector2.INF
 var _pfad := PackedVector2Array()
 var _gerade := false
 var _band: MeshInstance3D
+var _vorschau: Decal ## Der naechste Aufkleber unter der Maus.
+var _letzter_treffer := {}
 var _offen_bereich := Rect2i()
 var _offen_ebenen := 0
 var _naechste_vorschau := 0
@@ -35,6 +37,7 @@ func _enter_tree() -> void:
 	_leiste.modelle_gewuenscht.connect(_tausche_modelle)
 	_leiste.zone_gewuenscht.connect(_aendere_eigenes)
 	_leiste.foliage_gewuenscht.connect(_aendere_eigenes)
+	_leiste.aufkleber_gewuenscht.connect(_aendere_eigenes)
 	_leiste.anschluss_gewuenscht.connect(_schliesse_an)
 	_leiste.neue_karte_gewuenscht.connect(_lege_nachbar_an)
 	set_process(false)
@@ -78,6 +81,7 @@ func _lass_los() -> void:
 		_beende_strich()
 	_ort = Vector2.INF
 	_zeige_pinsel()
+	_entferne_vorschau()
 	_terrain.zeige_zonen(false)
 
 
@@ -101,6 +105,8 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 	if klick and klick.pressed and klick.ctrl_pressed and klick.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 		_leiste.aendere_groesse(1 if klick.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
 		return AFTER_GUI_INPUT_STOP
+	if _leiste.werkzeug == Pinsel.Werkzeug.AUFKLEBER:
+		return _klebe_mit_maus(kamera, maus)
 	_finde_ort(kamera, maus.position)
 	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
 		if klick.pressed and _ort != Vector2.INF and not _malt:
@@ -211,7 +217,9 @@ func _tupfe(orte: PackedVector2Array, dt: float) -> void:
 
 func _beende_strich() -> void:
 	set_process(false)
-	if Pinsel.ist_linie(_pinsel.werkzeug):
+	if _pinsel.werkzeug == Pinsel.Werkzeug.AUFKLEBER:
+		pass # Schon beim Ziehen gesetzt.
+	elif Pinsel.ist_linie(_pinsel.werkzeug):
 		_pinsel.linie(_linie())
 	elif _zuletzt != _ort:
 		_pinsel.tupfe(_ort, 0.016)
@@ -233,13 +241,97 @@ func _merke_aktion(name_: String, vorher: Dictionary, nachher: Dictionary) -> vo
 
 #endregion
 
+#region Aufkleber
+
+func _klebe_mit_maus(kamera: Camera3D, maus: InputEventMouse) -> int:
+	var um := _terrain.global_transform.affine_inverse()
+	var treffer: Dictionary = _terrain._aufkleber.taste_ab(um * kamera.project_ray_origin(maus.position), (um.basis * kamera.project_ray_normal(maus.position)).normalized())
+	var klick := maus as InputEventMouseButton
+	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
+		if klick.pressed:
+			if treffer.is_empty() or _malt:
+				return AFTER_GUI_INPUT_PASS
+			if _leiste.aufkleber_typ == null:
+				_leiste._melde("Lege links erst einen Aufkleber-Typ an.")
+				return AFTER_GUI_INPUT_STOP
+			_leiste.stelle_ein(_pinsel, _terrain)
+			_pinsel.umkehren = klick.shift_pressed
+			_pinsel.taster = _terrain._aufkleber.taste_ab
+			_pinsel.beginne(_terrain.daten, Vector2(treffer.ort.x, treffer.ort.z))
+			_malt = true
+			_letzter_treffer = {}
+			_klebe(treffer)
+		elif _malt:
+			_beende_strich()
+		return AFTER_GUI_INPUT_STOP
+	if maus is InputEventMouseMotion:
+		if _malt and treffer:
+			_klebe(treffer)
+		_zeige_vorschau(treffer, maus.shift_pressed)
+		return AFTER_GUI_INPUT_STOP if _malt else AFTER_GUI_INPUT_PASS
+	return AFTER_GUI_INPUT_PASS
+
+
+func _klebe(treffer: Dictionary) -> void:
+	var vorher := _pinsel.ebenen
+	_pinsel.ebenen = 0
+	if _pinsel.umkehren:
+		_pinsel.reisse_ab(treffer.ort, _pinsel.radius + 0.2, _pinsel.aufkleber_typ)
+	else:
+		var weg: Vector3 = treffer.ort - _letzter_treffer.ort if _letzter_treffer else Vector3.ZERO
+		var weite := _pinsel.radius * 2.0 * _pinsel.aufkleber_typ.abstand
+		if _pinsel.streuung > 0.0:
+			weite = minf(weite, maxf(_pinsel.streuung * 0.3, 0.1)) # Dichter ansetzen, damit die Flaeche sich fuellt.
+		elif _letzter_treffer.is_empty() and _pinsel.aufkleber_typ.folgt_strich:
+			_letzter_treffer = treffer # Erst mit der Bewegung steht die Richtung fest.
+			_pinsel.ebenen = vorher
+			return
+		if _letzter_treffer.is_empty() or weg.length() >= weite:
+			if _pinsel.klebe(treffer, weg):
+				_letzter_treffer = treffer
+			elif _pinsel.streuung > 0.0:
+				_letzter_treffer = treffer
+	if _pinsel.ebenen:
+		_terrain.vorschau(Rect2i(), _pinsel.ebenen)
+	_pinsel.ebenen |= vorher
+
+
+func _zeige_vorschau(treffer: Dictionary, weg := false) -> void:
+	var typ := _leiste.aufkleber_typ
+	if treffer.is_empty() or typ == null or typ.bilder.is_empty():
+		_entferne_vorschau()
+		return
+	if not is_instance_valid(_vorschau):
+		_vorschau = Decal.new()
+		_terrain.add_child(_vorschau, false, Node.INTERNAL_MODE_BACK)
+	if not _malt:
+		_leiste.stelle_ein(_pinsel, _terrain)
+	var a := _pinsel.naechster_aufkleber
+	if a.is_empty() or a.get("typ") != typ or a.get("basis") != _pinsel.radius:
+		_pinsel.wuerfle_aufkleber()
+		a = _pinsel.naechster_aufkleber
+		a.typ = typ
+		a.basis = _pinsel.radius
+	TerrainWelt.Aufkleber.richte_ein(_vorschau, typ, a.bild, treffer.ort, treffer.normale, a.drehung, a.groesse, treffer.fremd)
+	_vorschau.modulate = Color(1.0, 0.25, 0.2, 0.7) if weg else Color(_vorschau.modulate, _vorschau.modulate.a * 0.75)
+
+
+func _entferne_vorschau() -> void:
+	if is_instance_valid(_vorschau):
+		_vorschau.queue_free()
+	_vorschau = null
+
+#endregion
+
 #region Anzeige
 
 func _zeige_pinsel(umkehren := false) -> void:
 	if not is_instance_valid(_terrain) or _terrain.daten == null:
 		return
 	var w := _leiste.werkzeug
-	if _ort == Vector2.INF or w in OHNE_PINSEL:
+	if w != Pinsel.Werkzeug.AUFKLEBER:
+		_entferne_vorschau()
+	if _ort == Vector2.INF or w in OHNE_PINSEL or w == Pinsel.Werkzeug.AUFKLEBER:
 		_terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
 		return
 	var weg := umkehren or w == Pinsel.Werkzeug.RADIERER
@@ -376,7 +468,7 @@ func _setze_modelle(typ: TerrainObjektTyp, szenen: Array[PackedScene]) -> void:
 
 ## Aendert eine Zone oder einen Foliage-Typ, speichert ihn und macht es rueckgaengig machbar.
 func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
-	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind"]
+	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft"]
 	var u := get_undo_redo()
 	u.create_action("Terrain: %s anpassen" % was_.name, UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
 	u.add_do_method(self, &"_setze_eigenes", was_, was, wert)
@@ -394,7 +486,7 @@ func _setze_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 
 #region Anschluss
 
-const RAND_EBENEN := TerrainDaten.Ebene.HOEHE | TerrainDaten.Ebene.BODEN | TerrainDaten.Ebene.GRAS | TerrainDaten.Ebene.WASSER
+const RAND_EBENEN := TerrainDaten.Ebene.HOEHE | TerrainDaten.Ebene.BODEN | TerrainDaten.Ebene.GRAS | TerrainDaten.Ebene.WASSER | TerrainDaten.Ebene.FARBE
 
 
 func _schliesse_an(seite: TerrainDaten.Seite, datei: String, uebergang: float) -> void:

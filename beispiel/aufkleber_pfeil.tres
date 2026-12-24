@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
+
+[ext_resource type="Texture2D" path="res://beispiel/textur_pfeil.res" id="1_lcn0d"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="2_l68pe"]
+
+[resource]
+script = ExtResource("2_l68pe")
+name = "Pfeil (eigenes Bild)"
+bilder = Array[Texture2D]([ExtResource("1_lcn0d")])
+zufaellig_drehen = false

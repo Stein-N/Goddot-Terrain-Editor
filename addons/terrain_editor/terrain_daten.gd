@@ -7,7 +7,7 @@ extends Resource
 ## Alle Positionen sind lokale Koordinaten des Terrain-Nodes, dessen Ursprung in der Kartenmitte liegt.
 
 enum Boden { WIESE, ERDE, SAND, FELS, WALDBODEN, PFLASTER, ASPHALT, KIES }
-enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, ALLES = 255 }
+enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, ALLES = 1023 }
 enum Wasserart { FLUSS, SEE, MEER }
 enum Seite { NORD, OST, SUED, WEST }
 
@@ -18,6 +18,8 @@ const GROESSEN: Array[int] = [64, 128, 192, 256]
 const KEIN_WASSER := -10000.0
 const SCHRITT := 6 ## Werte je Objekt: x, z, Drehung, Skala, Laenge in m (nur Ketten), Zufallszahl fuer die Variante.
 const FASSUNG := 2
+## Werte je Aufkleber: Ort, Normale, Drehung, Groesse, Zufallszahl fuer das Bild, auf dem Boden, auf fremdem Modell.
+const AUFKLEBER_SCHRITT := 11
 
 ## Aufbau der Datei. Bis Fassung 1 stand bei Ketten statt der Laenge ein Faktor.
 @export_storage var fassung := 1
@@ -42,6 +44,10 @@ const FASSUNG := 2
 @export_storage var kanten := PackedFloat32Array()
 ## Wasserfaelle als Strecken x1, z1, x2, z2 quer zum Fluss. Das Wasser faellt nach rechts.
 @export_storage var faelle := PackedFloat32Array()
+## Farbtoenung des Bodens, RGBA mit vormultiplizierter Deckkraft. Leer, solange nichts getoent ist.
+@export_storage var toenung := PackedByteArray()
+@export_storage var aufkleber_typen: Array[TerrainAufkleberTyp] = []
+@export_storage var aufkleber: Array[PackedFloat32Array] = []
 ## Dichter Bewuchs: zu jedem Typ die Dichte je Punkt, 0 bis 255.
 @export_storage var foliage_typen: Array[TerrainFoliageTyp] = []
 @export_storage var foliage: Array[PackedByteArray] = []
@@ -81,6 +87,7 @@ func ist_gueltig() -> bool:
 	var n := punkte()
 	return hoehen.size() == n * n and boden_a.size() == n * n * 4 and boden_b.size() == n * n * 4 and typen.size() == objekte.size() and (wasser.is_empty() or wasser.size() == n * n) \
 			and (zonen.is_empty() or zonen.size() == n * n) and foliage.size() == foliage_typen.size() \
+			and (toenung.is_empty() or toenung.size() == n * n * 4) and aufkleber.size() == aufkleber_typen.size() \
 			and boden_c.size() == boden_d.size() and (boden_c.is_empty() or boden_c.size() == n * n * 4)
 
 
@@ -120,6 +127,20 @@ func normale_bei(ort: Vector2) -> Vector3:
 		hoehe_bei(ort - Vector2(e, 0)) - hoehe_bei(ort + Vector2(e, 0)),
 		2.0 * e,
 		hoehe_bei(ort - Vector2(0, e)) - hoehe_bei(ort + Vector2(0, e))).normalized()
+
+
+## Normale der Dreiecksflaeche genau an dieser Stelle, auch an Klippen.
+func flaeche_bei(ort: Vector2) -> Vector3:
+	const E := 0.02
+	return Vector3(
+		hoehe_bei(ort - Vector2(E, 0)) - hoehe_bei(ort + Vector2(E, 0)),
+		2.0 * E,
+		hoehe_bei(ort - Vector2(0, E)) - hoehe_bei(ort + Vector2(0, E))).normalized()
+
+
+func stelle_toenung_bereit() -> void:
+	if toenung.is_empty():
+		toenung.resize(boden_a.size())
 
 
 func _naechster_punkt(ort: Vector2) -> int:
@@ -276,6 +297,11 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 		z.faelle = faelle.duplicate()
 		z.wasser_soll = PackedFloat32Array() if wasser_soll.is_empty() else _schneide_f(wasser_soll, bereich)
 		z.wasser_art = PackedByteArray() if wasser_art.is_empty() else _schneide_z(wasser_art, bereich)
+	if ebenen & Ebene.FARBE:
+		z.toenung = PackedByteArray() if toenung.is_empty() else _schneide_b(toenung, bereich)
+	if ebenen & Ebene.AUFKLEBER:
+		z.aufkleber_typen = aufkleber_typen.duplicate()
+		z.aufkleber = aufkleber.duplicate()
 	if ebenen & Ebene.FOLIAGE:
 		var felder: Array[PackedByteArray] = []
 		for feld in foliage:
@@ -339,6 +365,18 @@ func schreibe(z: Dictionary) -> void:
 		else:
 			stelle_zonen_bereit()
 			_setze_z(zonen, z.zonen, bereich)
+	if z.has("toenung"):
+		if bereich == alles():
+			toenung = (z.toenung as PackedByteArray).duplicate()
+		else:
+			stelle_toenung_bereit()
+			var q: PackedByteArray = z.toenung
+			if q.is_empty():
+				q.resize(bereich.get_area() * 4)
+			_setze_b(toenung, q, bereich)
+	if z.has("aufkleber"):
+		aufkleber_typen = (z.aufkleber_typen as Array[TerrainAufkleberTyp]).duplicate()
+		aufkleber = (z.aufkleber as Array[PackedFloat32Array]).duplicate()
 	if z.has("foliage"):
 		var typen_neu := z.foliage_typen as Array[TerrainFoliageTyp]
 		var felder := z.foliage as Array[PackedByteArray]
@@ -435,6 +473,9 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 		var leer := PackedByteArray()
 		leer.resize(n_neu * n_neu)
 		neue_foliage.append(leer)
+	if toenung:
+		d.stelle_toenung_bereit()
+	var neue_toenung := d.toenung
 	if zonen:
 		d.stelle_zonen_bereit()
 	var neue_zonen := d.zonen
@@ -463,6 +504,9 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 			if innen:
 				for f in foliage.size():
 					neue_foliage[f][k] = foliage[f][i]
+			if innen and toenung:
+				for c in 4:
+					neue_toenung[k * 4 + c] = toenung[i * 4 + c]
 			if innen and zonen:
 				neue_zonen[k] = zonen[i]
 	var neue_objekte: Array[PackedFloat32Array] = []
@@ -472,11 +516,19 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 			if d.ist_auf_karte(Vector2(liste[i], liste[i + 1])):
 				bleibt.append_array(liste.slice(i, i + SCHRITT))
 		neue_objekte.append(bleibt)
+	var neue_aufkleber: Array[PackedFloat32Array] = []
+	for liste in aufkleber:
+		var bleibt := PackedFloat32Array()
+		for i in range(0, liste.size(), AUFKLEBER_SCHRITT):
+			if d.ist_auf_karte(Vector2(liste[i], liste[i + 2])):
+				bleibt.append_array(liste.slice(i, i + AUFKLEBER_SCHRITT))
+		neue_aufkleber.append(bleibt)
 	return {
 		bereich = d.alles(), groesse = neue_groesse, hoehen = h, boden_a = a, boden_b = b,
 		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, kanten = d._strecken_auf_karte(kanten), faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d,
 		zonen = neue_zonen, zonen_typen = zonen_typen.duplicate(), angeschlossen = 0,
 		wasser_soll = d.wasser_soll, wasser_art = d.wasser_art,
+		toenung = neue_toenung, aufkleber_typen = aufkleber_typen.duplicate(), aufkleber = neue_aufkleber,
 		foliage = neue_foliage, foliage_typen = foliage_typen.duplicate(),
 	}
 
@@ -540,6 +592,8 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 		stelle_wasser_bereit()
 	if nachbar.boden_c:
 		stelle_eigene_boeden_bereit()
+	if nachbar.toenung:
+		stelle_toenung_bereit()
 	for laengs in n:
 		var l := laengs - (n - 1) / 2 + (dort - 1) / 2 - laengs_versatz
 		var daneben := maxi(maxi(-l, l - dort + 1), 0) # Punkte neben dem Nachbarn laufen weich aus.
@@ -569,6 +623,9 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 				if boden_c:
 					boden_c[k + c] = roundi(lerpf(boden_c[k + c], nachbar.boden_c[m + c] if nachbar.boden_c else 0, deckend))
 					boden_d[k + c] = roundi(lerpf(boden_d[k + c], nachbar.boden_d[m + c] if nachbar.boden_d else 0, deckend))
+			if toenung:
+				for c in 4:
+					toenung[k + c] = roundi(lerpf(toenung[k + c], nachbar.toenung[m + c] if nachbar.toenung else 0, deckend))
 			if anteil > 0.5:
 				boden_b[k + 3] = nachbar.boden_b[m + 3]
 			if wasser and anteil > 0.3:

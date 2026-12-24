@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/fussspuren_1.res" id="1_wwitj"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="2_u5gfl"]
+
+[resource]
+script = ExtResource("2_u5gfl")
+name = "Fußspuren"
+bilder = Array[Texture2D]([ExtResource("1_wwitj")])
+groesse = 0.75
+groesse_schwankt = 0.0
+deckkraft = 0.7
+zufaellig_drehen = false
+folgt_strich = true
+abstand = 1.0

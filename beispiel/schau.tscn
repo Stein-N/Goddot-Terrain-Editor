@@ -50,91 +50,91 @@ albedo_color = Color(0.85, 0.22, 0.2, 1)
 [sub_resource type="CylinderMesh" id="CylinderMesh_up8i7"]
 material = SubResource("StandardMaterial3D_fyumc")
 
-[node name="Schau" type="Node3D" unique_id=968602509]
+[node name="Schau" type="Node3D" unique_id=1353921469]
 script = ExtResource("1_8dcv1")
 
-[node name="Sonne" type="DirectionalLight3D" parent="." unique_id=828322813]
+[node name="Sonne" type="DirectionalLight3D" parent="." unique_id=1122289608]
 transform = Transform3D(0.81915206, 0.4262504, -0.38379753, 0, 0.66913056, 0.74314487, 0.57357645, -0.6087487, 0.54811966, 0, 0, 0)
 light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 1.15
 shadow_enabled = true
 directional_shadow_max_distance = 90.0
 
-[node name="Umgebung" type="WorldEnvironment" parent="." unique_id=1899247369]
+[node name="Umgebung" type="WorldEnvironment" parent="." unique_id=1526991057]
 environment = SubResource("Environment_8pawf")
 
-[node name="TerrainWelt" type="Node3D" parent="." unique_id=623056983 node_paths=PackedStringArray("spieler")]
+[node name="TerrainWelt" type="Node3D" parent="." unique_id=2044399479 node_paths=PackedStringArray("spieler")]
 script = ExtResource("2_2obbq")
 daten = ExtResource("3_oj5l0")
 aussehen = ExtResource("4_cnua0")
 spieler = NodePath("../Spieler")
 
-[node name="Spieler" type="CharacterBody3D" parent="." unique_id=1780415740 groups=["spieler"]]
+[node name="Spieler" type="CharacterBody3D" parent="." unique_id=505630416 groups=["spieler"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 30, 0.6, 6)
 floor_snap_length = 0.4
 script = ExtResource("5_8jea2")
 
-[node name="Form" type="CollisionShape3D" parent="Spieler" unique_id=107117133]
+[node name="Form" type="CollisionShape3D" parent="Spieler" unique_id=1088673104]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.8, 0)
 shape = SubResource("CapsuleShape3D_t8lku")
 
-[node name="Figur" type="Node3D" parent="Spieler" unique_id=325415009]
+[node name="Figur" type="Node3D" parent="Spieler" unique_id=14684556]
 
-[node name="Koerper" type="MeshInstance3D" parent="Spieler/Figur" unique_id=513324236]
+[node name="Koerper" type="MeshInstance3D" parent="Spieler/Figur" unique_id=876189861]
 transform = Transform3D(0.6, 0, 0, 0, 0.65, 0, 0, 0, 0.6, 0, 0.65, 0)
 mesh = SubResource("CapsuleMesh_aex4w")
 
-[node name="Kopf" type="MeshInstance3D" parent="Spieler/Figur" unique_id=1699171224]
+[node name="Kopf" type="MeshInstance3D" parent="Spieler/Figur" unique_id=2102934058]
 transform = Transform3D(0.46, 0, 0, 0, 0.46, 0, 0, 0, 0.46, 0, 1.42, 0)
 mesh = SubResource("SphereMesh_5o7gb")
 
-[node name="Muetze" type="MeshInstance3D" parent="Spieler/Figur" unique_id=1957958263]
+[node name="Muetze" type="MeshInstance3D" parent="Spieler/Figur" unique_id=420352849]
 transform = Transform3D(0.46, 0, 0, 0, 0.07, 0, 0, 0, 0.6, 0, 1.6, -0.06)
 mesh = SubResource("CylinderMesh_up8i7")
 
-[node name="Arm" type="SpringArm3D" parent="Spieler" unique_id=332458167]
+[node name="Arm" type="SpringArm3D" parent="Spieler" unique_id=648115826]
 transform = Transform3D(1, 0, 0, 0, 0.88294756, 0.46947157, 0, -0.46947157, 0.88294756, 0, 1.4, 0)
 spring_length = 7.0
 
-[node name="Kamera" type="Camera3D" parent="Spieler/Arm" unique_id=927038446]
+[node name="Kamera" type="Camera3D" parent="Spieler/Arm" unique_id=1211889171]
 fov = 60.0
 
-[node name="TerrainWeltOst" type="Node3D" parent="." unique_id=1429101913]
+[node name="TerrainWeltOst" type="Node3D" parent="." unique_id=1257116222]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 192, 0, 0)
 script = ExtResource("2_2obbq")
 daten = ExtResource("6_8xs27")
 aussehen = ExtResource("4_cnua0")
 
-[node name="Oberflaeche" type="CanvasLayer" parent="." unique_id=715219775]
+[node name="Oberflaeche" type="CanvasLayer" parent="." unique_id=530437501]
 
-[node name="Hilfe" type="Label" parent="Oberflaeche" unique_id=1134583314]
+[node name="Hilfe" type="Label" parent="Oberflaeche" unique_id=1303386621]
 offset_left = 16.0
 offset_top = 12.0
 offset_right = 16.0
 offset_bottom = 12.0
-theme_override_font_sizes/font_size = 18
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
 text = "WASD laufen · Umschalt rennen · Leertaste springen · Esc Maus freigeben"
 
-[node name="Boden" type="Label" parent="Oberflaeche" unique_id=1524598678]
+[node name="Boden" type="Label" parent="Oberflaeche" unique_id=41444109]
 offset_left = 16.0
 offset_top = 40.0
 offset_right = 16.0
 offset_bottom = 40.0
-theme_override_font_sizes/font_size = 18
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
 text = "Boden: Wiese"
 
-[node name="Meldung" type="Label" parent="Oberflaeche" unique_id=624663205]
+[node name="Meldung" type="Label" parent="Oberflaeche" unique_id=601288059]
 anchors_preset = 12
 anchor_top = 1.0
 anchor_right = 1.0
 anchor_bottom = 1.0
 offset_top = -110.0
 offset_bottom = -50.0
-theme_override_font_sizes/font_size = 34
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 34
 horizontal_alignment = 1

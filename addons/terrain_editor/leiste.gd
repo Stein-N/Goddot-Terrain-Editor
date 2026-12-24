@@ -10,6 +10,7 @@ signal boden_gewuenscht(boden: int, was: StringName, wert: Variant)
 signal eigener_boden_gewuenscht(typ: TerrainBodenTyp, boden: int) ## typ null entfernt den Boden.
 signal zone_gewuenscht(zone: TerrainSpawnZone, was: StringName, wert: Variant)
 signal foliage_gewuenscht(typ: TerrainFoliageTyp, was: StringName, wert: Variant)
+signal aufkleber_gewuenscht(typ: TerrainAufkleberTyp, was: StringName, wert: Variant)
 signal anschluss_gewuenscht(seite: int, datei: String, uebergang: float) ## Ohne Datei zaehlt der Nachbar in der Szene.
 signal neue_karte_gewuenscht(seite: int, uebergang: float)
 signal modelle_gewuenscht(typ: TerrainObjektTyp, szenen: Array[PackedScene])
@@ -34,12 +35,14 @@ const INFO := {
 	W.STRASSE: ["Straße", "strasse", "Weg ziehen und loslassen.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 3, 0],
 	W.REIHE: ["Reihen", "reihe", "Setzt Hecken, Zäune, Mauern und Bäume. Linie oder Kurve ziehen und loslassen, ein Klick setzt ein einzelnes Objekt.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 0, 0],
 	W.GRAS: ["Hohes Gras", "gras", "Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht. Dein Spiel kann abfragen, ob jemand darin steht.\nUmschalt: entfernen.", 4, 0],
-	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, hohes Gras und die Sperre von Sprungkanten.", 4, 0],
+	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und die Sperre von Sprungkanten.", 4, 0],
 	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.", 10, 0],
 	W.FLUSS: ["Fluss", "fluss", "Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende. An steilen Abbrüchen entsteht ein Wasserfall.\nStrg: gerade Linie.", 5, 0],
 	W.KANTE: ["Sprungkante", "kante", "Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann. Hinauf geht es nicht.\nUmschalt beim Ansetzen: andere Richtung.\nStrg: gerade Linie.", 0, 0],
 	W.FOLIAGE: ["Foliage", "foliage", "Malt dichten Bewuchs wie Blumenwiesen, kurzes Gras oder Farn. Mehrere anklicken mischt sie.\nUmschalt: gewählte entfernen.", 8, 60],
 	W.MEER: ["Meer", "meer", "Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Den Kartenrand übermalen, dann geht es dort offen weiter.\nUmschalt: zuschütten.", 30, 0],
+	W.AUFKLEBER: ["Aufkleber", "aufkleber", "Klebt Moos, Risse, Laub, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle. Klicken setzt einen, Ziehen eine Spur.\nUmschalt: entfernen.", 1.2, 0],
+	W.TOENUNG: ["Tönung", "toenung", "Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.\nUmschalt: zurück zur normalen Farbe.", 8, 50],
 	W.STREUEN: ["Streuen", "streuen", "Verteilt einzelne größere Dinge wie Steine und Büsche locker auf der Fläche. Mehrere auswählen mischt sie.\nUmschalt: gewählte entfernen.", 8, 50],
 	W.ZONE: ["Spawn-Zone", "zone", "Male, wo Monster sichtbar umherlaufen. Im Spiel ist die Zone unsichtbar.\nUmschalt: entfernen.", 12, 0],
 	W.ANSCHLUSS: ["Anschließen", "anschluss", "Verbindet zwei Karten nahtlos. Höhen, Wege und Wasser werden am Rand angeglichen.", 0, 0],
@@ -50,11 +53,13 @@ const GRUPPEN := {
 	"Boden": [W.BODEN, W.STRASSE],
 	"Wasser": [W.FLUSS, W.SEE, W.MEER],
 	"Pflanzen & Kanten": [W.REIHE, W.STREUEN, W.FOLIAGE, W.GRAS, W.KANTE],
+	"Details": [W.AUFKLEBER, W.TOENUNG],
 	"Welt": [W.ZONE, W.ANSCHLUSS],
 }
 const ZONEN := "res://terrain_objekte/zonen"
 const ZONEN_FARBEN: Array[Color] = [Color(0.95, 0.35, 0.55), Color(0.35, 0.65, 1.0), Color(1.0, 0.75, 0.2), Color(0.6, 0.4, 0.95), Color(0.2, 0.85, 0.75), Color(1.0, 0.5, 0.2)]
 const SEITEN: Array[String] = ["Norden (−Z)", "Osten (+X)", "Süden (+Z)", "Westen (−X)"]
+const TOENE := { "Hell": Color(0.80, 0.84, 0.62), "Dunkel": Color(0.13, 0.20, 0.10), "Trocken": Color(0.72, 0.62, 0.30), "Herbst": Color(0.70, 0.40, 0.16), "Moos": Color(0.28, 0.42, 0.14), "Schnee": Color(0.93, 0.96, 1.0) }
 const BELAEGE := { 1: "Feldweg", 5: "Pflaster", 6: "Asphalt", 7: "Kies", 2: "Sand" }
 
 var werkzeug := W.HOEHER
@@ -86,6 +91,12 @@ var zone: TerrainSpawnZone
 var seite := 0
 var uebergang := 10.0
 
+var toenfarbe: Color = TOENE.Trocken
+var form_bild: Image
+var form_name := ""
+var aufkleber_typ: TerrainAufkleberTyp
+var streuung := 0.0
+var _aufkleber_typen: Array[TerrainAufkleberTyp] = []
 var _zonen: Array[TerrainSpawnZone] = []
 var _foliage_typen: Array[TerrainFoliageTyp] = []
 var _tiefen_hinweis: Label
@@ -211,7 +222,7 @@ func waehle(w: int) -> void:
 func aendere_groesse(richtung: int) -> void:
 	if groessen[werkzeug] > 0.0 and _regler_groesse:
 		var g: float = groessen[werkzeug]
-		_regler_groesse.value = g + richtung * maxf(0.5, snappedf(g * 0.12, 0.5))
+		_regler_groesse.value = g + richtung * (maxf(0.05, snappedf(g * 0.12, 0.05)) if werkzeug == W.AUFKLEBER else maxf(0.5, snappedf(g * 0.12, 0.5)))
 
 
 func radius() -> float:
@@ -237,6 +248,10 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
 		p.schwankung = t.schwankung / 100.0
 		p.ufer_begehbar = t.begehbar
 	p.foliage_typen = foliage_gewaehlt
+	p.toenfarbe = toenfarbe
+	p.form_bild = form_bild
+	p.aufkleber_typ = aufkleber_typ
+	p.streuung = streuung
 	p.sandufer = sandufer
 	p.kanten_hoehe = kanten_hoehe
 	p.streu_typen = streu_typen
@@ -249,7 +264,7 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
 
 
 func hat_ecken() -> bool:
-	return werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.FOLIAGE]
+	return werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.FOLIAGE, W.TOENUNG]
 
 
 ## Macht den gewaehlten Knopf deutlich sichtbar und laesst die Farben seines Symbols unveraendert.
@@ -544,11 +559,15 @@ func _zeige_optionen() -> void:
 			_zeige_streuen()
 		W.FOLIAGE:
 			_zeige_foliage()
+		W.AUFKLEBER:
+			_zeige_aufkleber()
+		W.TOENUNG:
+			_zeige_toenung()
 		W.ZONE:
 			_zeige_zonen()
 		W.ANSCHLUSS:
 			_zeige_anschluss()
-	if groessen[werkzeug] > 0.0:
+	if groessen[werkzeug] > 0.0 and werkzeug != W.AUFKLEBER:
 		_regler_groesse = _regler("Breite" if Pinsel.ist_linie(werkzeug) else "Größe", 1.0, 60.0 if werkzeug == W.MEER else 40.0, 0.5, groessen[werkzeug], "m", func(w: float) -> void:
 			groessen[werkzeug] = w
 			_zeige_tiefen_hinweis(), true)
@@ -565,7 +584,7 @@ func _zeige_optionen() -> void:
 	if werkzeug == W.STRASSE:
 		_haken("Boden darunter ebnen", "Glättet den Boden unter der Straße. Führt sie über eine Stufe, entsteht eine Rampe.", strasse_ebnen, func(w: bool) -> void: strasse_ebnen = w)
 	if werkzeug == W.RADIERER:
-		_haken("Auch Straßen und Boden", "Setzt den Boden zusätzlich auf Wiese zurück.", auch_boden, func(w: bool) -> void: auch_boden = w)
+		_haken("Auch Straßen und Boden", "Setzt den Boden zusätzlich auf Wiese zurück und entfernt Tönungen.", auch_boden, func(w: bool) -> void: auch_boden = w)
 	if hat_ecken():
 		_haken("Eckiger Pinsel", "Für gerade Kanten und rechte Winkel.", eckig, func(w: bool) -> void: eckig = w)
 
@@ -613,8 +632,20 @@ func lade_typen() -> void:
 		foliage_gewaehlt.append(_foliage_typen[0])
 	if not _foliage_typen.has(foliage_aktiv):
 		foliage_aktiv = foliage_gewaehlt[-1] if foliage_gewaehlt else null
+	var bisherige := _aufkleber_typen.duplicate()
+	_aufkleber_typen.clear()
+	for datei in _tres_dateien(TerrainAufkleberTyp.MITGELIEFERT):
+		var a := load(TerrainAufkleberTyp.MITGELIEFERT.path_join(datei)) as TerrainAufkleberTyp
+		if a:
+			_aufkleber_typen.append(a.gueltige_fassung())
+	for datei in _tres_dateien(TerrainAufkleberTyp.EIGENE):
+		var a := load(TerrainAufkleberTyp.EIGENE.path_join(datei)) as TerrainAufkleberTyp
+		if a and not _aufkleber_typen.has(a):
+			_aufkleber_typen.append(a)
+	if not _aufkleber_typen.has(aufkleber_typ):
+		_waehle_aufkleber(_aufkleber_typen[0] if _aufkleber_typen else null)
 	# Nur bei echten Aenderungen neu aufbauen, sonst risse ein Regler unter der Maus ab.
-	if werkzeug in [W.REIHE, W.STREUEN, W.ZONE] or (werkzeug == W.FOLIAGE and bisher != _foliage_typen):
+	if werkzeug in [W.REIHE, W.STREUEN, W.ZONE] or (werkzeug == W.FOLIAGE and bisher != _foliage_typen) or (werkzeug == W.AUFKLEBER and bisherige != _aufkleber_typen):
 		_zeige_optionen()
 
 
@@ -705,6 +736,181 @@ func _original() -> TerrainObjektTyp:
 func _waehle_modelle(titel: String, mehrere: bool, danach: Callable) -> void:
 	_oeffne_dialog(titel, mehrere, "*.tscn, *.scn, *.glb, *.gltf", "Szenen und Modelle", danach)
 
+
+#region Aufkleber und Toenung
+
+func _waehle_aufkleber(t: TerrainAufkleberTyp) -> void:
+	aufkleber_typ = t
+	if t:
+		groessen[W.AUFKLEBER] = t.groesse
+
+
+func _zeige_aufkleber() -> void:
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		var warnung := Label.new()
+		warnung.text = "Der Compatibility-Renderer zeigt keine Aufkleber. Nutze Forward+ oder Mobile."
+		warnung.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		warnung.modulate = Color(1.0, 0.8, 0.4)
+		_optionen.add_child(warnung)
+	var liste := ItemList.new()
+	liste.auto_height = true
+	liste.fixed_icon_size = Vector2i.ONE * int(24 * EditorInterface.get_editor_scale())
+	for t in _aufkleber_typen:
+		var i := liste.add_item(t.name, _vorschaubild(t.bilder[0], 48) if t.bilder and t.bilder[0] else null)
+		if t == aufkleber_typ:
+			liste.select(i)
+	liste.item_selected.connect(func(i: int) -> void:
+		_waehle_aufkleber(_aufkleber_typen[i])
+		einstellung_geaendert.emit()
+		zeige_spaeter())
+	_optionen.add_child(liste)
+	var neu := Button.new()
+	neu.text = "+ Eigene Bilder …"
+	neu.tooltip_text = "Neuer Typ aus Bildern mit durchsichtigem Hintergrund. Mehrere werden gemischt."
+	neu.pressed.connect(func() -> void: _waehle_foliage(true, _erstelle_aufkleber))
+	_optionen.add_child(neu)
+	if aufkleber_typ == null:
+		return
+	_regler_groesse = _regler("Größe", 0.1, 10.0, 0.05, groessen[W.AUFKLEBER], "m", func(w: float) -> void: groessen[W.AUFKLEBER] = w, true)
+	_regler_groesse.tooltip_text = "Schneller: Strg + Mausrad in der 3D-Ansicht"
+	_regler("Streuung", 0.0, 5.0, 0.1, streuung, "m", func(w: float) -> void: streuung = w).tooltip_text = "0 klebt genau unter die Maus. Darüber verteilen sich die Bilder zufällig um sie herum."
+	_optionen.add_child(_ueberschrift("Typ: " + aufkleber_typ.name))
+	_regler("Deckkraft", 0.05, 1.0, 0.05, aufkleber_typ.deckkraft, "", func(w: float) -> void: _aendere_aufkleber(&"deckkraft", w))
+	for i in aufkleber_typ.bilder.size():
+		var bild := aufkleber_typ.bilder[i]
+		var zeile := HBoxContainer.new()
+		var k := Button.new()
+		k.text = bild.resource_path.get_file() if bild else "(fehlt)"
+		k.icon = _vorschaubild(bild, 32) if bild else null
+		k.clip_text = true
+		k.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		k.size_flags_horizontal = SIZE_EXPAND_FILL
+		k.tooltip_text = "Durch ein eigenes Bild ersetzen. Schon Geklebtes ändert sich mit."
+		k.pressed.connect(func() -> void: _waehle_foliage(true, func(dateien: Array) -> void:
+			var neue: Array = aufkleber_typ.bilder.duplicate()
+			neue[i] = dateien[0]
+			_aendere_aufkleber(&"bilder", neue), false))
+		zeile.add_child(k)
+		if aufkleber_typ.bilder.size() > 1:
+			zeile.add_child(_kleiner_knopf("Remove", "Dieses Bild nicht mehr verwenden", func() -> void:
+				var rest: Array = aufkleber_typ.bilder.duplicate()
+				rest.remove_at(i)
+				_aendere_aufkleber(&"bilder", rest)))
+		_optionen.add_child(zeile)
+	var dazu := Button.new()
+	dazu.text = "+ Bild dazu …"
+	dazu.pressed.connect(func() -> void: _waehle_foliage(true, func(dateien: Array) -> void:
+		var mehr_: Array = aufkleber_typ.bilder.duplicate()
+		mehr_.append_array(dateien)
+		_aendere_aufkleber(&"bilder", mehr_)))
+	_optionen.add_child(dazu)
+	var mehr := Button.new()
+	mehr.text = "Weitere Einstellungen …"
+	mehr.tooltip_text = "Farbe, Drehung, Zugrichtung, nasser Glanz, Abstand und Sichtweite im Inspektor ändern."
+	mehr.pressed.connect(func() -> void:
+		_mache_aufkleber_eigen()
+		EditorInterface.inspect_object(aufkleber_typ, "", true))
+	_optionen.add_child(mehr)
+
+
+func _aendere_aufkleber(was: StringName, wert: Variant) -> void:
+	_mache_aufkleber_eigen()
+	aufkleber_gewuenscht.emit(aufkleber_typ, was, wert)
+
+
+func _mache_aufkleber_eigen() -> void:
+	var alt := aufkleber_typ
+	if not alt.resource_path.begins_with(TerrainAufkleberTyp.MITGELIEFERT):
+		return
+	var ziel := TerrainAufkleberTyp.EIGENE.path_join(alt.resource_path.get_file())
+	DirAccess.make_dir_recursive_absolute(TerrainAufkleberTyp.EIGENE)
+	if not speichere(alt.duplicate(), ziel):
+		return
+	aufkleber_typ = load(ziel)
+	_aufkleber_typen[_aufkleber_typen.find(alt)] = aufkleber_typ
+	if is_instance_valid(_terrain):
+		_terrain.baue_neu()
+
+
+func _erstelle_aufkleber(dateien: Array) -> void:
+	var t := TerrainAufkleberTyp.new()
+	var stamm: String = dateien[0].resource_path.get_file().get_basename()
+	t.name = stamm.capitalize()
+	t.bilder.assign(dateien)
+	DirAccess.make_dir_recursive_absolute(TerrainAufkleberTyp.EIGENE)
+	var ziel := "%s/%s.tres" % [TerrainAufkleberTyp.EIGENE, stamm]
+	var nr := 2
+	while FileAccess.file_exists(ziel):
+		ziel = "%s/%s_%d.tres" % [TerrainAufkleberTyp.EIGENE, stamm, nr]
+		nr += 1
+	if speichere(t, ziel):
+		_waehle_aufkleber(load(ziel))
+		lade_typen()
+
+
+func _vorschaubild(textur: Texture2D, groesse: int) -> Texture2D:
+	var bild: Image = textur.get_image().duplicate() if textur.get_image() else null
+	if bild == null or (bild.is_compressed() and bild.decompress() != OK):
+		return null
+	bild.clear_mipmaps()
+	bild.convert(Image.FORMAT_RGBA8)
+	bild.resize(groesse, groesse, Image.INTERPOLATE_LANCZOS)
+	return ImageTexture.create_from_image(bild)
+
+
+func _zeige_toenung() -> void:
+	var raster := GridContainer.new()
+	raster.columns = 3
+	for name_: String in TOENE:
+		var bild := Image.create_empty(16, 16, false, Image.FORMAT_RGBA8)
+		bild.fill(TOENE[name_])
+		var k := Button.new()
+		k.text = name_
+		k.icon = ImageTexture.create_from_image(bild)
+		k.size_flags_horizontal = SIZE_EXPAND_FILL
+		k.pressed.connect(func() -> void:
+			toenfarbe = TOENE[name_]
+			zeige_spaeter())
+		raster.add_child(k)
+	_optionen.add_child(raster)
+	var wahl := ColorPickerButton.new()
+	wahl.color = toenfarbe
+	wahl.edit_alpha = false
+	wahl.custom_minimum_size.y = 28 * EditorInterface.get_editor_scale()
+	wahl.color_changed.connect(func(c: Color) -> void: toenfarbe = c)
+	_optionen.add_child(_zeile("Farbe", wahl))
+	var kasten := HBoxContainer.new()
+	var form := Button.new()
+	form.text = form_name if form_bild else "Eigenes Bild …"
+	form.clip_text = true
+	form.size_flags_horizontal = SIZE_EXPAND_FILL
+	form.tooltip_text = "Eigene Pinselform: Helle, deckende Stellen des Bildes färben, dunkle oder durchsichtige nicht."
+	form.pressed.connect(func() -> void:
+		_oeffne_dialog("Bild für die Pinselform wählen", false, "*.png, *.jpg, *.jpeg, *.webp, *.tga, *.bmp, *.svg", "Bilder",
+			func(pfade: PackedStringArray) -> void: _nimm_form(pfade[0])))
+	kasten.add_child(form)
+	if form_bild:
+		kasten.add_child(_kleiner_knopf("Remove", "Zurück zum weichen Kreis", func() -> void:
+			form_bild = null
+			zeige_spaeter()))
+	_optionen.add_child(_zeile("Form", kasten))
+
+
+func _nimm_form(pfad: String) -> void:
+	var t := load(pfad) as Texture2D
+	var bild: Image = t.get_image().duplicate() if t and t.get_image() else null
+	if bild == null or (bild.is_compressed() and bild.decompress() != OK):
+		_melde("%s lässt sich nicht als Pinselform verwenden." % pfad.get_file(), true)
+		return
+	bild.clear_mipmaps()
+	bild.convert(Image.FORMAT_RGBA8)
+	# Der Boden kennt nur alle 50 cm eine Farbe, mehr Aufloesung braucht die Form nicht.
+	bild.resize(128, 128, Image.INTERPOLATE_LANCZOS)
+	form_bild = bild
+	form_name = pfad.get_file()
+	zeige_spaeter()
+
+#endregion
 
 #region Wassertiefe
 

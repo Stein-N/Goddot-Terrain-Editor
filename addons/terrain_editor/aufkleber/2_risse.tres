@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/risse_1.res" id="1_sbkxy"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/risse_2.res" id="2_n8nc3"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="3_7uswl"]
+
+[resource]
+script = ExtResource("3_7uswl")
+name = "Risse"
+bilder = Array[Texture2D]([ExtResource("1_sbkxy"), ExtResource("2_n8nc3")])
+groesse = 1.4
+abstand = 1.4

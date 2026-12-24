@@ -68,6 +68,22 @@ Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht 
 - **Material:** Bei Wind über 0 übernimmt das Addon Farbe, Textur und Punktfarben eines normalen Materials. Eigene Shader bleiben unverändert und bekommen keinen Wind.
 - **Kollision** wird ignoriert.
 
+## Bilder für Aufkleber und Pinselformen
+
+**Aufkleber**
+- **Muss:** PNG, WebP oder TGA mit durchsichtigem Hintergrund. Weiche Übergänge sind hier erwünscht.
+- **256 bis 512 Pixel** reichen. Das Seitenverhältnis bleibt erhalten.
+- **Etwas Rand frei lassen,** sonst wirkt der Aufkleber abgeschnitten.
+- **Oberkante:** An Wänden zeigt sie nach oben, bei *Folgt Strich* in Zugrichtung.
+- **Mehrere Varianten** eines Motivs fallen weniger als Wiederholung auf.
+- **Ohne Schatten und Glanz** zeichnen, das Licht kommt aus der Szene.
+
+**Eigene Modelle bekleben:** Häuser und andere Szenen brauchen einen `StaticBody3D` mit `CollisionShape3D`.
+
+**Pinselform für die Tönung**
+- Quadratisch, Schwarz-Weiß genügt. Hell färbt voll, Schwarz oder Durchsichtig gar nicht.
+- Nur grobe Formen wirken: Bei einem 10 m breiten Pinsel bleiben etwa 20 × 20 Farbpunkte übrig.
+
 ## Kleines zum Streuen: Pilze, Muscheln, Steine
 
 - **Sparsam:** bis 300 Dreiecke, ein Material. Davon stehen schnell Hunderte auf der Karte.

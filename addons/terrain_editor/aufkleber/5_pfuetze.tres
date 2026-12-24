@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainAufkleberTyp" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/pfuetze_1.res" id="1_6vqfe"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/aufkleber/pfuetze_2.res" id="2_mbt13"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aufkleber_typ.gd" id="3_xab6q"]
+
+[resource]
+script = ExtResource("3_xab6q")
+name = "Pfütze"
+bilder = Array[Texture2D]([ExtResource("1_6vqfe"), ExtResource("2_mbt13")])
+groesse = 1.8
+abstand = 1.2
+nass = true

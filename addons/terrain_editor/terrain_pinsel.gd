@@ -6,7 +6,7 @@ extends RefCounted
 
 const Daten := preload("terrain_daten.gd")
 
-enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER }
+enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG }
 enum Tiefe { FEST, VON_BIS, NATUERLICH }
 
 const HUB := 8.0 ## Meter je Sekunde bei voller Staerke.
@@ -39,6 +39,12 @@ var tiefe_bis := 5.0
 var schwankung := 0.25 ## Fuer NATUERLICH: Anteil von "tiefe" nach oben und unten.
 var ufer_begehbar := true ## Sonst wird das Ufer so steil, wie es die Tiefe verlangt.
 var foliage_typen: Array[TerrainFoliageTyp] = []
+var toenfarbe := Color(0.5, 0.42, 0.2)
+var form_bild: Image ## Eigene Pinselform fuer die Toenung: hell und deckend faerbt, dunkel oder durchsichtig nicht.
+var aufkleber_typ: TerrainAufkleberTyp
+var streuung := 0.0 ## So weit landen Aufkleber neben der Maus, in Metern.
+var taster: Callable ## Sucht die Flaeche fuer einen Strahl, siehe terrain_aufkleber.gd.
+var naechster_aufkleber := {} ## Bild, Drehung und Groesse des naechsten, damit die Vorschau stimmt.
 var sandufer := true
 var kanten_hoehe := 0.8
 var streu_typen: Array[TerrainObjektTyp] = []
@@ -63,6 +69,9 @@ var _alt_faelle: PackedFloat32Array
 var _alt_soll: PackedFloat32Array
 var _alt_art: PackedByteArray
 var _alt_foliage: Array[PackedByteArray] = []
+var _alt_toenung: PackedByteArray
+var _alt_aufkleber: Array[PackedFloat32Array] = []
+var _alt_aufkleber_typen: Array[TerrainAufkleberTyp] = []
 var _alt_foliage_typen: Array[TerrainFoliageTyp] = []
 var _tiefen_rauschen := FastNoiseLite.new()
 var _alt_zonen: PackedByteArray
@@ -118,6 +127,11 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	_alt_soll = daten.wasser_soll.duplicate()
 	_alt_art = daten.wasser_art.duplicate()
 	_alt_foliage_typen = daten.foliage_typen.duplicate()
+	if werkzeug == Werkzeug.TOENUNG:
+		daten.stelle_toenung_bereit()
+	_alt_toenung = daten.toenung.duplicate()
+	_alt_aufkleber = daten.aufkleber.duplicate()
+	_alt_aufkleber_typen = daten.aufkleber_typen.duplicate()
 	_alt_foliage.clear()
 	if werkzeug in [Werkzeug.FOLIAGE, Werkzeug.RADIERER]:
 		for feld in daten.foliage:
@@ -164,8 +178,13 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 			_radiere_objekte(ort)
 			_radiere_kanten(ort)
 			_male_foliage(r, ort, _d.foliage_typen, false)
+			_radiere_aufkleber(ort)
+			if auch_boden and _d.toenung:
+				_toene(r, ort, false)
 		Werkzeug.SEE, Werkzeug.MEER:
 			_male_see(r, ort)
+		Werkzeug.TOENUNG:
+			_toene(r, ort, not umkehren)
 		Werkzeug.FOLIAGE:
 			_male_foliage(r, ort, foliage_typen, not umkehren)
 		Werkzeug.STREUEN:
@@ -235,6 +254,8 @@ func beende() -> Dictionary:
 	var art := _d.wasser_art
 	_d.wasser_soll = _alt_soll
 	_d.wasser_art = _alt_art
+	var toenung := _d.toenung
+	_d.toenung = _alt_toenung
 	var foliage := _d.foliage
 	var foliage_typen_jetzt := _d.foliage_typen
 	if ebenen & Daten.Ebene.FOLIAGE:
@@ -251,6 +272,10 @@ func beende() -> Dictionary:
 	_d.wasser = w
 	_d.wasser_soll = soll
 	_d.wasser_art = art
+	_d.toenung = toenung
+	if vorher.has("aufkleber"):
+		vorher.aufkleber = _alt_aufkleber
+		vorher.aufkleber_typen = _alt_aufkleber_typen
 	_d.foliage = foliage
 	_d.foliage_typen = foliage_typen_jetzt
 	_d.zonen = zonen_jetzt
@@ -1077,6 +1102,118 @@ func _ist_frei(ort: Vector2, was: TerrainObjektTyp, luft: float) -> bool:
 func _waechst_hier(ort: Vector2) -> bool:
 	return _d.wasser_bei(ort) == Daten.KEIN_WASSER and _d.normale_bei(ort).y > 0.8 \
 			and _d.boden_bei(ort) in [Daten.Boden.WIESE, Daten.Boden.WALDBODEN, Daten.Boden.SAND]
+
+
+## Faerbt den Boden. Gespeichert wird mit vormultiplizierter Deckkraft, dann bleiben weiche Raender sauber.
+func _toene(r: Rect2i, ort: Vector2, an: bool) -> void:
+	ebenen |= Daten.Ebene.FARBE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var ziel := PackedFloat32Array([0, 0, 0, 0])
+	if an:
+		ziel = PackedFloat32Array([toenfarbe.r * staerke * 255.0, toenfarbe.g * staerke * 255.0, toenfarbe.b * staerke * 255.0, staerke * 255.0])
+	var t := _d.toenung
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var dx := x * Daten.ZELLE - halb - ort.x
+			var f: float
+			if form_bild and an:
+				f = _lies_form(dx, dz)
+			else:
+				f = 1.0 - smoothstep(0.45, 1.0, _entfernung(dx, dz) / radius)
+			var i := z * n + x
+			if f <= _maske[i]:
+				continue
+			_maske[i] = f
+			var k := i * 4
+			for c in 4:
+				t[k + c] = roundi(lerpf(_alt_toenung[k + c], ziel[c], f))
+
+
+func _lies_form(dx: float, dz: float) -> float:
+	var u := (dx / radius + 1.0) * 0.5
+	var v := (dz / radius + 1.0) * 0.5
+	if u < 0.0 or v < 0.0 or u >= 1.0 or v >= 1.0:
+		return 0.0
+	var c := form_bild.get_pixel(int(u * form_bild.get_width()), int(v * form_bild.get_height()))
+	return c.get_luminance() * c.a
+
+
+#region Aufkleber
+
+## Wuerfelt Bild, Drehung und Groesse fuer den naechsten Aufkleber.
+func wuerfle_aufkleber() -> void:
+	var t := aufkleber_typ
+	naechster_aufkleber = {
+		bild = _zufall.randi() % 10000,
+		drehung = _zufall.randf() * TAU if t and t.zufaellig_drehen and not t.folgt_strich else 0.0,
+		groesse = radius * 2.0 * (1.0 + _zufall.randf_range(-1.0, 1.0) * (t.groesse_schwankt if t else 0.0)),
+	}
+
+
+## Klebt einen Aufkleber auf die getroffene Flaeche. "treffer" kommt von taster, "richtung" ist die Zugrichtung.
+func klebe(treffer: Dictionary, richtung := Vector3.ZERO) -> bool:
+	if aufkleber_typ == null or aufkleber_typ.bilder.is_empty() or treffer.is_empty():
+		return false
+	if streuung > 0.0 and taster:
+		# Ein Stueck neben der Maus von aussen auf die Flaeche schauen.
+		var b := Basis(Quaternion(Vector3.UP, treffer.normale)) if treffer.normale.y > -0.999 else Basis(Vector3.RIGHT, PI)
+		var w := _zufall.randf() * TAU
+		var ab := b * Vector3(cos(w), 0, sin(w)) * sqrt(_zufall.randf()) * streuung
+		treffer = taster.call(treffer.ort + ab + treffer.normale * 1.5, -treffer.normale, 4.0)
+		if treffer.is_empty():
+			return false
+	if not _d.ist_auf_karte(Vector2(treffer.ort.x, treffer.ort.z)):
+		return false
+	if naechster_aufkleber.is_empty():
+		wuerfle_aufkleber()
+	var a := naechster_aufkleber
+	var nr := _d.aufkleber_typen.find(aufkleber_typ)
+	if nr < 0:
+		_d.aufkleber_typen.append(aufkleber_typ)
+		_d.aufkleber.append(PackedFloat32Array())
+		nr = _d.aufkleber_typen.size() - 1
+	var luft: float = a.groesse * aufkleber_typ.abstand * 0.9
+	var liste := _d.aufkleber[nr].duplicate()
+	for i in range(0, liste.size(), Daten.AUFKLEBER_SCHRITT):
+		if treffer.ort.distance_squared_to(Vector3(liste[i], liste[i + 1], liste[i + 2])) < luft * luft * (0.15 if streuung > 0.0 else 1.0):
+			return false
+	var drehung: float = a.drehung
+	if aufkleber_typ.folgt_strich and richtung:
+		drehung = preload("terrain_aufkleber.gd").drehung_nach(treffer.normale, richtung)
+	liste.append_array(PackedFloat32Array([
+		treffer.ort.x, treffer.ort.y, treffer.ort.z, treffer.normale.x, treffer.normale.y, treffer.normale.z,
+		drehung, a.groesse, a.bild, float(treffer.boden), float(treffer.fremd)]))
+	_d.aufkleber[nr] = liste
+	ebenen |= Daten.Ebene.AUFKLEBER
+	wuerfle_aufkleber()
+	return true
+
+
+## Entfernt Aufkleber rund um einen Punkt. Ohne "nur" alle Typen.
+func reisse_ab(ort: Vector3, weite: float, nur: TerrainAufkleberTyp = null) -> void:
+	_behalte_aufkleber(func(p: Vector3) -> bool: return p.distance_to(ort) > weite, nur)
+
+
+func _radiere_aufkleber(ort: Vector2) -> void:
+	_behalte_aufkleber(func(p: Vector3) -> bool: return _entfernung(p.x - ort.x, p.z - ort.y) > radius, null)
+
+
+func _behalte_aufkleber(bleibt: Callable, nur: TerrainAufkleberTyp) -> void:
+	for nr in _d.aufkleber.size():
+		if nur and _d.aufkleber_typen[nr] != nur:
+			continue
+		var liste := _d.aufkleber[nr]
+		var neu := PackedFloat32Array()
+		for i in range(0, liste.size(), Daten.AUFKLEBER_SCHRITT):
+			if bleibt.call(Vector3(liste[i], liste[i + 1], liste[i + 2])):
+				neu.append_array(liste.slice(i, i + Daten.AUFKLEBER_SCHRITT))
+		if neu.size() != liste.size():
+			_d.aufkleber[nr] = neu
+			ebenen |= Daten.Ebene.AUFKLEBER
+
+#endregion
 
 
 ## Malt dichten Bewuchs. "staerke" ist die Dichte, mehrfaches Uebermalen haeuft sich nicht auf.

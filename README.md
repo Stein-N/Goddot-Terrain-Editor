@@ -44,6 +44,8 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
 | Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
 | Sprungkante | Linie ziehen, die Pfeile zeigen die Sprungrichtung. Hinunter ja, hinauf nein | beim Ansetzen: andere Richtung |
+| Aufkleber | Moos, Risse, Laub, Pfützen, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle kleben | entfernen |
+| Tönung | Boden heller, dunkler oder bunt färben | zurück zur normalen Farbe |
 | Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
 | Anschließen | Zwei Karten nahtlos verbinden | |
 | Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
@@ -81,6 +83,19 @@ Einen oder mehrere Typen anklicken und malen, gewählte werden gemischt. **Dicht
 - **Weitere Einstellungen …** öffnet Größe, Farbe, Wind, Sichtweite, Schatten und Standort. Mit *Wo: Unter Wasser* wächst ein Typ nur am Grund.
 
 Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts auf und zählt nicht als hohes Gras. Für Dinge mit Kollision ist **Streuen** da.
+
+## Details: Aufkleber und Tönung
+
+**Aufkleber** haften auf jeder Oberfläche. Unter der Maus siehst du vorab, was geklebt wird. Klicken setzt einen, Ziehen eine Spur. Mit **Streuung** verteilen sie sich zufällig um die Maus.
+
+- **+ Eigene Bilder …** macht aus Bildern mit durchsichtigem Hintergrund einen neuen Typ. Bei jedem Typ lassen sich Bilder ersetzen, ergänzen und entfernen, schon Geklebtes ändert sich mit.
+- **Weitere Einstellungen …** öffnet Farbe, Drehung, nassen Glanz und Sichtweite. *Folgt Strich* dreht die Bilder in Zugrichtung wie bei den Fußspuren.
+- Auf eigene Modelle der Szene, etwa Häuser, klebt es nur, wenn sie eine Kollision haben. Dort kann ein Aufkleber auch auf vorbeilaufenden Figuren erscheinen, auf Gelände, Mauern und Bäumen nicht.
+- Aufkleber auf dem Boden gehen mit, wenn du das Gelände änderst. An Mauern und Bäumen bleiben sie, wo sie sind.
+
+**Tönung** färbt nur den Boden, sein Muster bleibt sichtbar. Sechs Töne sind vorbereitet, jede andere Farbe geht auch. Unter **Form** gibt ein eigenes Bild die Pinselform vor: Helle Stellen färben, dunkle nicht. Gespeichert wird ein Farbwert alle 50 cm, für feine Zeichnungen sind Aufkleber da. Gras und Blumen färbt die Tönung nicht mit.
+
+Eigene Aufkleber liegen in `res://terrain_objekte/aufkleber/`.
 
 ## Wassertiefe
 
@@ -170,6 +185,7 @@ Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserho
 - Keine Höhlen und Überhänge. Dafür eigene Modelle verwenden.
 - Eine Karte ist höchstens 256 × 256 m groß. Größere Welten bestehen aus mehreren angeschlossenen Karten.
 - Karten werden nicht automatisch nachgeladen, wenn der Spieler sich nähert.
+- Aufkleber zeigt nur Forward+ und Mobile, nicht der Compatibility-Renderer. Forward+ stellt ab Werk höchstens 512 Lichter und Aufkleber gleichzeitig dar. Mobile zeigt höchstens acht je Mesh, bei vielen fehlen dort einzelne.
 - Der Compatibility-Renderer zeigt alle Farben heller als Forward+, Foliage wirkt dort dunkler als der Boden.
 
 ## Für Entwickler
@@ -180,9 +196,11 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
+godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber und Tönung
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
 godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
+godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
 godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```

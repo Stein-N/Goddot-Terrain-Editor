@@ -4,6 +4,10 @@ extends "res://tools/beispiel_bauen.gd"
 
 
 func _init() -> void:
+	_baue_alles.call_deferred() # Zum Bekleben muss die Karte im Baum haengen.
+
+
+func _baue_alles() -> void:
 	seed(21)
 	d = TerrainDaten.neu(192)
 	_forme_gelaende()
@@ -12,6 +16,8 @@ func _init() -> void:
 	_setze_pflanzen_und_mauern()
 	_male_bewuchs()
 	_male_zonen()
+	_male_toenung()
+	_klebe_details()
 	_speichere_karte("schau_karte", d)
 	var erste := d
 	d = TerrainDaten.neu(192)
@@ -177,6 +183,81 @@ func _male_zonen() -> void:
 		orte.assign(z[2])
 		for ort in orte:
 			_strich(W.ZONE, z[1], [ort], { zone = load("res://beispiel/zone_%s.tres" % z[0]) })
+
+
+func _male_toenung() -> void:
+	const TON := { trocken = Color(0.72, 0.62, 0.30), dunkel = Color(0.13, 0.20, 0.10), herbst = Color(0.70, 0.40, 0.16), schnee = Color(0.93, 0.96, 1.0), moos = Color(0.28, 0.42, 0.14) }
+	_strich(W.TOENUNG, 16, [Vector2(-50, 56), Vector2(-20, 54), Vector2(10, 52), Vector2(60, 56)], { toenfarbe = TON.trocken, staerke = 0.6 })
+	_strich(W.TOENUNG, 12, [Vector2(2, 8), Vector2(12, 8)], { toenfarbe = TON.herbst, staerke = 0.55 })
+	_strich(W.TOENUNG, 26, [Vector2(-76, -80), Vector2(-66, -76)], { toenfarbe = TON.schnee, staerke = 0.85 })
+	_strich(W.TOENUNG, 14, [Vector2(-40, 26), Vector2(-34, 38)], { toenfarbe = TON.moos, staerke = 0.6 })
+	for i in 24: # Dunkler Saum am Fuss der Stadtmauer.
+		var w := deg_to_rad(186.0 + i * 158.0 / 23.0)
+		if absf(w - deg_to_rad(270.0)) > 0.12:
+			_strich(W.TOENUNG, 5, [Vector2(24, -18) + Vector2.from_angle(w) * 30.0], { toenfarbe = TON.dunkel, staerke = 0.5 })
+
+
+func _klebe_details() -> void:
+	var t := TerrainWelt.new()
+	t.merke_treffbar = true
+	t.daten = d
+	root.add_child(t)
+	# Moos und Risse an der Innenseite der Stadtmauer, Schmutz an der Ziegelmauer.
+	for i in 46:
+		var w := deg_to_rad(randf_range(188.0, 342.0))
+		if absf(w - deg_to_rad(270.0)) < 0.14:
+			continue
+		var aus := Vector3(cos(w), 0, sin(w))
+		var hoch := randf_range(0.2, 1.1) if i % 3 else randf_range(1.2, 2.6)
+		_klebe(t, "1_moos" if i % 3 else "2_risse", randf_range(0.8, 1.6), Vector3(24, hoch, -18) + aus * 24.0, aus)
+	for i in 9:
+		_klebe(t, "4_schmutz", randf_range(0.7, 1.2), Vector3(16, randf_range(0.2, 0.7), -30.5 + i * 0.9), Vector3.LEFT)
+	_klebe(t, "2_risse", 1.3, Vector3(16, 0.9, -27.5), Vector3.LEFT)
+	# Moos an der Klippe neben dem Wasserfall.
+	for i in 22:
+		_klebe(t, "1_moos", randf_range(1.4, 2.8), Vector3(randf_range(-72, -46), randf_range(0.6, 4.4), -28), Vector3.FORWARD)
+	# Laub unter der Obstwiese, Pfuetzen auf der Strasse, Spuren am Strand.
+	for i in 60:
+		_klebe(t, "3_laub", randf_range(0.9, 1.6), Vector3(randf_range(-5, 17), 1.2, randf_range(2, 13)), Vector3.DOWN)
+	for ort: Vector2 in [Vector2(25, 0), Vector2(29, 6), Vector2(23, -12), Vector2(28.5, 14), Vector2(31, -14), Vector2(27, 30)]:
+		_klebe(t, "5_pfuetze", randf_range(1.6, 2.6), Vector3(ort.x, 6, ort.y), Vector3.DOWN)
+	var pfad := Pinsel.verteile(_rund([Vector2(38, 52), Vector2(46, 55), Vector2(56, 54), Vector2(68, 56)]), 0.95)
+	for i in range(1, pfad.size()):
+		var weg := pfad[i] - pfad[i - 1]
+		_klebe(t, "6_fussspuren", 0.95, Vector3(pfad[i].x, 6, pfad[i].y), Vector3.DOWN, Vector3(weg.x, 0, weg.y))
+	# Eigenes Bild: Wegweiser-Pfeile auf der Ziegelmauer.
+	var pfeil := TerrainAufkleberTyp.new()
+	pfeil.name = "Pfeil (eigenes Bild)"
+	pfeil.bilder = [_speichere_textur("pfeil", _male_pfeil())] as Array[Texture2D]
+	pfeil.zufaellig_drehen = false
+	ResourceSaver.save(pfeil, "res://beispiel/aufkleber_pfeil.tres")
+	_klebe(t, "res://beispiel/aufkleber_pfeil.tres", 0.9, Vector3(14.5, 0.85, -25), Vector3.FORWARD)
+	_klebe(t, "res://beispiel/aufkleber_pfeil.tres", 2.4, Vector3(24, 6, -8), Vector3.DOWN)
+	root.remove_child(t)
+	t.free()
+
+
+func _klebe(t: TerrainWelt, typ: String, groesse: float, start: Vector3, richtung: Vector3, weg := Vector3.ZERO) -> void:
+	var p := _neu(W.AUFKLEBER, groesse)
+	p.aufkleber_typ = load(typ if typ.begins_with("res://") else "res://addons/terrain_editor/aufkleber/%s.tres" % typ)
+	p.beginne(d, Vector2.ZERO)
+	p.wuerfle_aufkleber()
+	p.naechster_aufkleber.groesse = groesse
+	p.klebe(t._aufkleber.taste_ab(start, richtung, 40.0), weg)
+	p.beende()
+
+
+func _male_pfeil() -> Image:
+	var bild := Image.create_empty(128, 128, false, Image.FORMAT_RGBA8)
+	for y in 128:
+		for x in 128:
+			var p := Vector2(absf(x - 64.0), y)
+			var spitze := p.y > 14 and p.y < 64 and p.x < (p.y - 14) * 0.95
+			var schaft := p.y >= 60 and p.y < 114 and p.x < 16
+			var abrieb := fmod(absf(sin(x * 12.9 + y * 78.2) * 43758.5), 1.0)
+			if spitze or schaft:
+				bild.set_pixel(x, y, Color(0.95, 0.93, 0.85, 0.92 if abrieb > 0.12 else 0.35))
+	return bild
 
 
 ## Zweite Karte im Osten: erst nahtlos anschliessen, dann weiterbauen.
