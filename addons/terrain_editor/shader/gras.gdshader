@@ -5,6 +5,7 @@ render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled, world_vertex
 uniform vec3 farbe : source_color = vec3(0.20, 0.50, 0.16);
 uniform float wind = 0.09;
 uniform vec3 spieler = vec3(0.0, -10000.0, 0.0); // Weltposition
+uniform float sichtweite = 80.0; // Bis dahin schrumpft es weich weg.
 
 varying float spitze;
 varying float ton;
@@ -21,6 +22,8 @@ void vertex() {
 	float naehe = (1.0 - smoothstep(0.25, 0.95, length(weg.xz))) * step(abs(fuss.y - spieler.y), 1.5);
 	welt.xz += normalize(weg.xz + vec2(0.0001)) * naehe * 0.4 * biegung;
 	welt.y -= naehe * 0.3 * biegung;
+	float weit = distance(fuss, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) / sichtweite;
+	welt = mix(fuss, welt, 1.0 - smoothstep(0.65 + 0.15 * ton, 0.85 + 0.15 * ton, weit));
 	VERTEX = welt;
 	NORMAL = vec3(0.0, 1.0, 0.0); // Wie der Boden beleuchten, sonst wirkt die Flaeche fleckig.
 }

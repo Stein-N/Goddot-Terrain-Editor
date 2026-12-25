@@ -8,6 +8,8 @@ const HOLZ := Color(0.50, 0.34, 0.24)
 const WEISS := Color(0.93, 0.92, 0.88)
 
 var _st: SurfaceTool
+var _stufen := {} ## Eigene LOD-Stufen: Abweichung in Metern -> Felder.
+var _steine: Array[Array] = [] ## Alle Steine einer Mauer: [Mitte, Masse, Farbe].
 var _rauschen := FastNoiseLite.new()
 var _material := StandardMaterial3D.new()
 
@@ -31,6 +33,11 @@ func _init() -> void:
 		_quader(Vector3(x, 1.02, 0), Vector3(0.19, 0.06, 0.19), WEISS)
 	for y: float in [0.38, 0.74]:
 		_quader(Vector3(0, y, 0), Vector3(2.0, 0.13, 0.07), WEISS.darkened(0.04))
+	_stufe(0.03, func() -> void:
+		for x: float in [-0.7, 0.7]:
+			_quader(Vector3(x, 0.525, 0), Vector3(0.15, 1.05, 0.15), WEISS, [0, 2])
+		for y: float in [0.38, 0.74]:
+			_quader(Vector3(0, y, 0), Vector3(2.0, 0.13, 0.07), WEISS.darkened(0.04), [1, 2]))
 	var zaun := _speichere("zaun", _box_form(Vector3(2.0, 1.05, 0.16)), Vector3(0, 0.525, 0))
 
 	var laub: Array[PackedScene] = []
@@ -67,6 +74,11 @@ func _init() -> void:
 	for z: float in [-0.78, 0.78]:
 		_quader(Vector3(0, -0.07, z), Vector3(1.0, 0.12, 0.14), HOLZ)
 		_quader(Vector3(0, -0.55, z), Vector3(0.12, 1.2, 0.12), HOLZ)
+	_stufe(0.06, func() -> void:
+		_quader(Vector3(0, 0.02, 0), Vector3(1.0, 0.08, 1.9), HOLZ.lightened(0.28))
+		for z: float in [-0.78, 0.78]:
+			_quader(Vector3(0, -0.07, z), Vector3(1.0, 0.12, 0.14), HOLZ, [2])
+			_quader(Vector3(0, -0.55, z), Vector3(0.12, 1.2, 0.12), HOLZ, [0, 2]))
 	var steg := _speichere("steg", _box_form(Vector3(1.0, 0.2, 1.9)), Vector3(0, -0.04, 0))
 
 	var blumen: Array[PackedScene] = []
@@ -75,6 +87,10 @@ func _init() -> void:
 		for i in 3:
 			var w := i * TAU / 3.0 + v
 			_blume(Vector3(cos(w) * 0.17, 0, sin(w) * 0.17), 0.27 + i * 0.06, [Color(0.95, 0.45, 0.55), Color(0.97, 0.93, 0.85), Color(0.62, 0.48, 0.92)][v])
+		_stufe(0.03, func() -> void:
+			for i in 3:
+				var w := i * TAU / 3.0 + v
+				_blume_fern(Vector3(cos(w) * 0.17, 0, sin(w) * 0.17), 0.27 + i * 0.06, [Color(0.95, 0.45, 0.55), Color(0.97, 0.93, 0.85), Color(0.62, 0.48, 0.92)][v]))
 		blumen.append(_speichere("blume_%d" % (v + 1), null, Vector3.ZERO))
 	var steine: Array[PackedScene] = []
 	for v in 2:
@@ -102,11 +118,45 @@ func _init() -> void:
 func _beginne() -> void:
 	_st = SurfaceTool.new()
 	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_stufen.clear()
+	_steine.clear()
+
+
+## Baut eine einfachere Fassung fuer die Ferne. Aus eckigen Modellen macht die Automatik von Godot nichts Brauchbares.
+## Sie gilt, sobald die Abweichung auf dem Bildschirm kleiner als ein Pixel ist.
+func _stufe(abweichung: float, baue: Callable) -> void:
+	var haupt := _st
+	_st = SurfaceTool.new()
+	_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	baue.call()
+	_st.index()
+	_stufen[abweichung] = _st.commit_to_arrays()
+	_st = haupt
+
+
+## Haengt die Punkte der Stufen hinten an. Nur deren eigene Eckennummern benutzen sie.
+func _mit_stufen() -> ArrayMesh:
+	if _stufen.is_empty():
+		return _st.commit()
+	var felder := _st.commit_to_arrays()
+	var lods := {}
+	for abweichung: float in _stufen:
+		var stufe: Array = _stufen[abweichung]
+		var ab: int = felder[Mesh.ARRAY_VERTEX].size()
+		var ecken := PackedInt32Array()
+		for e: int in stufe[Mesh.ARRAY_INDEX]:
+			ecken.append(ab + e)
+		lods[abweichung] = ecken
+		for was: int in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_COLOR]:
+			felder[was] += stufe[was]
+	var aus := ArrayMesh.new()
+	aus.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], lods)
+	return aus
 
 
 func _speichere(name_: String, form: Shape3D, mitte: Vector3) -> PackedScene:
 	_st.index()
-	var mesh := _st.commit()
+	var mesh := _mit_stufen()
 	mesh.surface_set_material(0, _material)
 	ResourceSaver.save(mesh, ZIEL + name_ + ".res", ResourceSaver.FLAG_COMPRESS)
 	mesh = load(ZIEL + name_ + ".res")
@@ -179,8 +229,8 @@ func _flaeche(a: Vector3, b: Vector3, c: Vector3, n: Array, f: Array) -> void:
 	_punkt(c, n[2], f[2])
 
 
-func _quader(mitte: Vector3, mass: Vector3, farbe: Color) -> void:
-	for achse in 3:
+func _quader(mitte: Vector3, mass: Vector3, farbe: Color, achsen: Array = [0, 1, 2]) -> void:
+	for achse: int in achsen:
 		for s: float in [-1.0, 1.0]:
 			var n := Vector3.ZERO
 			n[achse] = s
@@ -251,7 +301,28 @@ func _steinreihe(fugen: Array[float], y: float, hoch: float, dick: float, farbe:
 		# Jeder Stein bekommt einen eigenen Ton, mal waermer, mal kuehler.
 		var ton := farbe.lightened(zufall.randf() * 0.16).darkened(zufall.randf() * 0.20)
 		ton = ton.lerp([Color(0.62, 0.50, 0.38), Color(0.52, 0.52, 0.54)][zufall.randi() % 2], zufall.randf() * 0.22)
-		_quader(Vector3((von + bis) * 0.5, y + hoch * 0.5, 0), Vector3(bis - von, hoch - fuge, tief), ton)
+		_steine.append([Vector3((von + bis) * 0.5, y + hoch * 0.5, 0), Vector3(bis - von, hoch - fuge, tief), ton])
+		_quader(_steine[-1][0], _steine[-1][1], ton)
+
+
+## Mittlere Farbe einer Mauer von vorn, zwischen zwei Hoehen. Zwischen den Steinen sieht man die Fugen.
+func _mischton(von: float, bis: float, fugen: Color) -> Color:
+	var summe := Color(0, 0, 0)
+	var rest := bis - von
+	for s in _steine:
+		if s[0].y > von and s[0].y < bis:
+			var gross: float = s[1].x * s[1].y
+			summe += (s[2] as Color).srgb_to_linear() * gross
+			rest -= gross
+	summe += fugen.srgb_to_linear() * maxf(rest, 0.0)
+	return Color(summe.r / (bis - von), summe.g / (bis - von), summe.b / (bis - von)).linear_to_srgb()
+
+
+## Nur Vorder- und Rueckseite der Steine bis zu dieser Hoehe, die schmalen Seiten in den Fugen fallen weg.
+func _steinfronten(bis: float) -> void:
+	for s in _steine:
+		if s[0].y < bis:
+			_quader(s[0], s[1], s[2], [2])
 
 
 func _steinmauer(saat: int) -> PackedScene:
@@ -267,6 +338,10 @@ func _steinmauer(saat: int) -> PackedScene:
 		_steinreihe(fugen, y, hoch, 0.42, Color(0.72, 0.65, 0.53), zufall, 0.035)
 		y += hoch
 	_steinreihe([zufall.randf_range(-0.1, 0.1)], y, 0.13, 0.52, Color(0.83, 0.77, 0.64), zufall, 0.02)
+	var oben: float = _steine[-1][0].y
+	_stufe(0.1, func() -> void:
+		_quader(Vector3(0, (y - 0.15) * 0.5, 0), Vector3(1.0, y + 0.15, 0.42), _mischton(-0.15, y, Color(0.45, 0.38, 0.29)))
+		_quader(Vector3(0, oben, 0), Vector3(1.0, 0.112, 0.52), _mischton(y, y + 0.13, Color(0.45, 0.38, 0.29))))
 	return _speichere("mauer_stein_%d" % saat, _box_form(Vector3(1.0, 1.05, 0.46)), Vector3(0, 0.375, 0))
 
 
@@ -281,6 +356,15 @@ func _ziegelmauer() -> PackedScene:
 		fugen.assign([-0.25, 0.0, 0.25] if i % 2 == 0 else [-0.375, -0.125, 0.125, 0.375])
 		_steinreihe(fugen, -0.15 + i * 0.118, 0.118, 0.28, ziegel, zufall, 0.004, 0.016)
 	_steinreihe([0.0], 1.50, 0.09, 0.40, Color(0.80, 0.74, 0.61), zufall, 0.0)
+	var fuge := Color(0.60, 0.52, 0.44)
+	var sims := func() -> void: _quader(Vector3(0, 1.545, 0), Vector3(1.0, 0.074, 0.40), _mischton(1.50, 1.59, fuge))
+	_stufe(0.02, func() -> void:
+		_quader(Vector3(0, 0.70, 0), Vector3(1.0, 1.7, 0.25), fuge)
+		_steinfronten(1.50)
+		sims.call())
+	_stufe(0.08, func() -> void:
+		_quader(Vector3(0, 0.6775, 0), Vector3(1.0, 1.655, 0.28), _mischton(-0.15, 1.502, fuge))
+		sims.call())
 	return _speichere("mauer_ziegel", _box_form(Vector3(1.0, 1.75, 0.32)), Vector3(0, 0.72, 0))
 
 
@@ -297,6 +381,18 @@ func _stadtmauer() -> PackedScene:
 	_steinreihe([], 3.03, 0.16, 0.98, stein.lightened(0.10), zufall, 0.0)
 	_quader(Vector3(0, 3.47, 0), Vector3(0.56, 0.56, 0.80), stein)
 	_quader(Vector3(0, 3.78, 0), Vector3(0.64, 0.08, 0.90), stein.lightened(0.12))
+	var kopf := func() -> void:
+		_quader(Vector3(0, 3.11, 0), Vector3(1.0, 0.13, 0.98), _steine[-1][2])
+	_stufe(0.03, func() -> void:
+		_quader(Vector3(0, 1.35, 0), Vector3(1.0, 3.5, 0.72), stein.darkened(0.45))
+		_steinfronten(3.0)
+		kopf.call()
+		_quader(Vector3(0, 3.47, 0), Vector3(0.56, 0.56, 0.80), stein, [0, 2])
+		_quader(Vector3(0, 3.78, 0), Vector3(0.64, 0.08, 0.90), stein.lightened(0.12)))
+	_stufe(0.15, func() -> void:
+		_quader(Vector3(0, 1.33, 0), Vector3(1.0, 3.46, 0.80), _mischton(-0.4, 3.03, stein.darkened(0.45)))
+		kopf.call()
+		_quader(Vector3(0, 3.505, 0), Vector3(0.58, 0.63, 0.82), stein))
 	return _speichere("mauer_stadt", _box_form(Vector3(1.0, 4.1, 0.84)), Vector3(0, 1.65, 0))
 
 
@@ -385,6 +481,20 @@ func _blume(fuss: Vector3, hoehe: float, farbe: Color) -> void:
 		var a := Vector3(cos(i * TAU / 5.0), 0.3, sin(i * TAU / 5.0)) * 0.034
 		var b := Vector3(cos((i + 1) * TAU / 5.0), 0.3, sin((i + 1) * TAU / 5.0)) * 0.034
 		_flaeche(kopf + a, kopf + b, kopf + Vector3.UP * 0.03, [Vector3.UP, Vector3.UP, Vector3.UP], [gelb, gelb, gelb])
+
+
+## Stiel und Bluete als je eine Flaeche von beiden Seiten.
+func _blume_fern(fuss: Vector3, hoehe: float, farbe: Color) -> void:
+	var gruen := Color(0.30, 0.52, 0.20)
+	var kopf := fuss + Vector3(fuss.x * 0.25, hoehe, fuss.z * 0.25)
+	var up := [Vector3.UP, Vector3.UP, Vector3.UP]
+	var bunt := farbe.darkened(0.05)
+	for s: float in [1.0, -1.0]:
+		var q := Vector3(0.010, 0, 0.007) * s
+		_flaeche(fuss - q, kopf, fuss + q, up, [gruen, gruen, gruen])
+		var ecke := func(k: int) -> Vector3: return kopf + Vector3(cos(k * TAU / 5.0 * s), 0.25, sin(k * TAU / 5.0 * s)) * 0.115 # Gleiche Flaeche wie die fuenf Blaetter.
+		for k: int in [1, 2, 3]:
+			_flaeche(ecke.call(0), ecke.call(k), ecke.call(k + 1), up, [bunt, bunt, bunt])
 
 
 func _stein(mitte: Vector3, radius: float, saat: int) -> void:

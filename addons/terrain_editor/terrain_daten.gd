@@ -7,13 +7,12 @@ extends Resource
 ## Alle Positionen sind lokale Koordinaten des Terrain-Nodes, dessen Ursprung in der Kartenmitte liegt.
 
 enum Boden { WIESE, ERDE, SAND, FELS, WALDBODEN, PFLASTER, ASPHALT, KIES }
-enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, ALLES = 1023 }
+enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, ALLES = 2047 }
 enum Wasserart { FLUSS, SEE, MEER }
 enum Seite { NORD, OST, SUED, WEST }
 
 const BODEN_NAMEN: Array[StringName] = [&"Wiese", &"Erde", &"Sand", &"Fels", &"Waldboden", &"Pflaster", &"Asphalt", &"Kies"]
 const ZELLE := 0.5 ## Abstand der Hoehenpunkte in Metern.
-const BLOCK := 32 ## Kantenlaenge eines Blocks in Metern.
 const GROESSEN: Array[int] = [64, 128, 192, 256]
 const KEIN_WASSER := -10000.0
 const SCHRITT := 6 ## Werte je Objekt: x, z, Drehung, Skala, Laenge in m (nur Ketten), Zufallszahl fuer die Variante.
@@ -48,6 +47,8 @@ const AUFKLEBER_SCHRITT := 11
 @export_storage var kanten := PackedFloat32Array()
 ## Wasserfaelle als Strecken x1, z1, x2, z2 quer zum Fluss. Das Wasser faellt nach rechts.
 @export_storage var faelle := PackedFloat32Array()
+## Fluesse, Strassen und Sprungkanten in der Reihenfolge, in der sie gezogen wurden. Nur zum Bearbeiten, siehe terrain_linien.gd.
+@export_storage var linien: Array[TerrainLinie] = []
 ## Farbtoenung des Bodens, RGBA mit vormultiplizierter Deckkraft. Leer, solange nichts getoent ist.
 @export_storage var toenung := PackedByteArray()
 @export_storage var aufkleber_typen: Array[TerrainAufkleberTyp] = []
@@ -364,6 +365,8 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 		z.foliage = felder
 	if ebenen & Ebene.KANTEN:
 		z.kanten = kanten.duplicate()
+	if ebenen & Ebene.LINIEN:
+		z.linien = linien.duplicate()
 	if ebenen & Ebene.ZONEN:
 		z.zonen = PackedByteArray() if zonen.is_empty() else _schneide_z(zonen, bereich)
 		z.zonen_typen = zonen_typen.duplicate()
@@ -455,6 +458,8 @@ func schreibe(z: Dictionary) -> void:
 				_setze_z(foliage[k], felder[k], bereich)
 	if z.has("kanten"):
 		kanten = (z.kanten as PackedFloat32Array).duplicate()
+	if z.has("linien"):
+		linien = (z.linien as Array[TerrainLinie]).duplicate()
 	geaendert = true
 
 

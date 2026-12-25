@@ -5,6 +5,7 @@ extends PanelContainer
 signal werkzeug_gewechselt
 signal einstellung_geaendert
 signal groesse_gewuenscht(meter: int)
+signal raster_gewuenscht(meter: int)
 signal kopie_gewuenscht
 signal boden_gewuenscht(boden: int, was: StringName, wert: Variant)
 signal eigener_boden_gewuenscht(typ: TerrainBodenTyp, boden: int) ## typ null entfernt den Boden.
@@ -12,6 +13,8 @@ signal zone_gewuenscht(zone: TerrainSpawnZone, was: StringName, wert: Variant)
 signal zone_weg_gewuenscht(zone: TerrainSpawnZone)
 signal foliage_gewuenscht(typ: TerrainFoliageTyp, was: StringName, wert: Variant)
 signal aufkleber_gewuenscht(typ: TerrainAufkleberTyp, was: StringName, wert: Variant)
+signal linie_gewuenscht(einstellungen: Dictionary) ## Fuer die markierte Linie.
+signal linie_weg_gewuenscht
 signal anschluss_gewuenscht(seite: int, datei: String, uebergang: float) ## Ohne Datei zaehlt der Nachbar in der Szene.
 signal neue_karte_gewuenscht(seite: int, uebergang: float)
 signal modelle_gewuenscht(typ: TerrainObjektTyp, szenen: Array[PackedScene])
@@ -46,10 +49,11 @@ const INFO := {
 	W.TOENUNG: ["Tönung", "toenung", "Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.\nUmschalt: zurück zur normalen Farbe.", 8, 50],
 	W.STREUEN: ["Streuen", "streuen", "Verteilt einzelne größere Dinge wie Steine und Büsche locker auf der Fläche. Mehrere auswählen mischt sie.\nUmschalt: gewählte entfernen.", 8, 50],
 	W.ZONE: ["Spawn-Zone", "zone", "Male, wo Monster sichtbar umherlaufen. Im Spiel ist die Zone unsichtbar.\nUmschalt: entfernen.", 12, 0],
+	W.LINIE: ["Linie ändern", "linie", "Fluss, Straße oder Sprungkante anklicken und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt.\nEntf: Punkt löschen, ohne Punkt die ganze Linie.", 0, 0],
 	W.ANSCHLUSS: ["Anschließen", "anschluss", "Verbindet zwei Karten nahtlos. Höhen, Wege und Wasser werden am Rand angeglichen.", 0, 0],
 }
 const GRUPPEN := {
-	"": [W.AUSWAHL, W.RADIERER],
+	"": [W.AUSWAHL, W.RADIERER, W.LINIE],
 	"Gelände": [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.RAMPE],
 	"Boden": [W.BODEN, W.STRASSE],
 	"Wasser": [W.FLUSS, W.SEE, W.MEER],
@@ -71,6 +75,10 @@ var belag := 1
 var stufe := 2.0
 var eckig := false
 var zonen_radieren := false
+var linie: TerrainLinie ## Die markierte Linie beim Werkzeug "Linie aendern".
+var linien_zahl := 0
+var _linie_neu := {} ## Geaenderte Einstellungen, die noch nicht angewendet sind.
+var _linie_uhr: Timer
 var strasse_ebnen := true
 var auch_boden := false
 ## Tiefe je Wasserart: Modus, fester Wert, Bereich und Schwankung in Prozent.
@@ -115,6 +123,7 @@ var _dialog: EditorFileDialog
 var _nach_wahl: Callable ## Bekommt die im Dialog gewaehlten Dateien.
 var _terrain: TerrainWelt
 var _karte: OptionButton
+var _raster: OptionButton
 var _kopie: Button
 var _update: Aktualisierung
 
@@ -176,6 +185,12 @@ func _ready() -> void:
 	_karte.item_selected.connect(func(i: int) -> void: groesse_gewuenscht.emit(_karte.get_item_id(i)))
 	_karte.tooltip_text = "Beim Verkleinern fällt der Rand weg. Rückgängig holt ihn zurück."
 	spalte.add_child(_zeile("Karte", _karte))
+	_raster = OptionButton.new()
+	for g in TerrainWelt.RASTER:
+		_raster.add_item("%d × %d m" % [g, g], g)
+	_raster.item_selected.connect(func(i: int) -> void: raster_gewuenscht.emit(_raster.get_item_id(i)))
+	_raster.tooltip_text = "Aus so großen Stücken ist das Terrain gebaut. Kleinere lassen sich im Spiel genauer ausblenden, brauchen aber mehr Zeichenaufrufe.\nDie Karte selbst ändert sich nicht."
+	spalte.add_child(_zeile("Raster", _raster))
 	_kopie = Button.new()
 	_kopie.text = "Eigene Kopie anlegen"
 	_kopie.tooltip_text = "Diese Karte wird auch in einer anderen Szene benutzt. Die Kopie trennt beide."
@@ -205,10 +220,19 @@ func _ready() -> void:
 
 
 func zeige_terrain(terrain: TerrainWelt) -> void:
+	if is_instance_valid(_terrain) and _terrain.raster_geaendert.is_connected(_zeige_raster):
+		_terrain.raster_geaendert.disconnect(_zeige_raster)
 	_terrain = terrain
+	_terrain.raster_geaendert.connect(_zeige_raster)
 	_karte.select(_karte.get_item_index(terrain.daten.groesse))
+	_zeige_raster()
 	_kopie.visible = terrain.ist_geteilt()
 	_zeige_optionen()
+
+
+## Auch der Inspektor und Rueckgaengig koennen die Rastergroesse aendern.
+func _zeige_raster() -> void:
+	_raster.select(_raster.get_item_index(_terrain.raster_groesse))
 
 
 ## Baut die Optionen neu auf, sobald der gerade gedrueckte Knopf fertig ist.
@@ -648,6 +672,8 @@ func _zeige_optionen() -> void:
 			_zeige_zonen()
 		W.ANSCHLUSS:
 			_zeige_anschluss()
+		W.LINIE:
+			_zeige_linie()
 	if groessen[werkzeug] > 0.0 and werkzeug != W.AUFKLEBER:
 		_regler_groesse = _regler("Breite" if Pinsel.ist_linie(werkzeug) else "Größe", 1.0, 60.0 if werkzeug == W.MEER else 40.0, 0.5, groessen[werkzeug], "m", func(w: float) -> void:
 			groessen[werkzeug] = w
@@ -1301,6 +1327,8 @@ func _zeige_zonen() -> void:
 	_optionen.add_child(dazu)
 	_regler("Anzahl", 1, 40, 1, zone.hoechstens, "", func(w: float) -> void: zone_gewuenscht.emit(gemeint, &"hoechstens", int(w))).tooltip_text = "So viele sind höchstens gleichzeitig rund um den Spieler da."
 	_regler("Nachschub", 0, 120, 1, zone.nachschub, "s", func(w: float) -> void: zone_gewuenscht.emit(gemeint, &"nachschub", w)).tooltip_text = "Wartezeit, bis für ein besiegtes oder vom Spiel entferntes Monster ein neues kommt."
+	_haken("Von Anfang an gefüllt", "Beim Spielstart steht die volle Anzahl schon über die ganze Zone verteilt da, auch direkt vor der Figur.\nDie Monster bleiben, egal wie weit sie weg ist. Für besiegte kommt weiter Nachschub, aber nicht vor ihren Augen.", zone.von_anfang_an,
+			func(w: bool) -> void: zone_gewuenscht.emit(gemeint, &"von_anfang_an", w))
 	var mehr := Button.new()
 	mehr.text = "Weitere Einstellungen …"
 	mehr.tooltip_text = "Farbe, Entfernungen, Gruppengröße und Platzbedarf im Inspektor ändern."
@@ -1386,6 +1414,66 @@ func _erstelle_zone(pfade: PackedStringArray) -> void:
 		zone = load(ziel)
 		zonen_radieren = false
 		lade_typen()
+
+#endregion
+
+#region Linien
+
+func _zeige_linie() -> void:
+	_linie_neu = {}
+	var text := Label.new()
+	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	if linie == null:
+		text.text = "Klick eine der farbigen Linien an." if linien_zahl else "Auf dieser Karte gibt es noch keine. Nur Linien, die ab jetzt gezogen werden, lassen sich nachträglich ändern."
+		_optionen.add_child(text)
+		return
+	var e := linie.einstellungen
+	_optionen.add_child(_ueberschrift(["Fluss", "Straße", "Sprungkante"][linie.art]))
+	if linie.art != TerrainLinie.Art.KANTE:
+		_regler("Breite", 1.0, 40.0, 0.5, linie.radius() * 2.0, "m", func(w: float) -> void: _aendere_linie(&"radius", w * 0.5), true)
+	match linie.art:
+		TerrainLinie.Art.FLUSS:
+			var hoechstens: float = Pinsel.MAX_TIEFE[TerrainDaten.Wasserart.FLUSS]
+			if e[&"tiefe_modus"] == Pinsel.Tiefe.VON_BIS:
+				_regler("Von", Pinsel.MIN_TIEFE, hoechstens, 0.5, e[&"tiefe_von"], "m", func(w: float) -> void: _aendere_linie(&"tiefe_von", w))
+				_regler("Bis", Pinsel.MIN_TIEFE, hoechstens, 0.5, e[&"tiefe_bis"], "m", func(w: float) -> void: _aendere_linie(&"tiefe_bis", w))
+			else:
+				_regler("Tiefe", Pinsel.MIN_TIEFE, hoechstens, 0.5, e[&"tiefe"], "m", func(w: float) -> void: _aendere_linie(&"tiefe", w))
+			_regler("Strömung", 0.0, 4.0, 0.1, e[&"stroemung"], "m/s", func(w: float) -> void: _aendere_linie(&"stroemung", w))
+			_haken("Ufer bleibt begehbar", "An: flacher als 45°. Aus: steiles Ufer, auch schmal sehr tief.", e[&"ufer_begehbar"], func(w: bool) -> void: _aendere_linie(&"ufer_begehbar", w))
+			_haken("Sandufer", "Ein Streifen Sand rund um das Wasser.", e[&"sandufer"], func(w: bool) -> void: _aendere_linie(&"sandufer", w))
+		TerrainLinie.Art.STRASSE:
+			var namen := BELAEGE.duplicate()
+			namen.merge(_eigene_boeden())
+			_boden_wahl(namen, e[&"boden"], func(i: int) -> void: _aendere_linie(&"boden", i))
+			_haken("Boden darunter ebnen", "Glättet den Boden unter der Straße.", e[&"strasse_ebnen"], func(w: bool) -> void: _aendere_linie(&"strasse_ebnen", w))
+		TerrainLinie.Art.KANTE:
+			_regler("Höhe", 0.5, 2.0, 0.1, e[&"kanten_hoehe"], "m", func(w: float) -> void: _aendere_linie(&"kanten_hoehe", w))
+			var drehen := Button.new()
+			drehen.text = "Richtung umdrehen"
+			drehen.pressed.connect(func() -> void: _aendere_linie(&"umkehren", not linie.einstellungen[&"umkehren"]))
+			_optionen.add_child(drehen)
+	var weg := Button.new()
+	weg.text = "Linie löschen"
+	weg.icon = get_theme_icon(&"Remove", &"EditorIcons")
+	weg.tooltip_text = "Der Boden darunter wird wieder, wie er vorher war."
+	weg.pressed.connect(func() -> void: linie_weg_gewuenscht.emit())
+	_optionen.add_child(weg)
+
+
+## Sammelt kurz, damit nicht jeder Zwischenwert eines Reglers den ganzen Fluss neu zeichnet.
+func _aendere_linie(was: StringName, wert: Variant) -> void:
+	_linie_neu[was] = wert
+	if _linie_uhr == null:
+		_linie_uhr = Timer.new()
+		_linie_uhr.one_shot = true
+		_linie_uhr.timeout.connect(func() -> void:
+			var neu := _linie_neu
+			_linie_neu = {}
+			if neu and linie:
+				linie_gewuenscht.emit(neu))
+		add_child(_linie_uhr)
+	_linie_uhr.start(0.35)
 
 #endregion
 

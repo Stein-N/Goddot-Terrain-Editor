@@ -2,6 +2,8 @@ shader_type spatial;
 // Felsbrocken am Wasserfall: Farbe des Felsbodens, je Stein ein eigener Ton, unten nass, oben etwas Moos.
 // INSTANCE_CUSTOM: Hoehe des Beckens, Hoehe der Kante, Ton, Moos.
 
+#include "blende.gdshaderinc"
+
 uniform vec3 farbe : source_color = vec3(0.54, 0.50, 0.45);
 uniform vec3 moos : source_color = vec3(0.47, 0.70, 0.30);
 uniform sampler2D rauschen : filter_linear_mipmap, repeat_enable;
@@ -17,6 +19,9 @@ void vertex() {
 }
 
 void fragment() {
+	if (blende_verdeckt(length(VERTEX), FRAGCOORD.xy)) {
+		discard;
+	}
 	vec3 n = normalize(oben);
 	vec3 s = pow(abs(n), vec3(4.0));
 	s /= s.x + s.y + s.z;

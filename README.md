@@ -48,6 +48,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Tönung | Boden heller, dunkler oder bunt färben | zurück zur normalen Farbe |
 | Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
 | Anschließen | Zwei Karten nahtlos verbinden | |
+| Linie ändern | Flüsse, Straßen und Sprungkanten nachträglich verschieben, umstellen oder löschen | |
 | Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
 
 - **Strg + Mausrad** ändert die Pinselgröße.
@@ -56,6 +57,16 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
 - Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Linien nachträglich ändern
+
+Mit **Linie ändern** zeigt die 3D-Ansicht alle Flüsse, Straßen und Sprungkanten als farbige Linien:
+
+- **Anklicken** markiert eine Linie. Links stehen dann ihre Einstellungen, zum Beispiel Breite, Tiefe, Belag oder Höhe.
+- **Punkt ziehen** verschiebt sie. **Auf der Linie ziehen** setzt einen neuen Punkt.
+- **Entf** löscht den markierten Punkt, ohne markierten Punkt die ganze Linie. **Esc** hebt die Markierung auf.
+
+Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Das geht mit allen Linien, die mit dieser Version gezogen wurden, ältere kennt die Karte nur als fertigen Boden.
 
 ## Eigene Modelle
 
@@ -160,7 +171,11 @@ Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und l�
 
 Die Mülltonne neben dem Namen löscht eine Zone samt allem, was in der offenen Szene damit gemalt ist. **Strg + Z** holt sie zurück. Benutzt eine andere Karte sie noch, bleibt sie in der Liste, und ein Hinweis nennt die Datei.
 
-Im Spiel erscheinen die Monster rund um die Figur, außerhalb des Blickfelds oder in einiger Entfernung. Läuft sie weit weg, verschwinden sie wieder. Für besiegte oder vom Spiel entfernte kommt nach einer Weile Nachschub. **Anzahl** und **Nachschub** stehen in der Werkzeugleiste, Entfernungen, Gruppen und Platzbedarf unter **Weitere Einstellungen …**.
+Im Spiel erscheinen die Monster rund um die Figur, außerhalb des Blickfelds oder in einiger Entfernung. Läuft sie weit weg, verschwinden sie wieder. Für besiegte oder vom Spiel entfernte kommt nach einer Weile Nachschub.
+
+Mit **Von Anfang an gefüllt** steht beim Spielstart schon die volle Anzahl über die ganze Zone verteilt da, auch direkt vor der Figur. Diese Monster bleiben, egal wie weit die Figur weg ist. Die Anzahl gilt dann für die ganze Zone.
+
+**Anzahl** und **Nachschub** stehen in der Werkzeugleiste, Entfernungen, Gruppen und Platzbedarf unter **Weitere Einstellungen …**.
 
 Die Zone setzt nur die Szenen, ihr Verhalten bringen die Monster selbst mit. Ihr Ort steht schon vor `_ready()` fest, sie können ihn also als Mitte ihres Reviers nehmen. Als Spieler gilt der im Inspektor zugewiesene Node, sonst der erste in der Gruppe `spieler`.
 
@@ -186,9 +201,35 @@ Angeglichen wird immer nur der Rand der gerade gewählten Karte. Malst du späte
 
 ## Sprungkanten
 
-Eine Kante hebt den Boden sanft an und bricht an der Linie ab. An beiden Enden läuft sie aus, dort kommt man wieder hinauf. Will man das nicht, stellt man Hecken oder Bäume daneben. Der Radierer entfernt Fels und Sperre, den Hügel danach mit **Ebnen** oder **Glätten** angleichen.
+Eine Kante hebt den Boden sanft an und bricht an der Linie ab. An beiden Enden läuft sie aus, dort kommt man wieder hinauf. Will man das nicht, stellt man Hecken oder Bäume daneben. Mit **Linie ändern** verschwindet eine Kante samt Hügel. Der Radierer entfernt nur Fels und Sperre.
 
 Das Signal `sprungkante(richtung)` meldet, dass die Figur an der Kante ist. `beispiel/spieler.gd` zeigt mit `huepfe()`, wie sie dann hinunterhüpft.
+
+## LOD: weniger Details in der Ferne
+
+Bäume, Büsche, Hecken, Zäune, Mauern, Stege, Blumen, Steine und die Felsen am Wasserfall werden mit der Entfernung stufenweise einfacher, auch in gebogenen Reihen. Die Stufen gehen weich ineinander über, statt umzuspringen.
+
+- **Modell Details** im Inspektor unter **Leistung** verschiebt das für alle Modelle. 0,5 vereinfacht schon auf halber Entfernung, 2 erst auf doppelter.
+- **Weicher Übergang** daneben stellt ein, über welche Strecke sich ein Wechsel zieht. 0,3 heißt: über die letzten 30 % der Entfernung. 0 schaltet hart um und spart etwas Leistung.
+- Weich geht es bei Modellen mit `StandardMaterial3D`, wie sie auch aus `.glb`-Dateien kommen. Bei eigenen Shadern, Glas oder Sondereffekten wie Rim schaltet Godot hart um.
+- Eigene Modelle ohne LOD-Stufen bekommen beim Laden automatisch welche. Stufen, die dem Modell nicht mehr ähnlich sehen, lässt das Addon weg.
+
+Der Boden hat eine gröbere Stufe ab 70 m, ab 42 m verformt er sich stufenlos dorthin. Hohes Gras und Foliage schrumpfen vor ihrer Sichtweite weich weg, Aufkleber blenden aus.
+
+## Nur sichtbare Raster zeichnen
+
+Das Gelände besteht aus Rastern von 32 × 32 m. Mit **Raster** ganz unten in der Werkzeugleiste stellst du 8, 16 oder 32 m ein, im Inspektor heißt es *Raster Groesse*. Kleinere Raster lassen sich genauer ausblenden, brauchen aber mehr Zeichenaufrufe. Die gemalte Karte bleibt dabei unverändert.
+
+Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes Raster aus, das die Spielkamera nicht sieht, samt Gras, Bäumen, Wasser, Aufklebern, Sprungkanten und Wasserfällen. Kollision, Ton und Monster laufen dort weiter.
+
+- **Sicht Rand** lässt rund um das Blickfeld etwas stehen, damit Schatten von Bäumen und Hügeln daneben nicht verschwinden.
+- **Sicht Kamera** legt fest, welche Kamera entscheidet. Leer gilt die gerade aktive.
+- Raster hinter einem Hügel zählen als sichtbar, wenn sie im Blickfeld liegen.
+- Bei geteiltem Bildschirm oder einer Minikarte besser aus lassen, sonst fehlen dort Raster.
+
+Ist nur eine Kamera im Spiel, bringt das kaum Tempo: Godot zeichnet Raster außerhalb des Bildes ohnehin nicht. Es lohnt sich, wenn eine weitere Kamera dasselbe Gelände zeigt und dort nur der Ausschnitt der Spielfigur zu sehen sein soll.
+
+In den Beispielszenen ist es an. **K** wechselt zur Übersichtskamera (`beispiel/uebersicht.gd`), die von oben zeigt, was gerade gezeichnet wird, **N** schaltet das Ausblenden aus und an. Im Code: `terrain.nur_sichtbares = true`, `terrain.sichtbare_raster()` liefert die Zahl der eingeblendeten und aller Raster.
 
 ## Farben
 
@@ -232,6 +273,7 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd 
 godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
+godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver

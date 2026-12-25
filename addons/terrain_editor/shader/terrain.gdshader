@@ -40,12 +40,17 @@ uniform vec3 zonen_farben[32] : source_color;
 uniform vec4 pinsel = vec4(0.0);
 uniform vec3 pinsel_farbe : source_color = vec3(1.0);
 
-instance uniform vec2 kachel;
-instance uniform bool frei = false; // Fertiges Mesh (Sprungkanten): nur einfaerben, nicht verformen.
+// Zwischen diesen Entfernungen verformt sich das feine Gitter stufenlos in das grobe.
+uniform float grob_von = 45.0;
+uniform float grob_ab = 70.0;
+
+// Welt -> Karte. Daraus ergibt sich, welche Kachel gerade dran ist. Eigene Werte je Kachel gaebe Godot nur begrenzt her.
+uniform mat4 zur_karte = mat4(1.0);
 
 varying vec2 ort;
 varying float hoehe;
 varying vec3 steigung;
+varying flat float frei; // 1: fertiges Mesh (Sprungkanten), nur einfaerben und nicht verformen. Es hat schwarze Punktfarben.
 
 float lies_hoehe(ivec2 p) {
 	return texelFetch(hoehenkarte, clamp(p, ivec2(0), ivec2(punkte - 1)), 0).r;
@@ -58,9 +63,24 @@ float lies_glatt(vec2 p) {
 	return mix(mix(lies_hoehe(i), lies_hoehe(i + ivec2(1, 0)), f.x), mix(lies_hoehe(i + ivec2(0, 1)), lies_hoehe(i + ivec2(1, 1)), f.x), f.y);
 }
 
+// Halbes Gefaelle ueber zwei Zellen, daraus wird die Normale an einem Rasterpunkt.
+vec2 lies_gefaelle(ivec2 p) {
+	vec2 g = vec2(
+			lies_hoehe(p - ivec2(1, 0)) - lies_hoehe(p + ivec2(1, 0)),
+			lies_hoehe(p - ivec2(0, 1)) - lies_hoehe(p + ivec2(0, 1)));
+	// Am Kartenrand fehlt ein Nachbar, die halbe Strecke zaehlt dort doppelt.
+	return g * vec2(p.x == 0 || p.x == punkte - 1 ? 2.0 : 1.0, p.y == 0 || p.y == punkte - 1 ? 2.0 : 1.0);
+}
+
+vec3 lies_normale(ivec2 p) {
+	vec2 g = lies_gefaelle(p);
+	return normalize(vec3(g.x, 2.0 * zelle, g.y));
+}
+
 void vertex() {
-	ort = VERTEX.xz + kachel;
-	if (frei) {
+	frei = step(COLOR.r, 0.5);
+	ort = VERTEX.xz + round((zur_karte * MODEL_MATRIX[3]).xz + float(punkte - 1) * zelle * 0.5);
+	if (frei > 0.5) {
 		hoehe = VERTEX.y;
 		steigung = NORMAL;
 	} else {
@@ -76,13 +96,25 @@ void vertex() {
 			gefaelle = vec2(a + c - b - d, a + b - c - d);
 		} else {
 			hoehe = lies_hoehe(p);
-			gefaelle = vec2(
-					lies_hoehe(p - ivec2(1, 0)) - lies_hoehe(p + ivec2(1, 0)),
-					lies_hoehe(p - ivec2(0, 1)) - lies_hoehe(p + ivec2(0, 1)));
-			// Am Kartenrand fehlt ein Nachbar, die halbe Strecke zaehlt dort doppelt.
-			gefaelle *= vec2(p.x == 0 || p.x == punkte - 1 ? 2.0 : 1.0, p.y == 0 || p.y == punkte - 1 ? 2.0 : 1.0);
+			gefaelle = lies_gefaelle(p);
 		}
 		NORMAL = normalize(vec3(gefaelle.x, 2.0 * zelle, gefaelle.y));
+		// Auch im Schatten zaehlt die Entfernung zur Kamera und nicht zum Licht.
+		vec3 welt = (MODEL_MATRIX * vec4(VERTEX.x, hoehe, VERTEX.z, 1.0)).xyz;
+		float anteil = smoothstep(grob_von, grob_ab, distance(welt, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
+		if (anteil > 0.0) {
+			// Dieselbe Flaeche wie im groben Gitter: doppelte Zellen, geteilt von rechts oben nach links unten.
+			ivec2 e = clamp(ivec2(floor(ort / (2.0 * zelle) + 0.01)) * 2, ivec2(0), ivec2(punkte - 3));
+			vec2 f = ort / (2.0 * zelle) - vec2(e) * 0.5;
+			bool vorn = f.x + f.y <= 1.0;
+			ivec2 ecke = vorn ? e : e + ivec2(2, 2);
+			vec2 g = vorn ? f : 1.0 - f.yx;
+			ivec2 rechts = e + ivec2(2, 0);
+			ivec2 unten = e + ivec2(0, 2);
+			vec3 teil = vec3(1.0 - g.x - g.y, g.x, g.y);
+			hoehe = mix(hoehe, dot(teil, vec3(lies_hoehe(ecke), lies_hoehe(rechts), lies_hoehe(unten))), anteil);
+			NORMAL = normalize(mix(NORMAL, mat3(lies_normale(ecke), lies_normale(rechts), lies_normale(unten)) * teil, anteil));
+		}
 		steigung = NORMAL;
 		VERTEX.y += hoehe; // Der Rand des Gitters haengt mit y < 0 als Schuerze herab.
 	}
@@ -158,7 +190,7 @@ void fragment() {
 	float neigung = n.y;
 	float klippe = n.y;
 	float saum = 0.0; // Knapp neben einer Klippe 1, auf der Wiese und mitten im Hang 0.
-	if (!frei && n.y < 0.985) {
+	if (frei < 0.5 && n.y < 0.985) {
 		vec2 p = ort / zelle;
 		float hier = lies_glatt(p);
 		vec4 rundum = vec4(lies_glatt(p - vec2(1.0, 0.0)), lies_glatt(p + vec2(1.0, 0.0)), lies_glatt(p - vec2(0.0, 1.0)), lies_glatt(p + vec2(0.0, 1.0))) - hier;

@@ -14,7 +14,10 @@ func _ready() -> void:
 
 func _process(_delta: float) -> void:
 	var ort := spieler.global_position
-	anzeige.text = "Boden: %s  ·  Monster in der Nähe: %d" % ["hohes Gras" if terrain.ist_hohes_gras(ort) else String(terrain.boden_bei(ort)), terrain.monster().size()]
+	var raster := Vector2i.ZERO
+	for karte: TerrainWelt in get_tree().get_nodes_in_group(&"terrain_welt"):
+		raster += karte.sichtbare_raster()
+	anzeige.text = "Boden: %s  ·  Monster in der Nähe: %d  ·  Raster: %d von %d" % ["hohes Gras" if terrain.ist_hohes_gras(ort) else String(terrain.boden_bei(ort)), terrain.monster().size(), raster.x, raster.y]
 
 
 ## Hier wuerde dein Kampf beginnen. Danach verschwindet das Monster, und die Zone sorgt spaeter fuer Nachschub.

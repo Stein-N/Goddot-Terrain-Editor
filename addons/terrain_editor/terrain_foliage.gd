@@ -4,7 +4,7 @@ extends Node3D
 
 const Vorlage := preload("terrain_vorlage.gd")
 const SHADER := preload("shader/foliage.gdshader")
-const BLOCK := 16 ## Kantenlaenge in Metern.
+const KANTE := 16 ## Hoechste Kantenlaenge eines Blocks in Metern.
 const ZEIT_JE_BILD := 4000 ## Mikrosekunden, die der Aufbau je Bild kosten darf.
 
 var terrain: TerrainWelt
@@ -16,8 +16,13 @@ var _materialien: Array[ShaderMaterial] = []
 var _belegt := {} ## Nummern mit gemaltem Bewuchs.
 
 
+## Nie groesser als ein Raster des Terrains, damit er mit ihm ausgeblendet werden kann.
+func _kante() -> int:
+	return mini(KANTE, terrain.raster_groesse)
+
+
 func _je_seite() -> int:
-	return terrain.daten.groesse / BLOCK
+	return terrain.daten.groesse / _kante()
 
 
 ## Verwirft alles und plant den Neuaufbau, z. B. nach Aenderungen an einem Typ.
@@ -40,7 +45,7 @@ func aktualisiere(bereich: Rect2i, sofort := false) -> void:
 		if _bloecke:
 			baue_neu()
 		return
-	var je := roundi(BLOCK / TerrainDaten.ZELLE)
+	var je := roundi(_kante() / TerrainDaten.ZELLE)
 	var letzte := _je_seite() - 1
 	var von := ((bereich.position - Vector2i.ONE) / je).clampi(0, letzte)
 	var bis := (bereich.end / je).clampi(0, letzte)
@@ -79,7 +84,7 @@ func _plane(nr: int) -> void:
 
 func _ist_bewachsen(nr: int) -> bool:
 	var n := terrain.daten.punkte()
-	var je := roundi(BLOCK / TerrainDaten.ZELLE)
+	var je := roundi(_kante() / TerrainDaten.ZELLE)
 	var start := Vector2i(nr % _je_seite(), nr / _je_seite()) * je
 	for feld in terrain.daten.foliage:
 		for z in range(start.y, start.y + je):
@@ -91,7 +96,7 @@ func _ist_bewachsen(nr: int) -> bool:
 
 func _mitte(nr: int) -> Vector3:
 	var halb := terrain.daten.groesse * 0.5
-	return Vector3((nr % _je_seite() + 0.5) * BLOCK - halb, 0, (nr / _je_seite() + 0.5) * BLOCK - halb)
+	return Vector3((nr % _je_seite() + 0.5) * _kante() - halb, 0, (nr / _je_seite() + 0.5) * _kante() - halb)
 
 
 func _process(_delta: float) -> void:
@@ -102,7 +107,7 @@ func _process(_delta: float) -> void:
 			m.set_shader_parameter(&"spieler", terrain.spieler.global_position)
 	if _belegt.is_empty():
 		return
-	var kamera := get_viewport().get_camera_3d() if not Engine.is_editor_hint() else null
+	var kamera := terrain.spielkamera() if not Engine.is_editor_hint() else null
 	if kamera == null:
 		if _offen and Engine.is_editor_hint():
 			_arbeite(_offen.keys())
@@ -112,9 +117,9 @@ func _process(_delta: float) -> void:
 	for t in terrain.daten.foliage_typen:
 		if t:
 			weit = maxf(weit, t.sichtweite)
-	weit += BLOCK
+	weit += _kante()
 	for nr: int in _bloecke.keys():
-		if _abstand(nr, hier) > weit + BLOCK * 2:
+		if _abstand(nr, hier) > weit + _kante() * 2:
 			_entferne(nr)
 			_bloecke.erase(nr)
 			_offen[nr] = true
@@ -155,6 +160,8 @@ func _baue(nr: int) -> void:
 		var typ := terrain.daten.foliage_typen[k]
 		if typ and not typ.ist_leer():
 			_baue_typ(block, nr, typ, terrain.daten.foliage[k], k)
+	if terrain._sicht:
+		terrain._sicht.ergaenze(block, _mitte(nr))
 
 
 func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteArray, saat: int) -> void:
@@ -170,7 +177,7 @@ func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteA
 	var a := d.boden_a
 	var c := d.boden_c
 	var c2 := d.boden_d
-	var je := roundi(BLOCK / ZELLE)
+	var je := roundi(_kante() / ZELLE)
 	var start := Vector2i(nr % _je_seite(), nr / _je_seite()) * je
 	var halb := d.groesse * 0.5
 	var je_zelle := typ.dichte * ZELLE * ZELLE / 255.0
@@ -231,8 +238,8 @@ func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteA
 		if v.lage != Transform3D.IDENTITY:
 			for i in mm.instance_count:
 				mm.set_instance_transform(i, mm.get_instance_transform(i) * v.lage)
-		anzeige.visibility_range_end = typ.sichtweite
-		anzeige.visibility_range_end_margin = 3.0
+		# Vorher ist jede Pflanze im Shader schon weggeschrumpft, hier verschwindet nur noch Unsichtbares.
+		anzeige.visibility_range_end = typ.sichtweite + _kante() * 0.75
 		anzeige.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if typ.schatten else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		block.add_child(anzeige)
 
@@ -271,6 +278,7 @@ func _neues_material(typ: TerrainFoliageTyp, hoehe: float) -> ShaderMaterial:
 	m.set_shader_parameter(&"wind", typ.wind)
 	m.set_shader_parameter(&"variation", typ.farbvariation)
 	m.set_shader_parameter(&"weicht_aus", typ.weicht_aus)
+	m.set_shader_parameter(&"sichtweite", typ.sichtweite)
 	_materialien.append(m)
 	return m
 

@@ -12,6 +12,7 @@ uniform float wind = 0.4;
 uniform float variation = 0.15;
 uniform bool weicht_aus = true;
 uniform vec3 spieler = vec3(0.0, -10000.0, 0.0);
+uniform float sichtweite = 50.0; // Bis dahin schrumpft es weich weg.
 
 varying float ton;
 
@@ -29,6 +30,8 @@ void vertex() {
 		VERTEX.xz += normalize(weg + vec2(0.0001)) * naehe * gross * 0.7 * biegung;
 		VERTEX.y -= naehe * gross * 0.5 * biegung;
 	}
+	float weit = distance(fuss, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) / sichtweite;
+	VERTEX = mix(fuss, VERTEX, 1.0 - smoothstep(0.65 + 0.15 * ton, 0.85 + 0.15 * ton, weit));
 	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8)); // Wie der Boden beleuchten, sonst wirkt es fleckig.
 }
 

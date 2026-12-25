@@ -7,6 +7,7 @@
 [ext_resource type="Script" path="res://beispiel/spieler.gd" id="5_8xs27"]
 [ext_resource type="Script" path="res://beispiel/treibgut.gd" id="6_lex4q"]
 [ext_resource type="Resource" path="res://beispiel/schau_karte_ost.res" id="7_xxjdb"]
+[ext_resource type="Script" path="res://beispiel/uebersicht.gd" id="8_sicht"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_8pawf"]
 sky_top_color = Color(0.3, 0.55, 0.88, 1)
@@ -64,11 +65,13 @@ directional_shadow_max_distance = 90.0
 [node name="Umgebung" type="WorldEnvironment" parent="." unique_id=13665232]
 environment = SubResource("Environment_lw7ga")
 
-[node name="TerrainWelt" type="Node3D" parent="." unique_id=1261676128 node_paths=PackedStringArray("spieler")]
+[node name="TerrainWelt" type="Node3D" parent="." unique_id=1261676128 node_paths=PackedStringArray("spieler", "sicht_kamera")]
 script = ExtResource("2_oj5l0")
 daten = ExtResource("3_cnua0")
 aussehen = ExtResource("4_8jea2")
 spieler = NodePath("../Spieler")
+nur_sichtbares = true
+sicht_kamera = NodePath("../Spieler/Arm/Kamera")
 wasser_sperrt = false
 
 [node name="Spieler" type="CharacterBody3D" parent="." unique_id=910365442 groups=["spieler"]]
@@ -106,12 +109,20 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -70, 11, -69)
 script = ExtResource("6_lex4q")
 gleich_da = PackedVector3Array(-60, 6, -42, -55, 1, -20, -41, 1, 0, -9, 1, 41)
 
-[node name="TerrainWeltOst" type="Node3D" parent="." unique_id=1171114492]
+[node name="TerrainWeltOst" type="Node3D" parent="." unique_id=1171114492 node_paths=PackedStringArray("sicht_kamera")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 192, 0, 0)
 script = ExtResource("2_oj5l0")
 daten = ExtResource("7_xxjdb")
 aussehen = ExtResource("4_8jea2")
+nur_sichtbares = true
+sicht_kamera = NodePath("../Spieler/Arm/Kamera")
 wasser_sperrt = false
+
+[node name="Uebersicht" type="Camera3D" parent="." unique_id=947876999 node_paths=PackedStringArray("spielkamera")]
+transform = Transform3D(1, 0, 0, 0, 0.37139067, 0.92847669, 0, -0.92847669, 0.37139067, 0, 120, 48)
+fov = 60.0
+script = ExtResource("8_sicht")
+spielkamera = NodePath("../Spieler/Arm/Kamera")
 
 [node name="Oberflaeche" type="CanvasLayer" parent="." unique_id=496050562]
 
@@ -123,7 +134,7 @@ offset_bottom = 12.0
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
 theme_override_font_sizes/font_size = 18
-text = "WASD laufen · Umschalt rennen · Leertaste springen · Esc Maus freigeben"
+text = "WASD laufen · Umschalt rennen · Leertaste springen · K Übersicht · N Ausblenden aus/an · Esc Maus freigeben"
 
 [node name="Boden" type="Label" parent="Oberflaeche" unique_id=629618596]
 offset_left = 16.0

@@ -2,6 +2,7 @@ extends RefCounted
 ## Felsbrocken an Wasserfaellen. Sie verdecken die Luecken zwischen Klippe und Wasser. Form, Groesse und Lage sind
 ## je Wasserfall zufaellig, bleiben aber bei jedem Laden gleich.
 
+const Vorlage := preload("terrain_vorlage.gd")
 const FORMEN := 7
 
 static var _formen: Array[ArrayMesh] = []
@@ -112,7 +113,7 @@ static func _schneide(ebenen: Array[Plane]) -> ArrayMesh:
 		for k in range(1, dran.size() - 1):
 			dreieck.call([dran[0].innen[i], dran[k].innen[i], dran[k + 1].innen[i]] as Array[Vector3], [dran[0].n, dran[k].n, dran[k + 1].n] as Array[Vector3])
 	st.index()
-	return st.commit()
+	return Vorlage.mit_lods(st.commit())
 
 
 ## Stellt die Brocken fuer einen Wasserfall zusammen, siehe TerrainWelt._suche_faelle().

@@ -154,10 +154,19 @@ static func rahmen(g: Glied, von: float, bis: float, n: int) -> PackedVector3Arr
 	return aus
 
 
+## Wie weit die Kurve hoechstens neben der geraden Verbindung ihrer Enden liegt, in Metern.
+static func woelbung(stellen: PackedVector3Array) -> float:
+	var weit := 0.0
+	var letzte := stellen.size() - 4
+	for i in range(4, letzte, 4):
+		weit = maxf(weit, stellen[i].distance_to(Geometry3D.get_closest_point_to_segment(stellen[i], stellen[0], stellen[letzte])))
+	return weit
+
+
 ## Ein Modell, fertig zum Biegen: in Laufrichtung fein unterteilt und in Koordinaten entlang der Reihe.
 class Form:
 	var stuecke := 4
-	var flaechen: Array[Dictionary] = [] ## { mesh, flaeche, felder, laengs, stelle, quer, hoch, normalen (laengs, hoch, quer), tangenten }
+	var flaechen: Array[Dictionary] = [] ## { mesh, flaeche, felder, laengs, stelle, quer, hoch, normalen (laengs, hoch, quer), tangenten, lods }
 
 
 ## Liefert null, wenn sich das Modell nicht biegen laesst.
@@ -210,6 +219,15 @@ static func bereite_vor(vorlage: Vorlage, entlang_x: bool) -> Form:
 				var t: PackedFloat32Array = felder[Mesh.ARRAY_TANGENT]
 				for i in range(0, t.size(), 4):
 					teil.tangenten.append(_entlang((lage.basis * Vector3(t[i], t[i + 1], t[i + 2])).normalized(), entlang_x))
+			# Neue Punkte kommen beim Unterteilen hinten dazu, die Nummern der LOD-Stufen gelten also weiter.
+			teil.lods = {}
+			var stufen := Vorlage.lod_stufen(mesh, f)
+			for abweichung: float in stufen:
+				var stufe: PackedInt32Array = stufen[abweichung]
+				if lage.basis.determinant() < 0.0:
+					stufe.reverse()
+				var groesse := lage.basis.get_scale().abs()
+				teil.lods[abweichung * groesse[groesse.max_axis_index()]] = stufe
 			form.flaechen.append(teil)
 	return form
 

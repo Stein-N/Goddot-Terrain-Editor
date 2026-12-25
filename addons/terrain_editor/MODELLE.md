@@ -23,9 +23,10 @@ Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funkti
 - **Nicht übernommen** werden Skripte, Animationen, Skelette, Lichter, Partikel und Sounds. Solche Objekte stellst du als normale Szene auf die Karte.
 
 **Empfohlen**
-- **Wenige Materialien:** 1 bis 2 je Modell. Jedes weitere kostet pro 32-m-Block einen Zeichenaufruf mehr.
+- **Wenige Materialien:** 1 bis 2 je Modell. Jedes weitere kostet pro Raster (8, 16 oder 32 m) einen Zeichenaufruf mehr.
 - **Texturen** 512 bis 1024 Pixel. Blätter mit *Alpha-Schnitt* (Alpha Scissor) statt weicher Transparenz.
-- **LODs an:** Godot erzeugt sie beim Import von `.glb` von selbst, sofern *Generate LODs* an bleibt.
+- **LODs an:** Godot erzeugt sie beim Import von `.glb` von selbst, sofern *Generate LODs* an bleibt. Fehlen sie, erzeugt das Addon beim Laden welche und verwirft Stufen, bei denen sich Umriss, Oberfläche oder Punktfarben zu stark ändern. Eckige Modelle aus vielen Einzelteilen bekommen so oft keine, dafür lohnen sich eigene Stufen.
+- **`StandardMaterial3D` ohne Sondereffekte:** Nur damit gehen die LOD-Stufen weich ineinander über. Textur, Farbe, Punktfarben, Metall, Rauheit, Normal Map, Leuchten, AO und Alpha-Schnitt sind möglich. Mit anderen Materialien springt das Modell zwischen den Stufen.
 - **Farbvielfalt über Varianten:** Mehrere Modelle in einem Typ werden zufällig gemischt.
 
 ## Ketten: Hecke, Zaun, Mauer

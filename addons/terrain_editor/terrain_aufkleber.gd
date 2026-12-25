@@ -13,6 +13,7 @@ static var _nass: ImageTexture
 
 
 func baue_neu() -> void:
+	terrain._sicht_neu()
 	for kind in get_children():
 		remove_child(kind)
 		kind.queue_free()

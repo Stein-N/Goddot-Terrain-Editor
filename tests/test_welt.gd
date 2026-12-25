@@ -11,6 +11,7 @@ func _laufe() -> void:
 	_pruefe_anschluss()
 	_pruefe_wasserfall()
 	await _pruefe_spawner()
+	await _pruefe_gefuellte_zone()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
 
@@ -186,6 +187,83 @@ func _pruefe_spawner() -> void:
 	_pruefe(t.monster().is_empty(), "monster_spawnen schaltet alles aus")
 	t.queue_free()
 	s.queue_free()
+	await process_frame
+
+
+func _pruefe_gefuellte_zone() -> void:
+	print("Zone von Anfang an gefuellt")
+	seed(4)
+	var d := TerrainDaten.neu(128)
+	# Eine grosse Zone rund um den Spieler und eine kleine weit weg.
+	var nah := _neue_zone(20)
+	var fern := _neue_zone(5)
+	for z: TerrainSpawnZone in [nah, fern]:
+		z.von_anfang_an = true
+		var p := _pinsel(W.ZONE, 18.0 if z == nah else 5.0)
+		p.zone = z
+		_male(p, d, [Vector2.ZERO if z == nah else Vector2(52, 52)])
+	var t := TerrainWelt.new()
+	t.daten = d
+	t.position = Vector3(30, 2, -20)
+	root.add_child(t)
+	var s := Node3D.new()
+	root.add_child(s)
+	s.global_position = t.position
+	t.spieler = s
+	for i in 6:
+		await physics_frame
+	var in_zone := func(z: TerrainSpawnZone) -> Array: return t.monster().filter(func(m: Node3D) -> bool: return m.get_meta(&"spawn_zone") == z)
+	_pruefe(in_zone.call(nah).size() == 20 and in_zone.call(fern).size() == 5, "Nach einer Zehntelsekunde sind beide voll (%d und %d)" % [in_zone.call(nah).size(), in_zone.call(fern).size()])
+	var falsch := 0
+	var viertel := {}
+	for m: Node3D in t.monster():
+		if t.spawn_zone_bei(m.global_position) != m.get_meta(&"spawn_zone") or m.global_position.distance_to(s.global_position) < 2.9:
+			falsch += 1
+		if m.get_meta(&"spawn_zone") == nah:
+			viertel[Vector2i(int(m.global_position.x > t.position.x), int(m.global_position.z > t.position.z))] = true
+	_pruefe(falsch == 0 and viertel.size() == 4, "Alle in ihrer Zone, ueber die ganze Flaeche verteilt und keines auf dem Spieler")
+	s.global_position = t.position + Vector3(-500, 0, 0)
+	for i in 60:
+		await physics_frame
+	_pruefe(t.monster().size() == 25, "Sie bleiben, auch wenn der Spieler weit weg ist")
+	s.global_position = t.position
+	for m: Node3D in in_zone.call(nah).slice(0, 2):
+		m.queue_free()
+	for i in 60:
+		await physics_frame
+	_pruefe(in_zone.call(nah).size() == 18, "Besiegte werden nicht sofort ersetzt")
+	var neue: Array[Node3D] = []
+	t.monster_erschienen.connect(func(m: Node3D, _z: TerrainSpawnZone) -> void: neue.append(m))
+	for i in 240:
+		await physics_frame
+	_pruefe(in_zone.call(nah).size() == 20 and neue.size() == 2 and neue.all(func(m: Node3D) -> bool: return m.global_position.distance_to(s.global_position) >= nah.naechstens - 0.1), "Danach kommt Nachschub, mit Abstand zum Spieler")
+	t.entferne_monster()
+	t.monster_spawnen = false
+	for i in 40:
+		await physics_frame
+	var leer := t.monster().is_empty()
+	t.monster_spawnen = true
+	for i in 20:
+		await physics_frame
+	_pruefe(leer and t.monster().size() == 25, "Nach entferne_monster() fuellt sich die Zone neu, sobald es wieder erlaubt ist")
+	t.free()
+	s.free()
+
+	# Ohne Spieler, und mit mehr Monstern, als hineinpassen.
+	d = TerrainDaten.neu(64)
+	var eng := _neue_zone(40)
+	eng.von_anfang_an = true
+	var p := _pinsel(W.ZONE, 2.5)
+	p.zone = eng
+	_male(p, d, [Vector2.ZERO])
+	t = TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	var zeit := Time.get_ticks_msec()
+	for i in 6:
+		await physics_frame
+	_pruefe(t.monster().size() > 4 and t.monster().size() < 40, "Ohne Spieler gefuellt, und nur so viele, wie Platz haben (%d, %d ms)" % [t.monster().size(), Time.get_ticks_msec() - zeit])
+	t.free()
 	await process_frame
 
 

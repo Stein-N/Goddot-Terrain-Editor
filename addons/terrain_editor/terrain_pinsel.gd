@@ -6,8 +6,10 @@ extends RefCounted
 
 const Daten := preload("terrain_daten.gd")
 const Flussnetz := preload("terrain_flussnetz.gd")
+const Linien := preload("terrain_linien.gd")
+const LINIEN_ARTEN := { Werkzeug.FLUSS: TerrainLinie.Art.FLUSS, Werkzeug.STRASSE: TerrainLinie.Art.STRASSE, Werkzeug.KANTE: TerrainLinie.Art.KANTE }
 
-enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG }
+enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG, LINIE }
 enum Tiefe { FEST, VON_BIS, NATUERLICH }
 
 const HUB := 8.0 ## Meter je Sekunde bei voller Staerke.
@@ -63,6 +65,8 @@ var tupfer_ebenen := 0 ## Was allein der letzte Aufruf von tupfe() veraendert ha
 var objekt_bereich := Rect2() ## Gegend veraenderter Objekte in Metern.
 
 var _d: TerrainDaten
+var _gezogen := PackedVector2Array() ## Verlauf des letzten Flusses, der Strasse oder Kante.
+var _alt_linien: Array[TerrainLinie] = []
 var _alt_h: PackedFloat32Array
 var _alt_a: PackedByteArray
 var _alt_b: PackedByteArray
@@ -100,8 +104,14 @@ static func wirkt_dauernd(w: Werkzeug) -> bool:
 	return w in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN]
 
 
+static func werkzeug_von(art: TerrainLinie.Art) -> Werkzeug:
+	return LINIEN_ARTEN.find_key(art)
+
+
 func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	_d = daten
+	_gezogen = PackedVector2Array()
+	_alt_linien = daten.linien.duplicate()
 	bereich = Rect2i()
 	objekt_bereich = Rect2()
 	ebenen = 0
@@ -223,6 +233,7 @@ func strahl(start: Vector3, richtung: Vector3) -> Vector3:
 func linie(pfad: PackedVector2Array) -> Rect2i:
 	if pfad.is_empty():
 		return Rect2i()
+	_gezogen = pfad.duplicate()
 	var r := Rect2i()
 	match werkzeug:
 		Werkzeug.RAMPE:
@@ -250,6 +261,8 @@ func beende() -> Dictionary:
 		_forme_grund()
 	elif werkzeug == Werkzeug.PLATEAU:
 		_glaette_kante()
+	elif LINIEN_ARTEN.has(werkzeug):
+		_merke_linie()
 	var nachher := _d.lies(bereich, ebenen)
 	var h := _d.hoehen
 	var a := _d.boden_a
@@ -303,11 +316,40 @@ func beende() -> Dictionary:
 		vorher.faelle = _alt_faelle
 	if vorher.has("kanten"):
 		vorher.kanten = _alt_kanten
+	if vorher.has("linien"):
+		vorher.linien = _alt_linien
 	if vorher.has("objekte"):
 		vorher.typen = _alt_objekte.typen
 		vorher.objekte = _alt_objekte.objekte
 	_d.geaendert = true
 	return { vorher = vorher, nachher = nachher }
+
+
+## Haelt fest, was der Strich veraendert hat, damit man die Linie spaeter bearbeiten kann.
+func _merke_linie() -> void:
+	if _gezogen.size() < 2 or not bereich.has_area():
+		return
+	var alt := TerrainDaten.new()
+	alt.groesse = _d.groesse
+	alt.hoehen = _alt_h
+	alt.boden_a = _alt_a
+	alt.boden_b = _alt_b
+	alt.boden_c = _alt_c
+	alt.boden_d = _alt_d
+	alt.wasser = _alt_w
+	alt.wasser_soll = _alt_soll
+	alt.wasser_art = _alt_art
+	alt.stroemung_x = _alt_stroemung[0]
+	alt.stroemung_z = _alt_stroemung[1]
+	alt.kanten = _alt_kanten
+	alt.faelle = _alt_faelle
+	var neu := Linien.merke(LINIEN_ARTEN[werkzeug], self, _gezogen, alt, _d, bereich)
+	if neu.hoehen_orte.is_empty() and neu.boden_orte.is_empty() and neu.wasser_orte.is_empty():
+		return
+	var linien: Array[TerrainLinie] = _d.linien.duplicate()
+	linien.append(neu)
+	_d.linien = linien
+	ebenen |= Daten.Ebene.LINIEN
 
 
 func _merke(r: Rect2i) -> void:

@@ -5,7 +5,9 @@ extends EditorPlugin
 const Pinsel := preload("terrain_pinsel.gd")
 const Leiste := preload("leiste.gd")
 const Bauplatz := preload("terrain_bauplatz.gd")
-const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS]
+const Linien := preload("terrain_linien.gd")
+const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS, Pinsel.Werkzeug.LINIE]
+const LINIEN_FARBEN: Array[Color] = [Color(0.45, 0.8, 1.0), Color(1.0, 0.85, 0.55), Color(1.0, 0.55, 0.35)] ## Fluss, Strasse, Kante.
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
 
@@ -24,6 +26,14 @@ var _letzter_treffer := {}
 var _offen_bereich := Rect2i()
 var _offen_ebenen := 0
 var _naechste_vorschau := 0
+var _linien := PackedInt32Array() ## Nummern aller Linien, die es auf der Karte noch gibt.
+var _linie_nr := -1 ## Nummer der markierten Linie.
+var _punkt := -1 ## Nummer des markierten Punkts.
+var _entwurf := PackedVector2Array() ## Verlauf, waehrend ein Punkt gezogen wird.
+var _griff := {} ## Seit dem Druecken: { maus, versatz, neu }.
+var _linie_unter_maus := -1
+var _kamera_lage := Transform3D()
+var _regelt := false
 
 
 func _enter_tree() -> void:
@@ -33,6 +43,7 @@ func _enter_tree() -> void:
 	_leiste.werkzeug_gewechselt.connect(_werkzeug_gewechselt)
 	_leiste.einstellung_geaendert.connect(_zeige_pinsel)
 	_leiste.groesse_gewuenscht.connect(_aendere_kartengroesse)
+	_leiste.raster_gewuenscht.connect(_aendere_raster)
 	_leiste.kopie_gewuenscht.connect(_lege_kopie_an)
 	_leiste.boden_gewuenscht.connect(_aendere_boden)
 	_leiste.eigener_boden_gewuenscht.connect(_setze_eigenen_boden)
@@ -42,6 +53,9 @@ func _enter_tree() -> void:
 	_leiste.foliage_gewuenscht.connect(_aendere_eigenes)
 	_leiste.aufkleber_gewuenscht.connect(_aendere_eigenes)
 	_leiste.anschluss_gewuenscht.connect(_schliesse_an)
+	_leiste.linie_gewuenscht.connect(_stelle_linie_ein)
+	_leiste.linie_weg_gewuenscht.connect(func() -> void: _setze_linie(null))
+	get_undo_redo().version_changed.connect(_lies_linien)
 	_leiste.neue_karte_gewuenscht.connect(_lege_nachbar_an)
 	_bauplatz = Button.new()
 	_bauplatz.text = "Boden anpassen"
@@ -63,6 +77,7 @@ func _exit_tree() -> void:
 	_lass_los()
 	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_SIDE_LEFT, _leiste)
 	_leiste.queue_free()
+	get_undo_redo().version_changed.disconnect(_lies_linien)
 	EditorInterface.get_selection().selection_changed.disconnect(_zeige_bauplatz)
 	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, _bauplatz)
 	_bauplatz.queue_free()
@@ -77,6 +92,8 @@ func _edit(object: Object) -> void:
 		return
 	_lass_los()
 	_terrain = object as TerrainWelt
+	_linie_nr = -1
+	_lies_linien.call_deferred()
 	if _terrain and _terrain.is_node_ready():
 		_leiste.zeige_terrain(_terrain)
 		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
@@ -108,6 +125,10 @@ func _werkzeug_gewechselt() -> void:
 	if _malt:
 		_beende_strich()
 	_zeige_pinsel()
+	_linie_nr = -1
+	_griff = {}
+	_entwurf.clear()
+	_lies_linien()
 	if is_instance_valid(_terrain):
 		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
 
@@ -115,6 +136,8 @@ func _werkzeug_gewechselt() -> void:
 #region Eingabe
 
 func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
+	if _bearbeitet_linien():
+		return _bearbeite_linien(kamera, event)
 	if not is_instance_valid(_terrain) or not _terrain.is_inside_tree() or _leiste.werkzeug in OHNE_PINSEL:
 		return AFTER_GUI_INPUT_PASS
 	var maus := event as InputEventMouse
@@ -195,6 +218,12 @@ func _linie() -> PackedVector2Array:
 
 
 func _process(delta: float) -> void:
+	if _bearbeitet_linien():
+		var kamera := EditorInterface.get_editor_viewport_3d(0).get_camera_3d()
+		if kamera and not kamera.global_transform.is_equal_approx(_kamera_lage):
+			_kamera_lage = kamera.global_transform
+			update_overlays()
+		return
 	if not _malt or not is_instance_valid(_terrain):
 		set_process(false)
 		return
@@ -676,7 +705,7 @@ func _lege_nachbar_an(seite: TerrainDaten.Seite, uebergang: float) -> void:
 	var neu := TerrainWelt.new()
 	neu.name = "TerrainWelt"
 	neu.daten = d
-	for was: StringName in [&"aussehen", &"spieler", &"gras_sichtweite", &"gras_schatten", &"kollision_ebene", &"kollision_maske", &"wasser_sperrt", &"monster_spawnen"]:
+	for was: StringName in [&"aussehen", &"spieler", &"gras_sichtweite", &"gras_schatten", &"modell_details", &"weicher_uebergang", &"raster_groesse", &"nur_sichtbares", &"sicht_rand", &"sicht_kamera", &"kollision_ebene", &"kollision_maske", &"wasser_sperrt", &"monster_spawnen"]:
 		neu.set(was, _terrain.get(was))
 	var weg := TerrainDaten.aussen(seite)
 	neu.position = _terrain.position + Vector3(weg.x, 0, weg.y) * alt.groesse
@@ -689,6 +718,275 @@ func _lege_nachbar_an(seite: TerrainDaten.Seite, uebergang: float) -> void:
 	u.add_undo_method(eltern, &"remove_child", neu)
 	u.commit_action()
 	_leiste.zeige_spaeter()
+
+#endregion
+
+#region Linien aendern
+
+func _bearbeitet_linien() -> bool:
+	return _leiste.werkzeug == Pinsel.Werkzeug.LINIE and is_instance_valid(_terrain) and _terrain.is_inside_tree() and _terrain.daten != null
+
+
+## Sucht nach jeder Aenderung zusammen, welche Linien es noch gibt.
+func _lies_linien() -> void:
+	if not _bearbeitet_linien():
+		if _linien:
+			_linien.clear()
+			update_overlays()
+		return
+	set_process(true)
+	_linien.clear()
+	for i in _terrain.daten.linien.size():
+		if Linien.lebt(_terrain.daten, _terrain.daten.linien[i]):
+			_linien.append(i)
+	if not _linien.has(_linie_nr):
+		_linie_nr = -1
+	if _linie_nr < 0 or _punkt >= _terrain.daten.linien[_linie_nr].punkte.size():
+		_punkt = -1
+	_zeige_linie_in_leiste()
+	update_overlays()
+
+
+func _zeige_linie_in_leiste() -> void:
+	_leiste.linie = _terrain.daten.linien[_linie_nr] if _linie_nr >= 0 else null
+	_leiste.linien_zahl = _linien.size()
+	if not _regelt: # Sonst risse der Regler unter der Maus ab.
+		_leiste.zeige_spaeter()
+
+
+func _bearbeite_linien(kamera: Camera3D, event: InputEvent) -> int:
+	var taste := event as InputEventKey
+	if taste and taste.pressed and _linie_nr >= 0:
+		if taste.keycode in [KEY_DELETE, KEY_BACKSPACE]:
+			var punkte := _terrain.daten.linien[_linie_nr].punkte.duplicate()
+			if _punkt >= 0 and punkte.size() > 2:
+				punkte.remove_at(_punkt)
+				_punkt = -1
+				_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}))
+			elif _punkt < 0:
+				_setze_linie(null)
+			else:
+				_leiste._melde("Zwei Punkte braucht eine Linie. Zum Löschen der ganzen Linie erst Esc, dann neu anklicken und Entf.")
+			return AFTER_GUI_INPUT_STOP
+		if taste.keycode == KEY_ESCAPE:
+			_waehle_linie(-1, -1)
+			return AFTER_GUI_INPUT_STOP
+	var maus := event as InputEventMouse
+	if maus == null:
+		return AFTER_GUI_INPUT_PASS
+	var klick := event as InputEventMouseButton
+	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
+		if klick.pressed:
+			_greife(kamera, klick.position)
+		else:
+			_lege_ab()
+		return AFTER_GUI_INPUT_STOP
+	if event is InputEventMouseMotion:
+		if _griff:
+			_ziehe_punkt(kamera, maus.position)
+			return AFTER_GUI_INPUT_STOP
+		var unter: int = _linie_bei(kamera, maus.position)[0]
+		if unter != _linie_unter_maus:
+			_linie_unter_maus = unter
+			update_overlays()
+	return AFTER_GUI_INPUT_PASS
+
+
+func _greife(kamera: Camera3D, maus: Vector2) -> void:
+	_griff = {}
+	if _linie_nr >= 0:
+		var punkte := _terrain.daten.linien[_linie_nr].punkte
+		var naechste := 13.0 * EditorInterface.get_editor_scale()
+		var gewaehlt := -1
+		for i in punkte.size():
+			var ort := _auf_schirm(kamera, punkte[i])
+			if ort.distance_to(maus) < naechste:
+				naechste = ort.distance_to(maus)
+				gewaehlt = i
+		if gewaehlt >= 0:
+			_punkt = gewaehlt
+			_griff = { maus = maus, versatz = punkte[gewaehlt] - _boden_unter(kamera, maus), neu = -1 }
+			update_overlays()
+			return
+	var treffer := _linie_bei(kamera, maus)
+	if treffer[0] >= 0 and treffer[0] == _linie_nr:
+		# Erst wer zieht, bekommt hier einen neuen Punkt.
+		_punkt = -1
+		_griff = { maus = maus, versatz = (treffer[1] as Vector2) - _boden_unter(kamera, maus), neu = _stelle_fuer(treffer[1]) }
+		update_overlays()
+	else:
+		_waehle_linie(treffer[0], -1)
+
+
+func _waehle_linie(nr: int, punkt: int) -> void:
+	_linie_nr = nr
+	_punkt = punkt
+	_griff = {}
+	_entwurf.clear()
+	_zeige_linie_in_leiste()
+	update_overlays()
+
+
+func _ziehe_punkt(kamera: Camera3D, maus: Vector2) -> void:
+	if _entwurf.is_empty():
+		if maus.distance_to(_griff.maus) < 5.0:
+			return # Nur ein Klick, kein Ziehen.
+		_entwurf = _terrain.daten.linien[_linie_nr].punkte.duplicate()
+		if _griff.neu >= 0:
+			_entwurf.insert(_griff.neu, Vector2.ZERO)
+			_punkt = _griff.neu
+	var ort := _boden_unter(kamera, maus)
+	if ort != Vector2.INF:
+		var halb := _terrain.daten.groesse * 0.5
+		_entwurf[_punkt] = (ort + _griff.versatz).clamp(Vector2(-halb, -halb), Vector2(halb, halb))
+	update_overlays()
+
+
+func _lege_ab() -> void:
+	_griff = {}
+	if _entwurf.is_empty():
+		return
+	var punkte := _entwurf.duplicate()
+	_entwurf.clear()
+	_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}))
+
+
+func _stelle_linie_ein(einstellungen: Dictionary) -> void:
+	if _linie_nr < 0 or not _bearbeitet_linien():
+		return
+	_regelt = true
+	_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], _terrain.daten.linien[_linie_nr].punkte, einstellungen))
+	_regelt = false
+
+
+## Ersetzt die markierte Linie, null loescht sie.
+func _setze_linie(neu: TerrainLinie) -> void:
+	if _linie_nr < 0 or not _bearbeitet_linien():
+		return
+	var e := Linien.aendere(_terrain.daten, _linie_nr, neu)
+	if e.is_empty():
+		_leiste._melde("So lässt sich die Linie nicht zeichnen, sie ist zu kurz oder liegt neben der Karte.")
+		_lies_linien()
+		return
+	_terrain.aktualisiere(e.bereich, e.ebenen)
+	# Die Nummer kann sich aendern. Rueckgaengig markiert wieder dieselbe Linie.
+	var u := get_undo_redo()
+	u.create_action("Terrain: Linie ändern" if neu else "Terrain: Linie löschen", UndoRedo.MERGE_DISABLE, _terrain)
+	u.add_do_method(_terrain, &"wende_an", e.nachher)
+	u.add_do_property(self, &"_linie_nr", e.stelle)
+	u.add_undo_method(_terrain, &"wende_an", e.vorher)
+	u.add_undo_property(self, &"_linie_nr", _linie_nr)
+	_linie_nr = e.stelle
+	u.commit_action(false)
+	_lies_linien()
+
+
+## Ort auf der Karte unter der Maus oder Vector2.INF.
+func _boden_unter(kamera: Camera3D, maus: Vector2) -> Vector2:
+	var um := _terrain.global_transform.affine_inverse()
+	var start := um * kamera.project_ray_origin(maus)
+	var richtung := (um.basis * kamera.project_ray_normal(maus)).normalized()
+	var treffer := _terrain.daten.strahl(start, richtung)
+	if treffer == Vector3.INF:
+		return Vector2.INF
+	# Ueber Wasser zaehlt die Oberflaeche, sonst springt der Punkt am Ufer zur Seite.
+	var spiegel := _terrain.daten.wasser_bei(Vector2(treffer.x, treffer.z))
+	if spiegel > treffer.y and richtung.y < -0.01:
+		treffer = start + richtung * ((spiegel - start.y) / richtung.y)
+	return Vector2(treffer.x, treffer.z)
+
+
+func _auf_schirm(kamera: Camera3D, ort: Vector2) -> Vector2:
+	var welt := _terrain.to_global(Vector3(ort.x, maxf(_terrain.daten.hoehe_bei(ort), _terrain.daten.wasser_bei(ort)) + 0.05, ort.y))
+	return Vector2.INF if kamera.is_position_behind(welt) else kamera.unproject_position(welt)
+
+
+## Naechste Linie unter der Maus: [Nummer oder -1, Ort auf der Karte]. Die markierte hat Vorrang, sonst die oberste.
+func _linie_bei(kamera: Camera3D, maus: Vector2) -> Array:
+	var beste := [-1, Vector2.ZERO]
+	var naechste := 10.0 * EditorInterface.get_editor_scale()
+	for nr in _linien:
+		var pfad := Pinsel.verteile(_terrain.daten.linien[nr].verlauf(), 1.0)
+		pfad.append(_terrain.daten.linien[nr].punkte[-1])
+		var davor := Vector2.INF
+		for i in pfad.size():
+			var hier := _auf_schirm(kamera, pfad[i])
+			if davor != Vector2.INF and hier != Vector2.INF:
+				var am := Geometry2D.get_closest_point_to_segment(maus, davor, hier)
+				var ab := am.distance_to(maus) - (3.0 if nr == _linie_nr else 0.0)
+				if ab <= naechste:
+					naechste = ab
+					beste = [nr, pfad[i - 1].lerp(pfad[i], davor.distance_to(am) / maxf(davor.distance_to(hier), 0.01))]
+			davor = hier
+	return beste
+
+
+## Zwischen welche Punkte ein neuer an diesem Ort gehoert.
+func _stelle_fuer(ort: Vector2) -> int:
+	var punkte := _terrain.daten.linien[_linie_nr].punkte
+	var pfad := _terrain.daten.linien[_linie_nr].verlauf()
+	# Entlang des Verlaufs gezaehlt, denn der laeuft in Biegungen neben der geraden Verbindung zweier Punkte.
+	var hier := _naechster_im(pfad, ort, 0)
+	var ab := 0
+	for i in range(1, punkte.size()):
+		ab = _naechster_im(pfad, punkte[i], ab)
+		if ab >= hier:
+			return i
+	return punkte.size() - 1
+
+
+static func _naechster_im(pfad: PackedVector2Array, ort: Vector2, von: int) -> int:
+	var bester := von
+	for i in range(von, pfad.size()):
+		if pfad[i].distance_squared_to(ort) < pfad[bester].distance_squared_to(ort):
+			bester = i
+	return bester
+
+
+func _forward_3d_draw_over_viewport(flaeche: Control) -> void:
+	if not _bearbeitet_linien():
+		return
+	var kamera: Camera3D
+	for i in 4:
+		var ansicht := EditorInterface.get_editor_viewport_3d(i)
+		if flaeche.get_parent().is_ancestor_of(ansicht):
+			kamera = ansicht.get_camera_3d()
+	if kamera == null:
+		return
+	var skala := EditorInterface.get_editor_scale()
+	for nr in _linien:
+		var l := _terrain.daten.linien[nr]
+		var farbe := LINIEN_FARBEN[l.art]
+		if nr != _linie_nr:
+			_male_verlauf(flaeche, kamera, l.verlauf(), Color(farbe, 1.0 if nr == _linie_unter_maus else 0.65), (4.0 if nr == _linie_unter_maus else 2.0) * skala)
+	if _linie_nr < 0:
+		return
+	var l := _terrain.daten.linien[_linie_nr]
+	var punkte := _entwurf if _entwurf else l.punkte
+	var pfad := TerrainLinie.kurve(_entwurf) if _entwurf else l.verlauf()
+	if l.art != TerrainLinie.Art.KANTE:
+		for seite: float in [-1.0, 1.0]:
+			_male_verlauf(flaeche, kamera, Pinsel._versetze(pfad, l.radius() * seite), Color(LINIEN_FARBEN[l.art], 0.6), 1.5 * skala)
+	_male_verlauf(flaeche, kamera, pfad, Color.WHITE, 3.5 * skala)
+	for i in punkte.size():
+		var ort := _auf_schirm(kamera, punkte[i])
+		if ort != Vector2.INF:
+			flaeche.draw_circle(ort, 8.0 * skala, Color(0.1, 0.1, 0.1, 0.8))
+			flaeche.draw_circle(ort, 6.0 * skala, Color(1.0, 0.82, 0.3) if i == _punkt else LINIEN_FARBEN[l.art])
+
+
+func _male_verlauf(flaeche: Control, kamera: Camera3D, pfad: PackedVector2Array, farbe: Color, breite: float) -> void:
+	var stueck := PackedVector2Array()
+	for p in Pinsel.verteile(pfad, 0.75) + PackedVector2Array([pfad[-1]]):
+		var ort := _auf_schirm(kamera, p)
+		if ort == Vector2.INF:
+			if stueck.size() > 1:
+				flaeche.draw_polyline(stueck, farbe, breite, true)
+			stueck.clear()
+		else:
+			stueck.append(ort)
+	if stueck.size() > 1:
+		flaeche.draw_polyline(stueck, farbe, breite, true)
 
 #endregion
 
@@ -748,6 +1046,16 @@ func _aendere_kartengroesse(meter: int) -> void:
 	u.add_undo_method(_terrain, &"wende_an", vorher)
 	u.add_do_method(_leiste, &"zeige_terrain", _terrain)
 	u.add_undo_method(_leiste, &"zeige_terrain", _terrain)
+	u.commit_action()
+
+
+func _aendere_raster(meter: int) -> void:
+	if not is_instance_valid(_terrain) or meter == _terrain.raster_groesse:
+		return
+	var u := get_undo_redo()
+	u.create_action("Terrain: Rastergröße", UndoRedo.MERGE_DISABLE, _terrain)
+	u.add_do_property(_terrain, &"raster_groesse", meter)
+	u.add_undo_property(_terrain, &"raster_groesse", _terrain.raster_groesse)
 	u.commit_action()
 
 

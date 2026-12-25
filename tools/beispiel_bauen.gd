@@ -358,11 +358,24 @@ func _baue_szene(datei: String, start: Vector3, mehr := Callable()) -> void:
 	t.spieler = s
 	if mehr:
 		mehr.call(wurzel, t)
+	# Gezeichnet wird nur, was die Spielkamera sieht. Die zweite Kamera zeigt das von oben.
+	for karte in wurzel.get_children():
+		if karte is TerrainWelt:
+			karte.nur_sichtbares = true
+			karte.sicht_kamera = kamera
+	var uebersicht := Camera3D.new()
+	uebersicht.name = "Uebersicht"
+	uebersicht.set_script(load("res://beispiel/uebersicht.gd"))
+	uebersicht.fov = 60
+	uebersicht.position = Vector3(0, 120, 48)
+	uebersicht.rotation.x = -atan2(120, 48)
+	uebersicht.spielkamera = kamera
+	_haenge(wurzel, uebersicht)
 
 	var ebene := CanvasLayer.new()
 	ebene.name = "Oberflaeche"
 	_haenge(wurzel, ebene)
-	var hilfe := _text(ebene, "Hilfe", "WASD laufen · Umschalt rennen · Leertaste springen · Esc Maus freigeben", 18, Control.PRESET_TOP_LEFT)
+	var hilfe := _text(ebene, "Hilfe", "WASD laufen · Umschalt rennen · Leertaste springen · K Übersicht · N Ausblenden aus/an · Esc Maus freigeben", 18, Control.PRESET_TOP_LEFT)
 	hilfe.position = Vector2(16, 12)
 	var boden := _text(ebene, "Boden", "Boden: Wiese", 18, Control.PRESET_TOP_LEFT)
 	boden.position = Vector2(16, 40)
