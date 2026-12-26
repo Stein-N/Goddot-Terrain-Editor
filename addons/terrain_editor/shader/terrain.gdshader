@@ -57,6 +57,10 @@ uniform vec3 zonen_farben[32] : source_color;
 // Pinselkreis im Editor: Mitte, Radius, eckig. Radius 0 blendet ihn aus.
 uniform vec4 pinsel = vec4(0.0);
 uniform vec3 pinsel_farbe : source_color = vec3(1.0);
+uniform vec2 pinsel_neigung = vec2(0.0, 90.0); // Nur Boden mit dieser Neigung in Grad wird im Kreis eingefaerbt.
+
+// Abstand der Hoehenlinien im Editor in Metern, 0 blendet sie aus. Jede fuenfte ist kraeftiger.
+uniform float hoehenlinien = 0.0;
 
 // Zwischen diesen Entfernungen verformt sich das feine Gitter stufenlos in das grobe.
 uniform float grob_von = 45.0;
@@ -470,12 +474,32 @@ void fragment() {
 		}
 	}
 
+	if (hoehenlinien > 0.0) {
+		// 3 cm versetzt, denn Ebenen liegen oft genau auf einer runden Hoehe. Ihr Rand bekaeme sonst Zacken.
+		float stufe = (hoehe - 0.03) / hoehenlinien;
+		float breit = fwidth(stufe);
+		// Auf ganz ebenem Boden gibt es keine Linie, sonst waere ein Plateau auf glatter Hoehe komplett eingefaerbt.
+		if (breit > 0.00002) {
+			float duenn = 1.0 - smoothstep(0.5, 1.3, abs(fract(stufe + 0.5) - 0.5) / breit);
+			float dick = 1.0 - smoothstep(1.0, 2.0, abs(fract(stufe * 0.2 + 0.5) - 0.5) * 5.0 / breit);
+			// Wo die Linien zu eng liegen, bleiben nur die kraeftigen und dann gar keine.
+			duenn *= 0.45 * (1.0 - smoothstep(0.15, 0.4, breit));
+			dick *= 0.8 * (1.0 - smoothstep(0.7, 2.0, breit));
+			farbe = mix(farbe, vec3(0.05, 0.03, 0.02), max(duenn, dick));
+		}
+	}
+
 	if (pinsel.z > 0.0) {
 		vec2 ab = abs(ort - pinsel.xy);
 		float e = pinsel.w > 0.5 ? max(ab.x, ab.y) : length(ab);
 		float dicke = max(fwidth(e) * 1.6, 0.03);
 		float ring = 1.0 - smoothstep(dicke * 0.6, dicke, abs(e - pinsel.z));
-		farbe = mix(farbe, pinsel_farbe, e < pinsel.z ? 0.16 : 0.0);
+		float flaeche = 0.16;
+		if (pinsel_neigung.x > 0.0 || pinsel_neigung.y < 90.0) {
+			float grad = degrees(acos(clamp(n.y, 0.0, 1.0)));
+			flaeche = grad >= pinsel_neigung.x && grad <= pinsel_neigung.y ? 0.45 : 0.0;
+		}
+		farbe = mix(farbe, pinsel_farbe, e < pinsel.z ? flaeche : 0.0);
 		farbe = mix(farbe, pinsel_farbe, ring);
 		EMISSION = pinsel_farbe * ring * 0.6;
 	}

@@ -29,7 +29,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 
 | Werkzeug | Was es macht | Mit Umschalt |
 | --- | --- | --- |
-| Höher / Tiefer | Boden anheben oder absenken, solange du drückst | umgekehrt |
+| Höher / Tiefer | Boden anheben oder absenken, solange du drückst. Mit einer Form auch ganze Berge per Klick | umgekehrt |
 | Glätten | Hügel und Kanten weicher machen. Geht auch mit **Strg** bei den anderen Höhenpinseln | |
 | Ebnen | Alles auf die Höhe des ersten Klicks oder auf eine feste Höhe bringen | |
 | Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
@@ -53,13 +53,24 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Linie ändern | Flüsse, Straßen und Sprungkanten nachträglich verschieben, umstellen oder löschen | |
 | Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
 
-- **Strg + Mausrad** ändert die Pinselgröße.
+- **Strg + Mausrad** ändert die Pinselgröße, **Strg + Umschalt + Mausrad** dreht die Pinselform.
+- Unten in der 3D-Ansicht stehen Höhe und Neigung unter der Maus, beim Malen auch der Unterschied zur Stelle, an der du angesetzt hast.
+- **Höhenlinien** ganz unten in der Leiste zeichnet Linien gleicher Höhe auf den Boden, jede fünfte kräftiger. Im Spiel sind sie nicht zu sehen.
 - Neben jedem Regler steht sein Wert. Hineinklicken, eintippen, **Enter**. **Esc** bricht ab.
 - **Strg** bei Höher, Tiefer, Ebnen, Plateau und Abhang: glätten, solange du malst. Es zählt die Größe des gewählten Werkzeugs und die Stärke von *Glätten*. Strg vor dem Klick drücken, der Kreis wird dann blau.
 - **Strg** beim Ziehen von Linien: gerade Linie. **Strg + Umschalt**: in 45°-Schritten.
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
 - Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Berge und Hügel stempeln
+
+Bei *Höher* und *Tiefer* gibt es 16 fertige Formen: Hügel, Berge, Gipfel, Grate, ein Ringwall und ganze Bergmassive.
+
+- **Als Stempel** setzt ein Klick die Form genau einmal, in der eingestellten Höhe und bis 100 m breit. Beim Anheben siehst du vorher als Vorschau, was entsteht. Ohne den Haken wächst die Form, solange du drückst.
+- **Drehung** und **Jedes Mal anders drehen** sorgen dafür, dass sich Berge nicht gleichen.
+- **+ Eigenes Bild …** nimmt ein Graustufenbild: Weiß hebt am stärksten, Schwarz gar nicht. Zum Rand hin blendet es von selbst aus, von breiten Bildern zählt die Mitte. Am feinsten sind Bilder im Format EXR, PNG kennt nur 256 Höhenstufen. Eigene Bilder bleiben in der Auswahl, bis du den Editor schließt.
+- Das Gelände hat alle 50 cm einen Höhenpunkt. Feine Grate kommen deshalb erst ab etwa 20 m Größe gut heraus.
 
 ## Senken füllen und auf Höhe bringen
 
@@ -156,6 +167,8 @@ Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts au
 - Aufkleber auf dem Boden gehen mit, wenn du das Gelände änderst. An Mauern und Bäumen bleiben sie, wo sie sind.
 
 **Tönung** färbt nur den Boden, sein Muster bleibt sichtbar. Sechs Töne sind vorbereitet, jede andere Farbe geht auch. Unter **Form** gibt ein eigenes Bild die Pinselform vor: Helle Stellen färben, dunkle nicht. Gespeichert wird ein Farbwert alle 50 cm, für feine Zeichnungen sind Aufkleber da. Gras und Blumen färbt die Tönung nicht mit.
+
+**Nur bestimmte Neigung** bei *Bemalen* und *Tönung* malt nur dort, wo der Boden so steil ist wie eingestellt, zum Beispiel Schnee auf flachen Stellen oder Erde an Hängen. Im Pinselkreis leuchtet, was getroffen wird. Ab 45° zeigt der Boden von selbst Fels, dort wirkt nur noch die *Tönung*.
 
 Eigene Aufkleber liegen in `res://terrain_objekte/aufkleber/`.
 
@@ -349,6 +362,7 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd 
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
 godot --headless --path . --script res://tests/test_hang.gd                      # Abhang-Pinsel
+godot --headless --path . --script res://tests/test_formen.gd                    # Pinselformen, Stempel, Neigungsfilter
 godot --headless --path . --script res://tests/test_hangtexturen.gd              # Texturen für Abhänge
 godot --headless --path . --script res://tests/test_viele_texturen.gd            # Ersetzte Hangtexturen, eigene Straßen und Böden ab dem neunten
 godot --headless --path . --script res://tests/test_hangpflanzen.gd              # Bäume und Pflanzen an Abhängen
@@ -362,6 +376,7 @@ godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgeliefer
 godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
 godot --headless --path . --script res://tools/haenge_bauen.gd     # Bergwand und andere Hangtexturen, nach boeden_bauen.gd starten
 godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
+godot --headless --path . --script res://tools/pinsel_bauen.gd -- <Ordner brushes aus Terrain3D>  # Pinselformen neu umrechnen
 godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```
@@ -371,5 +386,7 @@ Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` e
 ## Lizenz
 
 [MIT](LICENSE), Copyright (c) 2026 Stein-N. Das gilt auch für die mitgelieferten Modelle, Symbole und Beispiele.
+
+Die Pinselformen stammen aus [Terrain3D](https://github.com/TokisanGames/Terrain3D), ebenfalls MIT. Der Lizenztext liegt in `addons/terrain_editor/pinsel/LICENSE` und muss dabeibleiben.
 
 Dies ist ein unabhängiges Projekt und kein offizielles Angebot der Godot Foundation.

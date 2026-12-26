@@ -7,6 +7,7 @@ extends RefCounted
 const Daten := preload("terrain_daten.gd")
 const Flussnetz := preload("terrain_flussnetz.gd")
 const Linien := preload("terrain_linien.gd")
+const Pinselform := preload("terrain_pinselform.gd")
 const LINIEN_ARTEN := { Werkzeug.FLUSS: TerrainLinie.Art.FLUSS, Werkzeug.STRASSE: TerrainLinie.Art.STRASSE, Werkzeug.KANTE: TerrainLinie.Art.KANTE }
 
 enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG, LINIE, HANG, GEBIET }
@@ -37,6 +38,7 @@ const HANG_SCHUB := 0.6 ## So weit schiebt ein Strich den Hang hoechstens, als A
 const HANG_STEIL := 3.5 ## Ab dieser Steigung, ueber zwei Zellen gemessen, macht der Pinsel eine Wand nicht mehr steiler.
 const HANG_RISSE := 2.5 ## Tiefe der Rinnen beim Zerklueften in Metern.
 const HANG_NEIGUNG := 0.8 ## Ab dieser Neigung (Y der Normalen, etwa 37 Grad) wachsen Hangpflanzen, darunter alles andere.
+const NEIGUNG_WEICH := 2.0 ## So viele Grad vor und hinter der Grenze blendet der Neigungsfilter ueber.
 const KANTEN_FALL := 0.5 ## Auf dieser Strecke faellt eine Sprungkante ab.
 const KANTEN_PLATTE := 1.7 ## So weit hinter der Kante bleibt der Boden auf voller Hoehe.
 
@@ -49,6 +51,11 @@ var boden: int = Daten.Boden.ERDE
 var stufe := 2.0 ## Hoehe einer Plateau-Stufe in Metern.
 var begrenzt := false ## Anheben fuellt nur bis zur Hoehe des ersten Klicks, Absenken traegt nur bis dorthin ab.
 var feste_hoehe := NAN ## Auf diese Hoehe zieht Ebnen. NAN: auf die des ersten Klicks.
+var form: Image ## Pinselform fuer Hoeher und Tiefer, siehe terrain_pinselform.gd. Ohne ist der Pinsel rund oder eckig.
+var form_drehung := 0.0 ## Im Bogenmass.
+var stempel_hoehe := 0.0 ## Mit einer Form: So hoch wird ein einzelner Abdruck. 0: anheben, solange gedrueckt ist.
+var neigung_von := 0.0 ## Bemalen und Toenung wirken nur auf Boden mit dieser Neigung, in Grad.
+var neigung_bis := 90.0
 var hang := Hang.VORSPRUNG
 var hang_textur := 0 ## Nummer der Hangtextur, siehe TerrainAussehen.HANGARTEN.
 var hang_uebergang := 2.0 ## So breit laeuft ein Vorsprung ringsum in den Hang aus, in Metern. An hohen Waenden bis doppelt so weit.
@@ -120,6 +127,8 @@ var _hang_rauschen := FastNoiseLite.new()
 var _maske_foliage: PackedFloat32Array
 var _belegt := {} ## Streupinsel: Meterzelle -> Liste aus [Ort, Typ].
 var _ziel_hoehe := 0.0
+var _form_werte: PackedFloat32Array
+var _form_kante := 0
 var _zufall := RandomNumberGenerator.new()
 
 
@@ -130,6 +139,11 @@ static func ist_linie(w: Werkzeug) -> bool:
 ## Wirkt der Pinsel weiter, wenn die Maus gedrueckt stillsteht?
 static func wirkt_dauernd(w: Werkzeug, form := Hang.VORSPRUNG) -> bool:
 	return w in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN] or (w == Werkzeug.HANG and form in [Hang.AUSBEULEN, Hang.STEILER])
+
+
+## Genuegt bei diesen Einstellungen ein einzelner Abdruck?
+func stempelt() -> bool:
+	return form != null and stempel_hoehe > 0.0 and werkzeug in [Werkzeug.HOEHER, Werkzeug.TIEFER]
 
 
 static func werkzeug_von(art: TerrainLinie.Art) -> Werkzeug:
@@ -163,6 +177,12 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	_maske = PackedFloat32Array()
 	_maske.resize(daten.hoehen.size())
 	_ziel_hoehe = daten.hoehe_bei(ort)
+	_form_kante = 0
+	if form and werkzeug in [Werkzeug.HOEHER, Werkzeug.TIEFER]:
+		var klein := Pinselform.fuer_radius(form, radius)
+		klein.convert(Image.FORMAT_RF)
+		_form_kante = klein.get_width()
+		_form_werte = klein.get_data().to_float32_array()
 	if werkzeug == Werkzeug.PLATEAU:
 		# Vom angeklickten Boden genau eine Stufe hinauf oder hinab.
 		_ziel_hoehe = (roundf(_ziel_hoehe / stufe) + (-1.0 if umkehren else 1.0)) * stufe
@@ -230,7 +250,7 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 	match werkzeug:
 		Werkzeug.HOEHER, Werkzeug.TIEFER:
 			var hoch := (werkzeug == Werkzeug.HOEHER) != umkehren
-			_hebe(r, ort, (1.0 if hoch else -1.0) * HUB * staerke * dt)
+			_hebe(r, ort, (1.0 if hoch else -1.0) * (stempel_hoehe if stempelt() else HUB * staerke * dt))
 		Werkzeug.GLAETTEN:
 			_glaette(r, ort, clampf(staerke * dt * 20.0, 0.0, 1.0))
 		Werkzeug.EBNEN, Werkzeug.PLATEAU:
@@ -438,14 +458,22 @@ func _hebe(r: Rect2i, ort: Vector2, hub: float) -> void:
 	var h := _d.hoehen
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
+	var c := cos(form_drehung)
+	var s := sin(form_drehung)
 	for z in range(r.position.y, r.end.y):
 		var dz := z * Daten.ZELLE - halb - ort.y
 		for x in range(r.position.x, r.end.x):
-			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
+			var dx := x * Daten.ZELLE - halb - ort.x
+			var f: float
+			if _form_kante:
+				f = Pinselform.lies(_form_werte, _form_kante, (dx * c - dz * s) / radius, (dx * s + dz * c) / radius)
+			else:
+				f = 1.0 - _entfernung(dx, dz) / radius
+				f = f * f * (3.0 - 2.0 * f) if f > 0.0 else 0.0
 			if f <= 0.0:
 				continue
 			var i := z * n + x
-			var neu := h[i] + hub * f * f * (3.0 - 2.0 * f)
+			var neu := h[i] + hub * f
 			if begrenzt: # Was schon jenseits der Grenze liegt, bleibt, wie es ist.
 				neu = maxf(h[i], minf(neu, _ziel_hoehe)) if hub > 0.0 else minf(h[i], maxf(neu, _ziel_hoehe))
 			h[i] = neu
@@ -750,14 +778,38 @@ func _hoehen_entlang(pfad: PackedVector2Array, soll: PackedFloat32Array, halbe_b
 
 #region Boden
 
+func _filtert_neigung() -> bool:
+	return werkzeug in [Werkzeug.BODEN, Werkzeug.TOENUNG] and (neigung_von > 0.0 or neigung_bis < 90.0)
+
+
+## 1, wo die Neigung des Bodens im eingestellten Bereich liegt, an seinen Grenzen weich.
+func _passt_neigung(x: int, z: int) -> float:
+	var n := _d.punkte()
+	var links := maxi(x - 1, 0)
+	var rechts := mini(x + 1, n - 1)
+	var oben := maxi(z - 1, 0)
+	var unten := mini(z + 1, n - 1)
+	var gefaelle := Vector2((_alt_h[z * n + rechts] - _alt_h[z * n + links]) / (rechts - links), (_alt_h[unten * n + x] - _alt_h[oben * n + x]) / (unten - oben)) / Daten.ZELLE
+	var grad := rad_to_deg(atan(gefaelle.length()))
+	var f := 1.0
+	if neigung_von > 0.0:
+		f = smoothstep(neigung_von - NEIGUNG_WEICH, neigung_von + NEIGUNG_WEICH, grad)
+	if neigung_bis < 90.0:
+		f *= 1.0 - smoothstep(neigung_bis - NEIGUNG_WEICH, neigung_bis + NEIGUNG_WEICH, grad)
+	return f
+
+
 func _male(r: Rect2i, ort: Vector2, ziel: int, kraft: float) -> void:
 	ebenen |= Daten.Ebene.BODEN
+	var filtert := _filtert_neigung()
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
 	for z in range(r.position.y, r.end.y):
 		var dz := z * Daten.ZELLE - halb - ort.y
 		for x in range(r.position.x, r.end.x):
 			var f := clampf(radius - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) + 0.5, 0.0, 1.0) * kraft
+			if filtert and f > 0.0:
+				f *= _passt_neigung(x, z)
 			_setze_boden(z * n + x, ziel, f, _maske)
 
 
@@ -1613,6 +1665,7 @@ func _toene(r: Rect2i, ort: Vector2, an: bool) -> void:
 	if an:
 		ziel = PackedFloat32Array([toenfarbe.r * staerke * 255.0, toenfarbe.g * staerke * 255.0, toenfarbe.b * staerke * 255.0, staerke * 255.0])
 	var t := _d.toenung
+	var filtert := _filtert_neigung()
 	for z in range(r.position.y, r.end.y):
 		var dz := z * Daten.ZELLE - halb - ort.y
 		for x in range(r.position.x, r.end.x):
@@ -1622,6 +1675,8 @@ func _toene(r: Rect2i, ort: Vector2, an: bool) -> void:
 				f = _lies_form(dx, dz)
 			else:
 				f = 1.0 - smoothstep(0.45, 1.0, _entfernung(dx, dz) / radius)
+			if filtert and f > 0.0:
+				f *= _passt_neigung(x, z)
 			var i := z * n + x
 			if f <= _maske[i]:
 				continue

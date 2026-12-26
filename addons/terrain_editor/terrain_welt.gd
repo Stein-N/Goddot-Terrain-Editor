@@ -144,6 +144,7 @@ var _fels_material: ShaderMaterial
 var _fels_blenden := {} ## [von, bis] -> Kopie davon fuer eine LOD-Stufe.
 var _fels_stufen := {} ## Form -> ihre LOD-Stufen.
 var _fels_koerper: StaticBody3D
+var _formvorschau: MeshInstance3D ## Nur im Editor, siehe zeige_form().
 var _textur_h: ImageTexture
 var _textur_a: ImageTexture
 var _textur_b: ImageTexture
@@ -2937,10 +2938,46 @@ static func _baue_grasbueschel() -> ArrayMesh:
 #region Editor
 
 ## Zeigt den Pinselkreis an einer lokalen Stelle. Radius 0 blendet ihn aus.
-func zeige_pinsel(ort: Vector2, radius: float, eckig: bool, farbe: Color) -> void:
+func zeige_pinsel(ort: Vector2, radius: float, eckig: bool, farbe: Color, neigung := Vector2(0.0, 90.0)) -> void:
 	if _material:
 		_material.set_shader_parameter(&"pinsel", Vector4(ort.x + daten.groesse * 0.5, ort.y + daten.groesse * 0.5, radius, 1.0 if eckig else 0.0))
 		_material.set_shader_parameter(&"pinsel_farbe", farbe)
+		_material.set_shader_parameter(&"pinsel_neigung", neigung)
+
+
+## Hoehenlinien alle so viele Meter, 0 blendet sie aus. Nur fuer den Editor.
+func zeige_hoehenlinien(abstand: float) -> void:
+	if _material:
+		_material.set_shader_parameter(&"hoehenlinien", abstand)
+
+
+## Zeigt im Editor vorab, was der Pinsel mit einer Form aus dem Boden macht. Ohne "form" verschwindet die Vorschau.
+## "form" muss schon verkleinert sein, "hub" ist die Hoehe des Stempels. 0 oder weniger faerbt nur den Boden ein.
+func zeige_form(ort: Vector2, radius: float, form: Texture2D, drehung := 0.0, hub := 0.0, grenze := INF, farbe := Color.WHITE) -> void:
+	if form == null or _textur_h == null:
+		if is_instance_valid(_formvorschau):
+			_formvorschau.visible = false
+		return
+	if not is_instance_valid(_formvorschau):
+		_formvorschau = MeshInstance3D.new()
+		_formvorschau.mesh = PlaneMesh.new()
+		_formvorschau.material_override = ShaderMaterial.new()
+		(_formvorschau.material_override as ShaderMaterial).shader = preload("shader/pinselform.gdshader")
+		_formvorschau.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_formvorschau, false, Node.INTERNAL_MODE_BACK)
+	_formvorschau.visible = true
+	var zellen := ceili(radius * 2.0 / ZELLE) + 2
+	var mesh := _formvorschau.mesh as PlaneMesh
+	if mesh.subdivide_width != zellen - 1:
+		mesh.size = Vector2.ONE * zellen * ZELLE
+		mesh.subdivide_width = zellen - 1
+		mesh.subdivide_depth = zellen - 1
+	var weit := daten.groesse * 0.5
+	_formvorschau.custom_aabb = AABB(Vector3(-weit, -10000.0, -weit), Vector3(weit * 2.0, 20000.0, weit * 2.0))
+	var m := _formvorschau.material_override as ShaderMaterial
+	var werte := { hoehenkarte = _textur_h, form = form, punkte = daten.punkte(), zelle = ZELLE, ort = ort + Vector2.ONE * weit, radius = radius, drehung = drehung, hub = hub, grenze = minf(grenze, 1e9), farbe = farbe }
+	for was: StringName in werte:
+		m.set_shader_parameter(was, werte[was])
 
 
 ## Stellt einen Ausschnitt wieder her (Rueckgaengig und Wiederholen).

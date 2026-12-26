@@ -15,6 +15,9 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 - **Strg** glättet jetzt bei allen Höhenpinseln, ohne das Werkzeug zu wechseln
 - *Höher* und *Tiefer* können nur Senken füllen oder nur Kuppen abtragen
 - *Ebnen* auf eine feste Höhe, eingetippt oder aus dem Gelände aufgenommen
+- *Höher* und *Tiefer* mit 16 Formen für Berge, Hügel und Grate, als Stempel mit Vorschau oder wachsend, drehbar, auch mit eigenen Bildern
+- *Bemalen* und *Tönung* nur auf flachem oder nur auf steilem Boden
+- Höhe und Neigung unter der Maus in der 3D-Ansicht, dazu Höhenlinien auf dem Boden
 - Behoben: *Glätten* ließ mit großen Pinseln manche kurzen Wellen einfach stehen
 
 ## 1.0.0

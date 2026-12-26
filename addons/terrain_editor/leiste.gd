@@ -6,6 +6,7 @@ signal werkzeug_gewechselt
 signal einstellung_geaendert
 signal groesse_gewuenscht(meter: int)
 signal raster_gewuenscht(meter: int)
+signal hoehenlinien_gewuenscht(abstand: float)
 signal kopie_gewuenscht
 signal boden_gewuenscht(boden: int, was: StringName, wert: Variant)
 signal eigener_boden_gewuenscht(typ: TerrainBodenTyp, boden: int) ## typ null entfernt den Boden.
@@ -22,6 +23,7 @@ signal neue_karte_gewuenscht(seite: int, uebergang: float)
 signal modelle_gewuenscht(typ: TerrainObjektTyp, szenen: Array[PackedScene])
 
 const Pinsel := preload("terrain_pinsel.gd")
+const Pinselform := preload("terrain_pinselform.gd")
 const Vorlage := preload("terrain_vorlage.gd")
 const Aktualisierung := preload("aktualisierung.gd")
 const W := Pinsel.Werkzeug
@@ -84,6 +86,7 @@ const GEBIET_ARTEN := {
 }
 const SEITEN: Array[String] = ["Norden (−Z)", "Osten (+X)", "Süden (+Z)", "Westen (−X)"]
 const TOENE := { "Hell": Color(0.80, 0.84, 0.62), "Dunkel": Color(0.13, 0.20, 0.10), "Trocken": Color(0.72, 0.62, 0.30), "Herbst": Color(0.70, 0.40, 0.16), "Moos": Color(0.28, 0.42, 0.14), "Schnee": Color(0.93, 0.96, 1.0) }
+const HOEHENLINIEN: Array[float] = [0.0, 0.5, 1.0, 2.0, 5.0]
 const BELAEGE := { 1: "Feldweg", 5: "Pflaster", 6: "Asphalt", 7: "Kies", 2: "Sand" }
 
 var werkzeug := W.HOEHER
@@ -96,6 +99,18 @@ var begrenzt := false
 var hoehe_fest := false ## Ebnen zieht auf "feste_hoehe" statt auf die Hoehe des ersten Klicks.
 var feste_hoehe := 0.0
 var nimmt_hoehe := false ## Der naechste Klick ins Gelaende liest die Hoehe ab, statt zu malen.
+var hoehenform := "" ## Schluessel aus Pinselform.MITGELIEFERT oder Pfad eines eigenen Bildes. Leer: runder oder eckiger Pinsel.
+var hoehenform_bild: Image
+var stempelt := true ## Ein Klick setzt die Form genau einmal, sonst waechst sie, solange gedrueckt ist.
+var stempel_hoehe := 6.0
+var form_drehung := 0.0 ## In Grad.
+var form_wuerfelt := false ## Dreht die Form nach jedem Strich zufaellig.
+var _eigene_formen := {} ## Pfad -> aufbereitetes Bild.
+var _regler_drehung: HSlider
+var nur_neigung := false
+var neigung_von := 0.0 ## In Grad.
+var neigung_bis := 30.0
+var hoehenlinien := 0.0
 var hang := Pinsel.Hang.VORSPRUNG
 var hang_textur := 0
 var unruhe := 40.0 ## In Prozent.
@@ -220,6 +235,14 @@ func _ready() -> void:
 	_raster.item_selected.connect(func(i: int) -> void: raster_gewuenscht.emit(_raster.get_item_id(i)))
 	_raster.tooltip_text = "Aus so großen Stücken ist das Terrain gebaut. Kleinere lassen sich im Spiel genauer ausblenden, brauchen aber mehr Zeichenaufrufe.\nDie Karte selbst ändert sich nicht."
 	spalte.add_child(_zeile("Raster", _raster))
+	var linien := OptionButton.new()
+	for a in HOEHENLINIEN:
+		linien.add_item("alle %s m" % String.num(a).trim_suffix(".0").replace(".", ",") if a > 0.0 else "aus")
+	linien.item_selected.connect(func(i: int) -> void:
+		hoehenlinien = HOEHENLINIEN[i]
+		hoehenlinien_gewuenscht.emit(hoehenlinien))
+	linien.tooltip_text = "Zeichnet Linien gleicher Höhe auf den Boden, jede fünfte kräftiger. Nur im Editor zu sehen, im Spiel nicht."
+	spalte.add_child(_zeile("Höhenlinien", linien))
 	_kopie = Button.new()
 	_kopie.text = "Eigene Kopie anlegen"
 	_kopie.tooltip_text = "Diese Karte wird auch in einer anderen Szene benutzt. Die Kopie trennt beide."
@@ -296,6 +319,12 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
 	p.boden = belag if werkzeug == W.STRASSE else boden
 	p.stufe = stufe
 	p.begrenzt = begrenzt
+	p.form = hoehenform_bild if hat_form() else null
+	p.form_drehung = deg_to_rad(form_drehung)
+	p.stempel_hoehe = stempel_hoehe if stempelt else 0.0
+	var bereich := neigungsbereich()
+	p.neigung_von = bereich.x
+	p.neigung_bis = bereich.y
 	p.feste_hoehe = feste_hoehe if hoehe_fest else NAN
 	p.hang = hang
 	p.hang_textur = hang_textur
@@ -339,7 +368,27 @@ func kann_glaetten() -> bool:
 
 
 func hat_ecken() -> bool:
-	return werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.GEBIET, W.FOLIAGE, W.TOENUNG]
+	return not hat_form() and werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.GEBIET, W.FOLIAGE, W.TOENUNG]
+
+
+## Formt das gewaehlte Werkzeug den Boden mit einem Bild?
+func hat_form() -> bool:
+	return hoehenform_bild != null and werkzeug in [W.HOEHER, W.TIEFER]
+
+
+## Boden mit dieser Neigung in Grad wird bemalt, von x bis y.
+func neigungsbereich() -> Vector2:
+	return Vector2(neigung_von, neigung_bis) if nur_neigung and werkzeug in [W.BODEN, W.TOENUNG] else Vector2(0.0, 90.0)
+
+
+func drehe_form(grad: float) -> void:
+	if _regler_drehung:
+		_regler_drehung.value = fposmod(form_drehung + grad, 360.0)
+
+
+func wuerfle_drehung() -> void:
+	if form_wuerfelt and _regler_drehung:
+		_regler_drehung.value = randi_range(0, 359)
 
 
 ## Macht den gewaehlten Knopf deutlich sichtbar und laesst die Farben seines Symbols unveraendert.
@@ -692,11 +741,14 @@ func _zeige_optionen() -> void:
 		kind.queue_free()
 	_baut_um = false
 	_regler_groesse = null
+	_regler_drehung = null
 	_typen_liste = null
 	_tiefen_hinweis = null
 	_titel.text = INFO[werkzeug][0]
 	_hilfe.text = INFO[werkzeug][2]
 	match werkzeug:
+		W.HOEHER, W.TIEFER:
+			_zeige_formen()
 		W.HANG:
 			_zeige_hang()
 		W.BODEN:
@@ -734,15 +786,22 @@ func _zeige_optionen() -> void:
 		W.LINIE:
 			_zeige_linie()
 	if groessen[werkzeug] > 0.0 and werkzeug != W.AUFKLEBER:
-		_regler_groesse = _regler("Breite" if Pinsel.ist_linie(werkzeug) else "Größe", 1.0, 60.0 if werkzeug in [W.MEER, W.GEBIET] else 40.0, 0.5, groessen[werkzeug], "m", func(w: float) -> void:
+		# Ein einzelner Abdruck darf groesser sein, dauernd angewendet wuerde es ruckeln.
+		var weit := 100.0 if hat_form() and stempelt else (60.0 if werkzeug in [W.MEER, W.GEBIET] else 40.0)
+		groessen[werkzeug] = minf(groessen[werkzeug], weit)
+		_regler_groesse = _regler("Breite" if Pinsel.ist_linie(werkzeug) else "Größe", 1.0, weit, 0.5, groessen[werkzeug], "m", func(w: float) -> void:
 			groessen[werkzeug] = w
 			_zeige_tiefen_hinweis(), true)
 		_regler_groesse.tooltip_text = "Schneller: Strg + Mausrad in der 3D-Ansicht"
 	if werkzeug == W.HANG and hang == Pinsel.Hang.VORSPRUNG:
 		_regler("Übergang", 0.5, 6.0, 0.5, hang_uebergang, "m", func(w: float) -> void: hang_uebergang = w).tooltip_text = "So breit läuft der Rand in den Hang aus, an hohen Wänden bis doppelt so weit. Klein wirkt er wie abgebrochen, groß wie eine sanfte Kuppe."
 		_regler("Unruhig", 0.0, 100.0, 5.0, unruhe, "%", func(w: float) -> void: unruhe = w).tooltip_text = "0 zeichnet glatte Ränder. Darüber wirkt der Vorsprung wie gewachsener Fels."
-	elif staerken[werkzeug] > 0.0 and not (werkzeug == W.HANG and hang == Pinsel.Hang.TEXTUR):
+	elif staerken[werkzeug] > 0.0 and not (werkzeug == W.HANG and hang == Pinsel.Hang.TEXTUR) and not (hat_form() and stempelt):
 		_regler("Dichte" if werkzeug in [W.STREUEN, W.FOLIAGE] else "Stärke", 5.0, 100.0, 5.0, staerken[werkzeug], "%", func(w: float) -> void: staerken[werkzeug] = w)
+	if hat_form():
+		_zeige_form_einstellungen()
+	if werkzeug in [W.BODEN, W.TOENUNG]:
+		_zeige_neigung()
 	if werkzeug in [W.HOEHER, W.TIEFER]:
 		_haken("Nur Senken füllen" if werkzeug == W.HOEHER else "Nur Kuppen abtragen",
 			"Hebt nur an, was tiefer liegt als die Stelle, an der du ansetzt, und nie darüber hinaus.\nUmschalt: Kuppen bis auf diese Höhe abtragen." if werkzeug == W.HOEHER
@@ -763,6 +822,111 @@ func _zeige_optionen() -> void:
 		_haken("Auch Straßen und Boden", "Setzt den Boden zusätzlich auf Wiese zurück und entfernt Tönungen.", auch_boden, func(w: bool) -> void: auch_boden = w)
 	if hat_ecken():
 		_haken("Eckiger Pinsel", "Für gerade Kanten und rechte Winkel.", eckig, func(w: bool) -> void: eckig = w)
+
+
+## Auswahl der Pinselform fuer Hoeher und Tiefer.
+func _zeige_formen() -> void:
+	if hat_form() and stempelt:
+		_hilfe.text = "Ein Klick %s. Die Vorschau zeigt, was entsteht.\nUmschalt: %s.\nStrg: glätten." % (["setzt die Form einmal auf den Boden", "in den Boden drücken"] if werkzeug == W.HOEHER else ["drückt die Form einmal in den Boden", "auf den Boden setzen"])
+	var skala := EditorInterface.get_editor_scale()
+	var raster := GridContainer.new()
+	raster.columns = 6
+	var gruppe := ButtonGroup.new()
+	for schluessel: String in [""] + Pinselform.MITGELIEFERT.keys() + _eigene_formen.keys():
+		var k := Button.new()
+		k.icon = _formsymbol(_lies_hoehenform(schluessel), int(26 * skala))
+		k.tooltip_text = "Rund oder eckig" if schluessel.is_empty() else String(Pinselform.MITGELIEFERT.get(schluessel, schluessel.get_file()))
+		k.toggle_mode = true
+		k.button_group = gruppe
+		k.button_pressed = schluessel == hoehenform
+		k.pressed.connect(func() -> void: waehle_form(schluessel))
+		_markiere_auswahl(k)
+		raster.add_child(k)
+	_optionen.add_child(raster)
+	var eigenes := Button.new()
+	eigenes.text = "+ Eigenes Bild …"
+	eigenes.tooltip_text = "Graustufenbild als Pinselform: Weiß hebt am stärksten, Schwarz gar nicht. Zum Rand hin blendet es von selbst aus, von breiten Bildern zählt die Mitte.\nAm feinsten werden Bilder im Format EXR, PNG kennt nur 256 Höhenstufen."
+	eigenes.pressed.connect(func() -> void:
+		_oeffne_dialog("Bild für die Pinselform wählen", false, "*.exr, *.png, *.jpg, *.jpeg, *.webp, *.tga, *.bmp, *.hdr", "Bilder",
+			func(pfade: PackedStringArray) -> void: nimm_hoehenform(pfade[0])))
+	_optionen.add_child(eigenes)
+
+
+func waehle_form(schluessel: String) -> void:
+	hoehenform = schluessel
+	hoehenform_bild = _lies_hoehenform(schluessel)
+	einstellung_geaendert.emit()
+	zeige_spaeter()
+
+
+func nimm_hoehenform(pfad: String) -> void:
+	var t := load(pfad) as Texture2D
+	var form := Pinselform.aus_bild(t.get_image() if t else null)
+	if form == null:
+		_melde("%s lässt sich nicht als Pinselform verwenden. Es braucht helle und dunkle Stellen." % pfad.get_file(), true)
+		return
+	_eigene_formen[pfad] = form
+	waehle_form(pfad)
+
+
+func _lies_hoehenform(schluessel: String) -> Image:
+	if schluessel.is_empty():
+		return null
+	return _eigene_formen[schluessel] if _eigene_formen.has(schluessel) else load(Pinselform.ORDNER + schluessel + ".res") as Image
+
+
+## Kleines Relief der Form mit Licht von links oben, ohne Form ein weicher Kreis.
+func _formsymbol(form: Image, kante: int) -> Texture2D:
+	var werte := PackedFloat32Array()
+	if form:
+		var klein := form.duplicate() as Image
+		klein.resize(kante, kante, Image.INTERPOLATE_TRILINEAR)
+		klein.clear_mipmaps()
+		klein.convert(Image.FORMAT_RF)
+		werte = klein.get_data().to_float32_array()
+	var bild := Image.create_empty(kante, kante, false, Image.FORMAT_RGBA8)
+	for y in kante:
+		for x in kante:
+			var c := Color.WHITE
+			if form:
+				var hier := werte[y * kante + x]
+				var licht := 2.0 * hier - werte[y * kante + maxi(x - 1, 0)] - werte[maxi(y - 1, 0) * kante + x]
+				c = Color.from_hsv(0.0, 0.0, clampf(0.35 + hier * 0.5 + licht * 1.5, 0.0, 1.0), smoothstep(0.0, 0.12, hier))
+			else:
+				c.a = 1.0 - smoothstep(0.2, 1.0, (Vector2(x, y) * 2.0 / (kante - 1) - Vector2.ONE).length())
+			bild.set_pixel(x, y, c)
+	return ImageTexture.create_from_image(bild)
+
+
+func _zeige_form_einstellungen() -> void:
+	_haken("Als Stempel", "Ein Klick setzt die Form genau einmal, in der eingestellten Höhe. \nAus: Der Boden wächst, solange du die Maustaste hältst.", stempelt, func(w: bool) -> void:
+		stempelt = w
+		zeige_spaeter())
+	if stempelt:
+		var s := _regler("Höhe" if werkzeug == W.HOEHER else "Tiefe", 0.5, 40.0, 0.1, stempel_hoehe, "m", func(w: float) -> void: stempel_hoehe = w, true)
+		s.tooltip_text = "So viel ändert ein Klick an der höchsten Stelle der Form."
+	_regler_drehung = _regler("Drehung", 0.0, 360.0, 1.0, form_drehung, "°", func(w: float) -> void: form_drehung = w)
+	_regler_drehung.tooltip_text = "Schneller: Strg + Umschalt + Mausrad in der 3D-Ansicht"
+	_haken("Jedes Mal anders drehen", "Dreht die Form nach jedem Strich zufällig, damit sich Berge nicht gleichen.", form_wuerfelt, func(w: bool) -> void: form_wuerfelt = w)
+
+
+## Bemalen und Toenung nur auf flachem oder nur auf steilem Boden.
+func _zeige_neigung() -> void:
+	_haken("Nur bestimmte Neigung", "Malt nur dort, wo der Boden so steil ist wie eingestellt. 0° ist eben, 45° ein steiler Hang.\nIm Pinselkreis leuchtet, was getroffen wird.", nur_neigung, func(w: bool) -> void:
+		nur_neigung = w
+		zeige_spaeter())
+	if not nur_neigung:
+		return
+	# Die Regler schieben sich gegenseitig weiter, damit "ab" nie ueber "bis" liegt.
+	var regler: Array[HSlider] = []
+	regler.append(_regler("Ab", 0.0, 90.0, 1.0, neigung_von, "°", func(w: float) -> void:
+		neigung_von = w
+		if neigung_bis < w:
+			regler[1].value = w))
+	regler.append(_regler("Bis", 0.0, 90.0, 1.0, neigung_bis, "°", func(w: float) -> void:
+		neigung_bis = w
+		if neigung_von > w:
+			regler[0].value = w))
 
 
 func _zeige_feste_hoehe() -> void:

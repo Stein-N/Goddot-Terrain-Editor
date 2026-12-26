@@ -121,6 +121,13 @@ func bereich_um(ort: Vector2, radius: float) -> Rect2i:
 	return Rect2i(von, Vector2i((mitte + r).ceil()) - von + Vector2i.ONE).intersection(alles())
 
 
+## Neigung des Bodens in Grad, 0 ist eben.
+func neigung_bei(ort: Vector2) -> float:
+	var dx := hoehe_bei(ort + Vector2(ZELLE, 0.0)) - hoehe_bei(ort - Vector2(ZELLE, 0.0))
+	var dz := hoehe_bei(ort + Vector2(0.0, ZELLE)) - hoehe_bei(ort - Vector2(0.0, ZELLE))
+	return rad_to_deg(atan(Vector2(dx, dz).length() / (2.0 * ZELLE)))
+
+
 func hoehe_bei(ort: Vector2) -> float:
 	var n := punkte()
 	var p := ((ort + Vector2.ONE * groesse * 0.5) / ZELLE).clamp(Vector2.ZERO, Vector2.ONE * (n - 1))

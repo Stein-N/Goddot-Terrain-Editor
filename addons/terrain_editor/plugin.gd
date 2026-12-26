@@ -4,6 +4,7 @@ extends EditorPlugin
 
 const Pinsel := preload("terrain_pinsel.gd")
 const Leiste := preload("leiste.gd")
+const Pinselform := preload("terrain_pinselform.gd")
 const Bauplatz := preload("terrain_bauplatz.gd")
 const Linien := preload("terrain_linien.gd")
 const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS, Pinsel.Werkzeug.LINIE]
@@ -35,6 +36,10 @@ var _griff := {} ## Seit dem Druecken: { maus, versatz, neu }.
 var _linie_unter_maus := -1
 var _kamera_lage := Transform3D()
 var _regelt := false
+var _form_textur: ImageTexture ## Verkleinerte Pinselform fuer die Vorschau.
+var _form_fuer := [] ## Form und Radius, fuer die sie gilt.
+var _maus_kamera: Camera3D ## Kamera der Ansicht, ueber der die Maus steht.
+var _start_hoehe := 0.0 ## Hoehe an der Stelle, an der der Strich begann.
 
 
 func _enter_tree() -> void:
@@ -45,6 +50,9 @@ func _enter_tree() -> void:
 	_leiste.einstellung_geaendert.connect(_zeige_pinsel)
 	_leiste.groesse_gewuenscht.connect(_aendere_kartengroesse)
 	_leiste.raster_gewuenscht.connect(_aendere_raster)
+	_leiste.hoehenlinien_gewuenscht.connect(func(abstand: float) -> void:
+		if is_instance_valid(_terrain):
+			_terrain.zeige_hoehenlinien(abstand))
 	_leiste.kopie_gewuenscht.connect(_lege_kopie_an)
 	_leiste.boden_gewuenscht.connect(_aendere_boden)
 	_leiste.eigener_boden_gewuenscht.connect(_setze_eigenen_boden)
@@ -99,12 +107,14 @@ func _edit(object: Object) -> void:
 	_lies_linien.call_deferred()
 	if _terrain and _terrain.is_node_ready():
 		_leiste.zeige_terrain(_terrain)
+		_terrain.zeige_hoehenlinien(_leiste.hoehenlinien)
 		_zeige_zonen()
 
 
 func _make_visible(sichtbar: bool) -> void:
 	_leiste.visible = sichtbar
 	if sichtbar and is_instance_valid(_terrain):
+		_terrain.zeige_hoehenlinien(_leiste.hoehenlinien)
 		_zeige_zonen()
 	if not sichtbar:
 		_lass_los()
@@ -121,6 +131,7 @@ func _lass_los() -> void:
 	_ort = Vector2.INF
 	_zeige_pinsel()
 	_entferne_vorschau()
+	_terrain.zeige_hoehenlinien(0.0)
 	_terrain.zeige_zonen(false)
 
 
@@ -163,11 +174,16 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 		return AFTER_GUI_INPUT_PASS
 	var klick := event as InputEventMouseButton
 	if klick and klick.pressed and klick.ctrl_pressed and klick.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		_leiste.aendere_groesse(1 if klick.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+		var richtung := 1 if klick.button_index == MOUSE_BUTTON_WHEEL_UP else -1
+		if klick.shift_pressed and _leiste.hat_form():
+			_leiste.drehe_form(richtung * 15.0)
+		else:
+			_leiste.aendere_groesse(richtung)
 		return AFTER_GUI_INPUT_STOP
 	if _leiste.werkzeug == Pinsel.Werkzeug.AUFKLEBER:
 		return _klebe_mit_maus(kamera, maus)
 	_finde_ort(kamera, maus.position)
+	_maus_kamera = kamera
 	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
 		if klick.pressed and _ort != Vector2.INF and not _malt:
 			if _leiste.nimmt_hoehe:
@@ -214,6 +230,7 @@ func _beginne_strich(umkehren: bool, glaetten := false) -> void:
 	_leiste.stelle_ein(_pinsel, _terrain, glaetten)
 	_pinsel.umkehren = umkehren
 	_pinsel.beginne(_terrain.daten, _ort)
+	_start_hoehe = _terrain.daten.hoehe_bei(_ort)
 	_offen_bereich = Rect2i()
 	_offen_ebenen = 0
 	_naechste_vorschau = 0
@@ -225,7 +242,8 @@ func _beginne_strich(umkehren: bool, glaetten := false) -> void:
 		_zeige_band()
 	else:
 		_tupfe(PackedVector2Array([_ort]), 0.033)
-		set_process(true)
+		_zeige_form(false) # Sonst stuende schon der naechste Stempel auf dem ersten.
+		set_process(not _pinsel.stempelt())
 
 
 func _fuehre_strich(maus: InputEventMouse) -> void:
@@ -269,6 +287,7 @@ func _process(delta: float) -> void:
 		orte.append(_ort)
 	_zuletzt = _ort
 	_tupfe(orte, minf(delta, 0.1))
+	update_overlays() # Die Hoehe unter der Maus aendert sich auch, wenn sie still steht.
 
 
 func _tupfe(orte: PackedVector2Array, dt: float) -> void:
@@ -298,7 +317,7 @@ func _beende_strich() -> void:
 		pass # Schon beim Ziehen gesetzt.
 	elif Pinsel.ist_linie(_pinsel.werkzeug):
 		_pinsel.linie(_linie())
-	elif _zuletzt != _ort:
+	elif _zuletzt != _ort and not _pinsel.stempelt():
 		_pinsel.tupfe(_ort, 0.016)
 	_malt = false
 	_entferne_band()
@@ -306,6 +325,8 @@ func _beende_strich() -> void:
 	if strich.is_empty():
 		return
 	_terrain.aktualisiere(_pinsel.bereich, _pinsel.ebenen)
+	if _pinsel.form and _pinsel.werkzeug != Pinsel.Werkzeug.GLAETTEN:
+		_leiste.wuerfle_drehung()
 	_merke_aktion("Terrain: " + Leiste.INFO[_pinsel.werkzeug][0], strich.vorher, strich.nachher)
 
 
@@ -405,7 +426,9 @@ func _entferne_vorschau() -> void:
 func _zeige_pinsel(umkehren := false, strg := false) -> void:
 	if not is_instance_valid(_terrain) or _terrain.daten == null:
 		return
+	update_overlays()
 	var w := _leiste.werkzeug
+	_zeige_form(_ort != Vector2.INF and _leiste.hat_form() and not _malt and not strg, umkehren)
 	if w != Pinsel.Werkzeug.AUFKLEBER:
 		_entferne_vorschau()
 	if _ort == Vector2.INF or w in OHNE_PINSEL or w == Pinsel.Werkzeug.AUFKLEBER:
@@ -424,7 +447,53 @@ func _zeige_pinsel(umkehren := false, strg := false) -> void:
 	if w == Pinsel.Werkzeug.GEBIET and _leiste.gebiet and not weg:
 		_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig, _leiste.gebiet.farbe)
 		return
-	_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig and _leiste.hat_ecken(), FARBE_WEG if weg else FARBE)
+	_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig and _leiste.hat_ecken(), FARBE_WEG if weg else FARBE, _leiste.neigungsbereich())
+
+
+## Vorschau der Pinselform: beim Anheben mit dem Stempel als fertiger Berg, sonst als Muster auf dem Boden.
+func _zeige_form(an: bool, umkehren := false) -> void:
+	if not an:
+		_terrain.zeige_form(Vector2.ZERO, 0.0, null)
+		return
+	var fuer := [_leiste.hoehenform_bild, _leiste.radius()]
+	if _form_fuer != fuer:
+		_form_fuer = fuer
+		_form_textur = ImageTexture.create_from_image(Pinselform.fuer_radius(fuer[0], fuer[1]))
+	var hoch := (_leiste.werkzeug == Pinsel.Werkzeug.HOEHER) != umkehren
+	_terrain.zeige_form(_ort, _leiste.radius(), _form_textur, deg_to_rad(_leiste.form_drehung), _leiste.stempel_hoehe if hoch and _leiste.stempelt else 0.0,
+			_terrain.daten.hoehe_bei(_ort) if _leiste.begrenzt else INF, FARBE if hoch else FARBE_WEG)
+
+
+## Hoehe und Neigung unter der Maus, beim Formen auch der Unterschied zur Stelle, an der der Strich begann.
+func _hoehenangabe() -> String:
+	if not is_instance_valid(_terrain) or _terrain.daten == null or _ort == Vector2.INF or _leiste.werkzeug in OHNE_PINSEL or _leiste.werkzeug == Pinsel.Werkzeug.AUFKLEBER:
+		return ""
+	var hier := _terrain.daten.hoehe_bei(_ort)
+	var text := "Höhe %s m     Neigung %d°" % [("%.2f" % hier).replace(".", ","), roundi(_terrain.daten.neigung_bei(_ort))]
+	if _malt:
+		text += "     seit Ansatz %s m" % ("%+.2f" % (hier - _start_hoehe)).replace(".", ",")
+	return text
+
+
+func _male_hoehenangabe(flaeche: Control) -> void:
+	var text := _hoehenangabe()
+	if text.is_empty() or not is_instance_valid(_maus_kamera) or _maus_kamera != _kamera_von(flaeche):
+		return
+	var skala := EditorInterface.get_editor_scale()
+	var schrift := flaeche.get_theme_default_font()
+	var hoch := int(14 * skala)
+	var masse := schrift.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, hoch)
+	var ecke := Vector2((flaeche.size.x - masse.x) * 0.5, flaeche.size.y - masse.y - 18.0 * skala)
+	flaeche.draw_rect(Rect2(ecke - Vector2(10, 5) * skala, masse + Vector2(20, 10) * skala), Color(0.0, 0.0, 0.0, 0.55))
+	flaeche.draw_string(schrift, ecke + Vector2(0.0, schrift.get_ascent(hoch)), text, HORIZONTAL_ALIGNMENT_LEFT, -1, hoch, Color.WHITE)
+
+
+func _kamera_von(flaeche: Control) -> Camera3D:
+	for i in 4:
+		var ansicht := EditorInterface.get_editor_viewport_3d(i)
+		if flaeche.get_parent().is_ancestor_of(ansicht):
+			return ansicht.get_camera_3d()
+	return null
 
 
 ## Zeigt die gezogene Linie als farbiges Band auf dem Boden.
@@ -991,12 +1060,9 @@ static func _naechster_im(pfad: PackedVector2Array, ort: Vector2, von: int) -> i
 
 func _forward_3d_draw_over_viewport(flaeche: Control) -> void:
 	if not _bearbeitet_linien():
+		_male_hoehenangabe(flaeche)
 		return
-	var kamera: Camera3D
-	for i in 4:
-		var ansicht := EditorInterface.get_editor_viewport_3d(i)
-		if flaeche.get_parent().is_ancestor_of(ansicht):
-			kamera = ansicht.get_camera_3d()
+	var kamera := _kamera_von(flaeche)
 	if kamera == null:
 		return
 	var skala := EditorInterface.get_editor_scale()
