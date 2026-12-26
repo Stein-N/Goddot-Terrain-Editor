@@ -10,6 +10,7 @@ const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS, Pinsel
 const LINIEN_FARBEN: Array[Color] = [Color(0.45, 0.8, 1.0), Color(1.0, 0.85, 0.55), Color(1.0, 0.55, 0.35)] ## Fluss, Strasse, Kante.
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
+const FARBE_GLATT := Color(0.45, 0.8, 1.0)
 
 var _leiste: Leiste
 var _bauplatz: Button ## In der Leiste ueber der 3D-Ansicht, sichtbar, sobald ein Gebaeude markiert ist.
@@ -152,6 +153,11 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 		return _bearbeite_linien(kamera, event)
 	if not is_instance_valid(_terrain) or not _terrain.is_inside_tree() or _leiste.werkzeug in OHNE_PINSEL:
 		return AFTER_GUI_INPUT_PASS
+	var taste := event as InputEventKey
+	if _leiste.nimmt_hoehe and taste and taste.pressed and taste.keycode == KEY_ESCAPE:
+		_leiste.nimmt_hoehe = false
+		_leiste.zeige_spaeter()
+		return AFTER_GUI_INPUT_STOP
 	var maus := event as InputEventMouse
 	if maus == null:
 		return AFTER_GUI_INPUT_PASS
@@ -164,7 +170,10 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 	_finde_ort(kamera, maus.position)
 	if klick and klick.button_index == MOUSE_BUTTON_LEFT:
 		if klick.pressed and _ort != Vector2.INF and not _malt:
-			_beginne_strich(klick.shift_pressed or _leiste.radiert())
+			if _leiste.nimmt_hoehe:
+				_leiste.uebernimm_hoehe(_terrain.daten.hoehe_bei(_ort))
+			else:
+				_beginne_strich(klick.shift_pressed or _leiste.radiert(), klick.ctrl_pressed and _leiste.kann_glaetten())
 		elif not klick.pressed and _malt:
 			_fuehre_strich(maus)
 			_beende_strich()
@@ -174,7 +183,7 @@ func _forward_3d_gui_input(kamera: Camera3D, event: InputEvent) -> int:
 	if event is InputEventMouseMotion:
 		if _malt:
 			_fuehre_strich(maus)
-		_zeige_pinsel(maus.shift_pressed)
+		_zeige_pinsel(maus.shift_pressed, maus.ctrl_pressed)
 		return AFTER_GUI_INPUT_STOP if _malt else AFTER_GUI_INPUT_PASS
 	return AFTER_GUI_INPUT_PASS
 
@@ -190,7 +199,7 @@ func _finde_ort(kamera: Camera3D, maus: Vector2) -> void:
 		_ort = Vector2.INF
 
 
-func _beginne_strich(umkehren: bool) -> void:
+func _beginne_strich(umkehren: bool, glaetten := false) -> void:
 	if _leiste.werkzeug == Pinsel.Werkzeug.ZONE and _leiste.zone == null and not umkehren:
 		_leiste._melde("Lege links erst eine Spawn-Zone an.")
 		return
@@ -202,7 +211,7 @@ func _beginne_strich(umkehren: bool) -> void:
 		if not da.has(_leiste.gebiet) and not umkehren and da.size() >= TerrainDaten.GEBIETE_MAX:
 			_leiste._melde("Mehr als %d Gebiete passen nicht auf eine Karte." % TerrainDaten.GEBIETE_MAX)
 			return
-	_leiste.stelle_ein(_pinsel, _terrain)
+	_leiste.stelle_ein(_pinsel, _terrain, glaetten)
 	_pinsel.umkehren = umkehren
 	_pinsel.beginne(_terrain.daten, _ort)
 	_offen_bereich = Rect2i()
@@ -393,7 +402,7 @@ func _entferne_vorschau() -> void:
 
 #region Anzeige
 
-func _zeige_pinsel(umkehren := false) -> void:
+func _zeige_pinsel(umkehren := false, strg := false) -> void:
 	if not is_instance_valid(_terrain) or _terrain.daten == null:
 		return
 	var w := _leiste.werkzeug
@@ -401,6 +410,12 @@ func _zeige_pinsel(umkehren := false) -> void:
 		_entferne_vorschau()
 	if _ort == Vector2.INF or w in OHNE_PINSEL or w == Pinsel.Werkzeug.AUFKLEBER:
 		_terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
+		return
+	if _leiste.nimmt_hoehe:
+		_terrain.zeige_pinsel(_ort, 0.25, false, FARBE)
+		return
+	if strg and _leiste.kann_glaetten():
+		_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig and _leiste.hat_ecken(), FARBE_GLATT)
 		return
 	var weg := umkehren or w == Pinsel.Werkzeug.RADIERER or _leiste.radiert()
 	if w == Pinsel.Werkzeug.ZONE and _leiste.zone and not weg:

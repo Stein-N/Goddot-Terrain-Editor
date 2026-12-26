@@ -47,6 +47,8 @@ var eckig := false
 var umkehren := false
 var boden: int = Daten.Boden.ERDE
 var stufe := 2.0 ## Hoehe einer Plateau-Stufe in Metern.
+var begrenzt := false ## Anheben fuellt nur bis zur Hoehe des ersten Klicks, Absenken traegt nur bis dorthin ab.
+var feste_hoehe := NAN ## Auf diese Hoehe zieht Ebnen. NAN: auf die des ersten Klicks.
 var hang := Hang.VORSPRUNG
 var hang_textur := 0 ## Nummer der Hangtextur, siehe TerrainAussehen.HANGARTEN.
 var hang_uebergang := 2.0 ## So breit laeuft ein Vorsprung ringsum in den Hang aus, in Metern. An hohen Waenden bis doppelt so weit.
@@ -164,6 +166,8 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	if werkzeug == Werkzeug.PLATEAU:
 		# Vom angeklickten Boden genau eine Stufe hinauf oder hinab.
 		_ziel_hoehe = (roundf(_ziel_hoehe / stufe) + (-1.0 if umkehren else 1.0)) * stufe
+	elif werkzeug == Werkzeug.EBNEN and not is_nan(feste_hoehe):
+		_ziel_hoehe = feste_hoehe
 	elif werkzeug == Werkzeug.HANG:
 		_schub_x = _maske.duplicate()
 		_schub_z = _maske.duplicate()
@@ -438,8 +442,13 @@ func _hebe(r: Rect2i, ort: Vector2, hub: float) -> void:
 		var dz := z * Daten.ZELLE - halb - ort.y
 		for x in range(r.position.x, r.end.x):
 			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
-			if f > 0.0:
-				h[z * n + x] += hub * f * f * (3.0 - 2.0 * f)
+			if f <= 0.0:
+				continue
+			var i := z * n + x
+			var neu := h[i] + hub * f * f * (3.0 - 2.0 * f)
+			if begrenzt: # Was schon jenseits der Grenze liegt, bleibt, wie es ist.
+				neu = maxf(h[i], minf(neu, _ziel_hoehe)) if hub > 0.0 else minf(h[i], maxf(neu, _ziel_hoehe))
+			h[i] = neu
 
 
 func _glaette(r: Rect2i, ort: Vector2, kraft: float) -> void:
@@ -448,6 +457,7 @@ func _glaette(r: Rect2i, ort: Vector2, kraft: float) -> void:
 	var halb := _d.groesse * 0.5
 	# Bei grossen Pinseln weiter entfernte Nachbarn mitteln, sonst dauert es ewig.
 	var weite := maxi(1, int(radius / Daten.ZELLE / 6.0))
+	kraft = minf(kraft, 0.8) # Ganz ohne den eigenen Wert schaukeln sich Zacken von Punkt zu Punkt auf.
 	var quelle := _d.hoehen.duplicate()
 	var h := _d.hoehen
 	for z in range(r.position.y, r.end.y):
@@ -459,6 +469,10 @@ func _glaette(r: Rect2i, ort: Vector2, kraft: float) -> void:
 			if f > 0.0:
 				var i := z * n + x
 				var mittel := (quelle[z * n + maxi(x - weite, 0)] + quelle[z * n + mini(x + weite, n - 1)] + quelle[oben + x] + quelle[unten + x]) * 0.25
+				if weite > 1:
+					# Wellen, die genau so lang sind wie "weite", sieht nur der direkte Nachbar.
+					var nah := (quelle[z * n + maxi(x - 1, 0)] + quelle[z * n + mini(x + 1, n - 1)] + quelle[maxi(z - 1, 0) * n + x] + quelle[mini(z + 1, n - 1) * n + x]) * 0.25
+					mittel = (mittel + nah) * 0.5
 				h[i] = lerpf(h[i], mittel, kraft * minf(f * 2.0, 1.0))
 
 

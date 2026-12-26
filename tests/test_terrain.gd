@@ -16,6 +16,8 @@ func _init() -> void:
 
 func _laufe() -> void:
 	_pruefe_hoehen()
+	_pruefe_glaetten()
+	_pruefe_grenzen()
 	_pruefe_boden()
 	_pruefe_reihen()
 	_pruefe_groesse()
@@ -144,6 +146,78 @@ func _pruefe_hoehen() -> void:
 	for i in range(-6, 24):
 		steil = maxf(steil, absf(d.hoehe_bei(Vector2(i * 0.5 + 0.5, 0)) - d.hoehe_bei(Vector2(i * 0.5, 0))) / 0.5)
 	_pruefe(steil < 0.6, "Rampe ist begehbar (%.0f Grad)" % rad_to_deg(atan(steil)))
+
+
+## Wellen jeder Laenge muessen verschwinden, auch solche, die genau zum Abstand der gemittelten Nachbarn passen.
+func _pruefe_glaetten() -> void:
+	for radius: float in [4.0, 6.0, 10.0, 15.0, 20.0]:
+		var schlimmste := 0.0
+		for punkte in range(2, 9):
+			var d := TerrainDaten.neu(128)
+			var n := d.punkte()
+			for z in n:
+				for x in n:
+					d.hoehen[z * n + x] = sin(TAU * x / punkte + 0.4) + sin(TAU * z / punkte + 0.4)
+			var vorher := _spanne(d)
+			var p := _pinsel(W.GLAETTEN, radius)
+			p.beginne(d, Vector2.ZERO)
+			for i in 30:
+				p.tupfe(Vector2.ZERO)
+			schlimmste = maxf(schlimmste, _spanne(d) / vorher)
+		# Kleine Pinsel mitteln nur direkte Nachbarn und brauchen fuer lange Wellen laenger.
+		_pruefe(schlimmste < (0.5 if radius < 6.0 else 0.1), "Glaetten mit Radius %d laesst hoechstens %d %% einer Welle stehen" % [radius, roundi(schlimmste * 100.0)])
+	# Ein ruckelnder Editor schickt grosse Zeitschritte.
+	var d := TerrainDaten.neu(64)
+	for i in d.hoehen.size():
+		d.hoehen[i] = i % 2
+	var p := _pinsel(W.GLAETTEN, 4.0)
+	p.beginne(d, Vector2.ZERO)
+	for i in 30:
+		p.tupfe(Vector2.ZERO, 0.1)
+	var mitte := d.hoehen.size() / 2
+	_pruefe(absf(d.hoehen[mitte] - d.hoehen[mitte + 1]) < 0.05, "Glaetten schaukelt sich auch bei grossen Zeitschritten nicht auf")
+
+
+## Hoehenunterschied rund um die Kartenmitte.
+func _spanne(d: TerrainDaten) -> float:
+	var mitte := d.lies(Rect2i(Vector2i.ONE * (d.punkte() / 2 - 4), Vector2i.ONE * 9), TerrainDaten.Ebene.HOEHE)
+	var werte := Array(mitte.hoehen)
+	return werte.max() - werte.min()
+
+
+func _pruefe_grenzen() -> void:
+	# Links eine Senke, in der Mitte Null, rechts eine Kuppe.
+	var d := TerrainDaten.neu(64)
+	var n := d.punkte()
+	for z in n:
+		for x in n:
+			d.hoehen[z * n + x] = signf(x - n / 2) * 2.0 if absi(x - n / 2) > 4 else 0.0
+	var start := d.hoehen.duplicate()
+	for absenken: bool in [false, true]:
+		d.hoehen = start.duplicate()
+		var p := _pinsel(W.HOEHER, 10.0)
+		p.begrenzt = true
+		p.umkehren = absenken
+		p.beginne(d, Vector2.ZERO)
+		for i in 60:
+			p.tupfe(Vector2.ZERO)
+		p.beende()
+		var senke := d.hoehe_bei(Vector2(-4, 0))
+		var kuppe := d.hoehe_bei(Vector2(4, 0))
+		if absenken:
+			_pruefe(is_zero_approx(kuppe) and senke == -2.0, "Nur Kuppen abtragen: Kuppe auf %.2f, Senke bleibt bei %.2f" % [kuppe, senke])
+		else:
+			_pruefe(is_zero_approx(senke) and kuppe == 2.0, "Nur Senken fuellen: Senke auf %.2f, Kuppe bleibt bei %.2f" % [senke, kuppe])
+	d.hoehen = start.duplicate()
+	var p := _pinsel(W.EBNEN, 6.0)
+	p.feste_hoehe = 3.5
+	var strich := _male(p, d, [Vector2(4, 0)])
+	_pruefe(is_equal_approx(d.hoehe_bei(Vector2(4, 0)), 3.5), "Ebnen auf feste Hoehe: %.2f m" % d.hoehe_bei(Vector2(4, 0)))
+	d.schreibe(strich.vorher)
+	_pruefe(d.hoehen == start, "Rueckgaengig nach Ebnen auf feste Hoehe")
+	p.feste_hoehe = NAN
+	_male(p, d, [Vector2(8, 0), Vector2(0, 0)])
+	_pruefe(is_equal_approx(d.hoehe_bei(Vector2.ZERO), 2.0), "Ohne feste Hoehe zaehlt der erste Klick")
 
 
 func _pruefe_boden() -> void:

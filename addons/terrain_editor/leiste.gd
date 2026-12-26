@@ -31,11 +31,11 @@ const MITGELIEFERT := TerrainObjektTyp.MITGELIEFERT
 ## Werkzeug -> [Name, Symbol, Erklaerung, Durchmesser in m, Staerke in %]. Durchmesser 0: kein Regler.
 const INFO := {
 	W.AUSWAHL: ["Auswählen", "auswahl", "Kein Pinsel. Du kannst wie gewohnt Dinge in der Szene anklicken und verschieben.", 0, 0],
-	W.HOEHER: ["Höher", "hoeher", "Hebt den Boden an, solange du die Maustaste hältst.\nUmschalt: tiefer.", 8, 40],
-	W.TIEFER: ["Tiefer", "tiefer", "Senkt den Boden ab, solange du die Maustaste hältst.\nUmschalt: höher.", 8, 40],
+	W.HOEHER: ["Höher", "hoeher", "Hebt den Boden an, solange du die Maustaste hältst.\nUmschalt: tiefer.\nStrg: glätten.", 8, 40],
+	W.TIEFER: ["Tiefer", "tiefer", "Senkt den Boden ab, solange du die Maustaste hältst.\nUmschalt: höher.\nStrg: glätten.", 8, 40],
 	W.GLAETTEN: ["Glätten", "glaetten", "Macht Hügel und Kanten weicher.", 8, 50],
-	W.EBNEN: ["Ebnen", "ebnen", "Zieht alles auf die Höhe, an der du zu malen beginnst. Gut für Bauplätze.", 8, 100],
-	W.PLATEAU: ["Plateau", "plateau", "Hebt den Boden genau eine Stufe an, mit steiler Kante. Beim Loslassen wird sie geglättet.\nUmschalt: eine Stufe hinab.", 8, 0],
+	W.EBNEN: ["Ebnen", "ebnen", "Zieht alles auf die Höhe, an der du zu malen beginnst, oder auf eine feste Höhe. Gut für Bauplätze.\nStrg: glätten.", 8, 100],
+	W.PLATEAU: ["Plateau", "plateau", "Hebt den Boden genau eine Stufe an, mit steiler Kante. Beim Loslassen wird sie geglättet.\nUmschalt: eine Stufe hinab.\nStrg: glätten.", 8, 0],
 	W.RAMPE: ["Rampe", "rampe", "Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.", 4, 0],
 	W.HANG: ["Abhang", "hang", "", 6, 50],
 	W.BODEN: ["Bemalen", "boden", "Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.\nUmschalt: zurück zu Wiese.", 5, 100],
@@ -67,10 +67,10 @@ const GRUPPEN := {
 }
 ## Form des Abhang-Pinsels -> [Name, Erklaerung]
 const HANG := {
-	Pinsel.Hang.VORSPRUNG: ["Vorsprung", "Zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt.\nUmschalt: Nische in den Hang graben."],
-	Pinsel.Hang.AUSBEULEN: ["Ausbeulen", "Schiebt den Hang nach außen, solange du die Maustaste hältst. Fuß und Oberkante bleiben gleich hoch.\nUmschalt: eindrücken."],
-	Pinsel.Hang.STEILER: ["Steiler", "Macht aus einem sanften Hang eine steile Wand, solange du die Maustaste hältst. Setz in der Mitte des Hangs an.\nUmschalt: weicher."],
-	Pinsel.Hang.ZERKLUEFTEN: ["Zerklüften", "Gibt glatten Wänden Rippen und Rinnen. Ebener Boden bleibt, wie er ist.\nUmschalt: weicher."],
+	Pinsel.Hang.VORSPRUNG: ["Vorsprung", "Zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt.\nUmschalt: Nische in den Hang graben.\nStrg: glätten."],
+	Pinsel.Hang.AUSBEULEN: ["Ausbeulen", "Schiebt den Hang nach außen, solange du die Maustaste hältst. Fuß und Oberkante bleiben gleich hoch.\nUmschalt: eindrücken.\nStrg: glätten."],
+	Pinsel.Hang.STEILER: ["Steiler", "Macht aus einem sanften Hang eine steile Wand, solange du die Maustaste hältst. Setz in der Mitte des Hangs an.\nUmschalt: weicher.\nStrg: glätten."],
+	Pinsel.Hang.ZERKLUEFTEN: ["Zerklüften", "Gibt glatten Wänden Rippen und Rinnen. Ebener Boden bleibt, wie er ist.\nUmschalt: weicher.\nStrg: glätten."],
 	Pinsel.Hang.TEXTUR: ["Textur", "Malt, aus welchem Fels ein Abhang besteht. Zu sehen ist das, wo es steil ist oder wo du Fels gemalt hast.\nUmschalt: zurück zum Standard."],
 }
 const ZONEN := "res://terrain_objekte/zonen"
@@ -92,6 +92,10 @@ var staerken := {}
 var boden := 1
 var belag := 1
 var stufe := 2.0
+var begrenzt := false
+var hoehe_fest := false ## Ebnen zieht auf "feste_hoehe" statt auf die Hoehe des ersten Klicks.
+var feste_hoehe := 0.0
+var nimmt_hoehe := false ## Der naechste Klick ins Gelaende liest die Hoehe ab, statt zu malen.
 var hang := Pinsel.Hang.VORSPRUNG
 var hang_textur := 0
 var unruhe := 40.0 ## In Prozent.
@@ -267,6 +271,7 @@ func zeige_spaeter() -> void:
 
 func waehle(w: int) -> void:
 	werkzeug = w as Pinsel.Werkzeug
+	nimmt_hoehe = false
 	(_knoepfe[w] as Button).button_pressed = true
 	_zeige_optionen()
 	werkzeug_gewechselt.emit()
@@ -282,14 +287,16 @@ func radius() -> float:
 	return groessen[werkzeug] * 0.5 if groessen[werkzeug] > 0.0 else 0.5
 
 
-## Uebertraegt alle Einstellungen auf den Pinsel.
-func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
-	p.werkzeug = werkzeug
+## Uebertraegt alle Einstellungen auf den Pinsel. Mit "glaetten" glaettet er, in Groesse und Form des gewaehlten Werkzeugs.
+func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
+	p.werkzeug = W.GLAETTEN if glaetten else werkzeug
 	p.radius = radius()
-	p.staerke = staerken[werkzeug] / 100.0
+	p.staerke = staerken[p.werkzeug] / 100.0
 	p.eckig = eckig and hat_ecken()
 	p.boden = belag if werkzeug == W.STRASSE else boden
 	p.stufe = stufe
+	p.begrenzt = begrenzt
+	p.feste_hoehe = feste_hoehe if hoehe_fest else NAN
 	p.hang = hang
 	p.hang_textur = hang_textur
 	p.unruhe = unruhe / 100.0
@@ -324,6 +331,11 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt) -> void:
 
 func radiert() -> bool:
 	return werkzeug in [W.ZONE, W.GEBIET] and zonen_radieren
+
+
+## Glaettet dieses Werkzeug, solange Strg gedrueckt ist? Das gilt fuer alle, die Hoehen aendern, ausser See und Linien.
+func kann_glaetten() -> bool:
+	return werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU] or (werkzeug == W.HANG and hang != Pinsel.Hang.TEXTUR)
 
 
 func hat_ecken() -> bool:
@@ -731,6 +743,13 @@ func _zeige_optionen() -> void:
 		_regler("Unruhig", 0.0, 100.0, 5.0, unruhe, "%", func(w: float) -> void: unruhe = w).tooltip_text = "0 zeichnet glatte Ränder. Darüber wirkt der Vorsprung wie gewachsener Fels."
 	elif staerken[werkzeug] > 0.0 and not (werkzeug == W.HANG and hang == Pinsel.Hang.TEXTUR):
 		_regler("Dichte" if werkzeug in [W.STREUEN, W.FOLIAGE] else "Stärke", 5.0, 100.0, 5.0, staerken[werkzeug], "%", func(w: float) -> void: staerken[werkzeug] = w)
+	if werkzeug in [W.HOEHER, W.TIEFER]:
+		_haken("Nur Senken füllen" if werkzeug == W.HOEHER else "Nur Kuppen abtragen",
+			"Hebt nur an, was tiefer liegt als die Stelle, an der du ansetzt, und nie darüber hinaus.\nUmschalt: Kuppen bis auf diese Höhe abtragen." if werkzeug == W.HOEHER
+			else "Senkt nur ab, was höher liegt als die Stelle, an der du ansetzt, und nie tiefer.\nUmschalt: Senken bis auf diese Höhe füllen.",
+			begrenzt, func(w: bool) -> void: begrenzt = w)
+	if werkzeug == W.EBNEN:
+		_zeige_feste_hoehe()
 	if werkzeug == W.PLATEAU:
 		_regler("Stufe", 0.5, 6.0, 0.5, stufe, "m", func(w: float) -> void: stufe = w)
 	if tiefen.has(werkzeug):
@@ -744,6 +763,36 @@ func _zeige_optionen() -> void:
 		_haken("Auch Straßen und Boden", "Setzt den Boden zusätzlich auf Wiese zurück und entfernt Tönungen.", auch_boden, func(w: bool) -> void: auch_boden = w)
 	if hat_ecken():
 		_haken("Eckiger Pinsel", "Für gerade Kanten und rechte Winkel.", eckig, func(w: bool) -> void: eckig = w)
+
+
+func _zeige_feste_hoehe() -> void:
+	_haken("Feste Höhe", "Zieht den Boden auf eine eingestellte Höhe statt auf die, an der du ansetzt.\nGemessen wird vom Ursprung des Terrains aus.", hoehe_fest, func(w: bool) -> void:
+		hoehe_fest = w
+		zeige_spaeter())
+	if hoehe_fest:
+		var s := _regler("Höhe", -30.0, 60.0, 0.05, feste_hoehe, "m", func(w: float) -> void: feste_hoehe = w)
+		# Hohe Berge und tiefe Seen liegen ausserhalb des Reglers, eintippen und aufnehmen geht trotzdem.
+		s.allow_greater = true
+		s.allow_lesser = true
+		s.set_value_no_signal(feste_hoehe)
+	var k := Button.new()
+	k.text = "Jetzt ins Gelände klicken …" if nimmt_hoehe else "Höhe aufnehmen"
+	k.icon = get_theme_icon(&"ColorPick", &"EditorIcons")
+	k.toggle_mode = true
+	k.button_pressed = nimmt_hoehe
+	k.tooltip_text = "Danach ins Gelände klicken: Die Höhe dort wird zur festen Höhe. Esc bricht ab."
+	k.toggled.connect(func(an: bool) -> void:
+		nimmt_hoehe = an
+		zeige_spaeter())
+	_optionen.add_child(k)
+
+
+## Uebernimmt eine Hoehe aus dem Gelaende, siehe "nimmt_hoehe".
+func uebernimm_hoehe(hoehe: float) -> void:
+	nimmt_hoehe = false
+	hoehe_fest = true
+	feste_hoehe = snappedf(hoehe, 0.05)
+	zeige_spaeter()
 
 
 func _zeige_hang() -> void:

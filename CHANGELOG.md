@@ -12,6 +12,10 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 - Bäume und Pflanzen für Abhänge: Hangkiefer, krummer Laubbaum, Hangbusch, Hangfarn, Efeu und Polsterblumen, eigene Modelle möglich
 - Neues Werkzeug *Gebiet*: Städte, Routen und Ereignisse markieren, mit Signalen für dein Spiel und weich wechselnder Musik
 - Verdecktes hinter Hügeln und Klippen lässt sich beim Zeichnen weglassen (*Huegel Verdecken*)
+- **Strg** glättet jetzt bei allen Höhenpinseln, ohne das Werkzeug zu wechseln
+- *Höher* und *Tiefer* können nur Senken füllen oder nur Kuppen abtragen
+- *Ebnen* auf eine feste Höhe, eingetippt oder aus dem Gelände aufgenommen
+- Behoben: *Glätten* ließ mit großen Pinseln manche kurzen Wellen einfach stehen
 
 ## 1.0.0
 

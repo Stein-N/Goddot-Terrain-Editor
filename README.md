@@ -30,8 +30,8 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Werkzeug | Was es macht | Mit Umschalt |
 | --- | --- | --- |
 | Höher / Tiefer | Boden anheben oder absenken, solange du drückst | umgekehrt |
-| Glätten | Hügel und Kanten weicher machen | |
-| Ebnen | Alles auf die Höhe des ersten Klicks bringen | |
+| Glätten | Hügel und Kanten weicher machen. Geht auch mit **Strg** bei den anderen Höhenpinseln | |
+| Ebnen | Alles auf die Höhe des ersten Klicks oder auf eine feste Höhe bringen | |
 | Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
 | Rampe | Von unten nach oben ziehen | |
 | Abhang | Vorsprünge einzeichnen, Hänge ausbeulen, steiler machen, zerklüften oder ihre Textur ändern | Nische, eindrücken, weicher, Standardtextur |
@@ -55,10 +55,17 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 
 - **Strg + Mausrad** ändert die Pinselgröße.
 - Neben jedem Regler steht sein Wert. Hineinklicken, eintippen, **Enter**. **Esc** bricht ab.
+- **Strg** bei Höher, Tiefer, Ebnen, Plateau und Abhang: glätten, solange du malst. Es zählt die Größe des gewählten Werkzeugs und die Stärke von *Glätten*. Strg vor dem Klick drücken, der Kreis wird dann blau.
 - **Strg** beim Ziehen von Linien: gerade Linie. **Strg + Umschalt**: in 45°-Schritten.
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
 - Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Senken füllen und auf Höhe bringen
+
+- **Nur Senken füllen** bei *Höher* hebt nur an, was tiefer liegt als die Stelle, an der du ansetzt. Gräben und Löcher füllen sich bis zu dieser Höhe, der Rest bleibt stehen.
+- **Nur Kuppen abtragen** bei *Tiefer* ist das Gegenstück. **Umschalt** wechselt zwischen beiden.
+- **Feste Höhe** bei *Ebnen* bringt getrennte Flächen auf genau dieselbe Höhe. Wert einstellen oder **Höhe aufnehmen** anklicken und danach eine Stelle im Gelände.
 
 ## Abhänge formen und bepflanzen
 
