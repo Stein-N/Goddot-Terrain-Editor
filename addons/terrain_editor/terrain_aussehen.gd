@@ -7,7 +7,27 @@ extends Resource
 ## Dieses Aussehen legt die Werkzeugleiste an. Neue Karten uebernehmen es.
 const GEMEINSAM := "res://terrain_objekte/aussehen.tres"
 const FEST := 8 ## So viele Boeden sind eingebaut.
-const EIGENE_MAX := 8
+const EIGENE_MAX := 16 ## Eigene Boeden und Strassen zusammen.
+const HANG_MAX := 24 ## Eigene Hangtexturen.
+## Mitgelieferte Texturen fuer Abhaenge. Die Nummern stehen in den Karten, bitte nur hinten ergaenzen.
+## Nummer 0 ist zugleich der Boden "Fels". "tiefe" ist die Tiefe des Reliefs in Metern.
+const HANGARTEN: Array[Dictionary] = [
+	{ name = "Bergwand", datei = "bergwand", farbe = Color(0.54, 0.50, 0.45), tiefe = 0.30, kachel = HANG_KACHEL },
+	{ name = "Schichtfels", datei = "schichtfels", farbe = Color(0.70, 0.53, 0.38), tiefe = 0.30, kachel = HANG_KACHEL },
+	{ name = "Schiefer", datei = "schiefer", farbe = Color(0.33, 0.36, 0.41), tiefe = 0.25, kachel = HANG_KACHEL },
+	{ name = "Moosfels", datei = "moosfels", farbe = Color(0.42, 0.46, 0.33), tiefe = 0.30, kachel = HANG_KACHEL },
+	{ name = "Kalkfels", datei = "kalkfels", farbe = Color(0.76, 0.74, 0.69), tiefe = 0.30, kachel = HANG_KACHEL },
+	{ name = "Erdhang", datei = "erdhang", farbe = Color(0.50, 0.38, 0.27), tiefe = 0.18, kachel = HANG_KACHEL },
+	{ name = "Eiswand", datei = "eiswand", farbe = Color(0.66, 0.81, 0.90), tiefe = 0.22, kachel = HANG_KACHEL },
+	{ name = "Bruchstein", datei = "bruchstein", farbe = Color(0.54, 0.50, 0.45), tiefe = 0.12, kachel = 5.0 },
+]
+const HANG_KACHEL := 10.0 ## Kantenlaenge ihrer Kacheln in Metern.
+const HANG_FEST := 8
+## Eigene Hangtexturen werden wie Boeden angesprochen, ihre Nummern beginnen hier.
+const HANG := 100
+## Und ab hier das, was an den mitgelieferten Hangtexturen ausgetauscht ist. HANG_ERSATZ + 2 gehoert zum Schiefer.
+## Die Bergwand hat hier nichts, sie ist der Boden "Fels".
+const HANG_ERSATZ := 200
 
 @export_group("Farben")
 ## Faerben die mitgelieferten Texturen um. Bei eigenen Texturen ohne Wirkung.
@@ -44,6 +64,13 @@ const EIGENE_MAX := 8
 @export var eigene: Array[TerrainBodenTyp] = []: set = _setze_eigene
 
 @export_group("Haenge")
+## Diese Textur bekommen alle Abhaenge, auf die nichts anderes gemalt ist.
+@export var hang_standard := 0: set = _setze_hang_standard
+## Eigene Texturen fuer Abhaenge. Die Reihenfolge gehoert zu den gemalten Karten, bitte nicht umsortieren.
+@export var eigene_haenge: Array[TerrainBodenTyp] = []: set = _setze_eigene_haenge
+## Ausgetauschte Texturen und Reliefstaerken der mitgelieferten, in der Reihenfolge von hang_standard. Leere Plaetze
+## bleiben, wie sie sind. Die Bergwand tauschst du oben bei den Boeden als Fels aus.
+@export var hang_ersatz: Array[TerrainBodenTyp] = []: set = _setze_hang_ersatz
 ## Ab dieser Steigung wird der Boden automatisch zu Fels. 90 schaltet das aus.
 @export_range(10.0, 90.0, 1.0, "suffix:°") var fels_ab_winkel := 45.0: set = _setze_winkel
 
@@ -64,6 +91,10 @@ func boeden() -> PackedInt32Array:
 
 
 func eigener(boden: int) -> TerrainBodenTyp:
+	if boden >= HANG_ERSATZ:
+		return hang_ersatz[boden - HANG_ERSATZ] if boden - HANG_ERSATZ < hang_ersatz.size() else null
+	if boden >= HANG:
+		return eigene_haenge[boden - HANG] if boden - HANG < eigene_haenge.size() else null
 	return eigene[boden - FEST] if boden >= FEST and boden - FEST < eigene.size() else null
 
 
@@ -74,8 +105,46 @@ func freier_platz() -> int:
 	return -1
 
 
+## Alle benutzbaren Hangtexturen: erst die mitgelieferten, ab HANG_FEST die eigenen.
+func haenge() -> PackedInt32Array:
+	var aus := PackedInt32Array(range(HANG_FEST))
+	for i in mini(eigene_haenge.size(), HANG_MAX):
+		if eigene_haenge[i]:
+			aus.append(HANG_FEST + i)
+	return aus
+
+
+func hang_name(art: int) -> String:
+	if art < HANG_FEST:
+		return HANGARTEN[art].name
+	var typ := eigener(HANG + art - HANG_FEST)
+	return typ.name if typ else hang_name(0)
+
+
+func freier_hang() -> int:
+	for i in HANG_MAX:
+		if i >= eigene_haenge.size() or eigene_haenge[i] == null:
+			return HANG + i
+	return -1
+
+
+## Zeigt im Inspektor die Namen der Hangtexturen statt ihrer Nummern.
+func _validate_property(eigenschaft: Dictionary) -> void:
+	if eigenschaft.name == &"hang_standard":
+		eigenschaft.hint = PROPERTY_HINT_ENUM
+		eigenschaft.hint_string = ",".join(Array(haenge()).map(func(art: int) -> String: return "%s:%d" % [hang_name(art).replace(",", " ").replace(":", " "), art]))
+
+
 ## Liest eine Eigenschaft eines Bodens: name, textur, normalbild, hoehenbild, relief, groesse, farbe, lose, randstein.
 func lies(boden: int, was: StringName) -> Variant:
+	if was == &"hang_standard":
+		return hang_standard
+	if boden >= HANG_ERSATZ and was != &"textursatz":
+		var art := HANGARTEN[boden - HANG_ERSATZ]
+		var ersatz := eigener(boden)
+		if was == &"name" or (was == &"farbe" and (ersatz == null or ersatz.textur == null)):
+			return art[was]
+		return ersatz.get(was) if ersatz else { &"relief": 1.0, &"groesse": art.kachel }.get(was)
 	if boden >= FEST and was != &"textursatz":
 		var typ := eigener(boden)
 		return typ.get(was) if typ else null
@@ -95,10 +164,22 @@ func lies(boden: int, was: StringName) -> Variant:
 
 func setze(boden: int, was: StringName, wert: Variant) -> void:
 	geaendert = true
+	if was == &"hang_standard":
+		hang_standard = wert
+		return
 	if was == &"textursatz":
 		for teil: StringName in wert:
 			setze(boden, teil, wert[teil])
 		return
+	if boden >= HANG_ERSATZ and eigener(boden) == null:
+		var neu := TerrainBodenTyp.new()
+		neu.name = HANGARTEN[boden - HANG_ERSATZ].name
+		neu.groesse = HANGARTEN[boden - HANG_ERSATZ].kachel
+		var liste := hang_ersatz.duplicate()
+		if liste.size() <= boden - HANG_ERSATZ:
+			liste.resize(boden - HANG_ERSATZ + 1)
+		liste[boden - HANG_ERSATZ] = neu
+		hang_ersatz = liste
 	if boden >= FEST:
 		if eigener(boden):
 			eigener(boden).set(was, wert)
@@ -137,11 +218,16 @@ func setze(boden: int, was: StringName, wert: Variant) -> void:
 ## Belegt einen eigenen Platz oder gibt ihn mit null frei. Andere Plaetze verrutschen dabei nicht.
 func setze_eigenen(boden: int, typ: TerrainBodenTyp) -> void:
 	geaendert = true
-	var liste := eigene.duplicate()
-	if liste.size() <= boden - FEST:
-		liste.resize(boden - FEST + 1)
-	liste[boden - FEST] = typ
-	eigene = liste
+	var am_hang := boden >= HANG
+	var platz := boden - (HANG if am_hang else FEST)
+	var liste := (eigene_haenge if am_hang else eigene).duplicate()
+	if liste.size() <= platz:
+		liste.resize(platz + 1)
+	liste[platz] = typ
+	if am_hang:
+		eigene_haenge = liste
+	else:
+		eigene = liste
 
 
 func farben() -> PackedColorArray:
@@ -165,15 +251,33 @@ func _setze_normalbilder(w: Array[Texture2D]) -> void: normalbilder = w; emit_ch
 func _setze_hoehenbilder(w: Array[Texture2D]) -> void: hoehenbilder = w; emit_changed()
 func _setze_reliefs(w: PackedFloat32Array) -> void: reliefs = w; emit_changed()
 func _setze_textur_groessen(w: PackedFloat32Array) -> void: textur_groessen = w; emit_changed()
+func _setze_hang_standard(w: int) -> void: hang_standard = w; emit_changed()
 func _setze_eigene(w: Array[TerrainBodenTyp]) -> void:
-	for typ in eigene:
+	_beobachte(eigene, w)
+	eigene = w
+	emit_changed()
+
+
+func _setze_eigene_haenge(w: Array[TerrainBodenTyp]) -> void:
+	_beobachte(eigene_haenge, w)
+	eigene_haenge = w
+	notify_property_list_changed()
+	emit_changed()
+
+
+func _setze_hang_ersatz(w: Array[TerrainBodenTyp]) -> void:
+	_beobachte(hang_ersatz, w)
+	hang_ersatz = w
+	emit_changed()
+
+
+func _beobachte(alte: Array[TerrainBodenTyp], neue: Array[TerrainBodenTyp]) -> void:
+	for typ in alte:
 		if typ and typ.changed.is_connected(emit_changed):
 			typ.changed.disconnect(emit_changed)
-	eigene = w
-	for typ in eigene:
+	for typ in neue:
 		if typ and not typ.changed.is_connected(emit_changed):
 			typ.changed.connect(emit_changed)
-	emit_changed()
 
 
 func _setze_randstein(w: bool) -> void: randstein = w; emit_changed()

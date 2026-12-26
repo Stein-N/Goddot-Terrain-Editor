@@ -16,6 +16,12 @@ signal wasser_verlassen
 ## Ein Monster einer Spawn-Zone ist erschienen bzw. verschwindet, weil der Spieler zu weit weg ist.
 signal monster_erschienen(monster: Node3D, zone: TerrainSpawnZone)
 signal monster_verschwunden(monster: Node3D, zone: TerrainSpawnZone)
+## Der Spieler hat eine Stadt, eine Route oder ein anderes gemaltes Gebiet betreten bzw. verlassen.
+## Steht er beim Start schon darin, kommt das Signal gleich im ersten Physik-Schritt.
+signal gebiet_betreten(gebiet: TerrainGebiet)
+signal gebiet_verlassen(gebiet: TerrainGebiet)
+## Der Spieler hat ein Gebiet betreten, bei dem unter "ereignis" etwas eingetragen ist.
+signal gebiet_ereignis(ereignis: StringName, gebiet: TerrainGebiet)
 ## Der Spieler hat eine Sprungkante erreicht. "richtung" zeigt dorthin, wo es hinuntergeht.
 signal sprungkante(richtung: Vector3)
 ## Die Rastergroesse wurde umgestellt.
@@ -31,6 +37,8 @@ const Wellen := preload("terrain_wellen.gd")
 const Felsen := preload("terrain_felsen.gd")
 const Sicht := preload("terrain_sicht.gd")
 const Blende := preload("terrain_blende.gd")
+const Verdecker := preload("terrain_verdecker.gd")
+const Gebiete := preload("terrain_gebiete.gd")
 const SHADER := preload("shader/terrain.gdshader")
 const GRAS_SHADER := preload("shader/gras.gdshader")
 const WASSER_SHADER := preload("shader/wasser.gdshader")
@@ -38,14 +46,18 @@ const FALL_SHADER := preload("shader/wasserfall.gdshader")
 const FELS_SHADER := preload("shader/felsen.gdshader")
 ## Mitgelieferte Texturen in der Reihenfolge von TerrainDaten.Boden, dazu ihre Kachelgroesse in Metern.
 const BODEN_TEXTUREN: Array[Texture2D] = [preload("boeden/wiese.res"), preload("boeden/erde.res"), preload("boeden/sand.res"), preload("boeden/fels.res"), preload("boeden/waldboden.res"), preload("boeden/pflaster.res"), preload("boeden/asphalt.res"), preload("boeden/kies.res")]
-const BODEN_KACHELN: Array[float] = [5.0, 4.0, 4.0, 5.0, 4.0, 2.4, 4.0, 2.4]
+const BODEN_KACHELN: Array[float] = [5.0, 4.0, 4.0, TerrainAussehen.HANG_KACHEL, 4.0, 2.4, 4.0, 2.4]
 ## So tief reicht ihr Relief in Metern.
-const BODEN_TIEFEN: Array[float] = [0.025, 0.02, 0.022, 0.12, 0.035, 0.04, 0.008, 0.035]
+const BODEN_TIEFEN: Array[float] = [0.025, 0.02, 0.022, 0.30, 0.035, 0.04, 0.008, 0.035]
 const EIGENE_TIEFE := 0.03
+## So viele Plaetze kann der Boden-Shader haben. Benutzt wird die kleinste Fassung, die fuer die Karte reicht.
+const PLATZZAHLEN: Array[int] = [8, 10, 12, 16, 24]
+const EINZELN := 16 ## So viele Bodentexturen bindet der Shader einzeln in voller Aufloesung.
 ## Mittlere Farbe dieser Texturen, gemessen von tools/boeden_bauen.gd.
 const MITTEL: Array[Color] = [Color(0.47, 0.70, 0.30), Color(0.77, 0.64, 0.47), Color(0.90, 0.82, 0.65), Color(0.54, 0.50, 0.45), Color(0.36, 0.39, 0.21), Color(0.72, 0.67, 0.56), Color(0.43, 0.43, 0.45), Color(0.63, 0.58, 0.49)]
 const RASTER: Array[int] = [8, 16, 32] ## Waehlbare Kantenlaengen eines Blocks in Metern.
 const ZELLE := TerrainDaten.ZELLE
+const HANG_SCHWENK := deg_to_rad(28.0) ## So weit drehen sich Hangpflanzen hoechstens zur Seite.
 const FERN_AB := 70.0 ## Ab hier zeichnet ein groeberes Gitter. Bis dahin hat sich das feine schon angeglichen.
 const SCHUERZE := 1.0
 const STUFE := 0.45 ## Groessere Spruenge des Spiegels zwischen zwei Punkten gehoeren zu einem Wasserfall.
@@ -65,6 +77,13 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export var spieler: Node3D: set = _setze_spieler
 ## Laesst Monster aus den gemalten Spawn-Zonen erscheinen. Fuer Zwischensequenzen ausschalten.
 @export var monster_spawnen := true
+@export_group("Gebiete")
+## Blendet die Musik der gemalten Gebiete ineinander. Ausschalten, wenn dein Spiel das selbst macht, oder fuer Kaempfe.
+@export var gebiete_musik := true
+## Laeuft, solange die Figur in keinem Gebiet mit eigener Musik ist.
+@export var grundmusik: AudioStream
+@export_range(-60.0, 12.0, 0.5, "suffix:dB") var grundmusik_lautstaerke := 0.0
+@export var musik_bus := &"Master"
 @export_group("Wasser")
 ## Fluesse nehmen die Spielfigur mit, sobald sie tiefer als bis zu den Knien darin steht. Dafuer muss sie ein CharacterBody3D sein.
 @export var stroemung_schiebt := true
@@ -108,6 +127,9 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export_range(0.0, 100.0, 1.0, "suffix:m") var sicht_rand := 16.0
 ## Diese Kamera entscheidet, was zu sehen ist. Leer: die gerade aktive.
 @export var sicht_kamera: Camera3D
+## Zeichnet im Spiel nicht, was komplett hinter Huegeln und Klippen liegt, auch Figuren und Gebaeude (Occlusion Culling).
+## Lohnt sich in bergigen Karten und kostet etwas CPU. Fuer Hoehlen und Keller unter dem Terrain aus lassen.
+@export var huegel_verdecken := false: set = _setze_huegel_verdecken
 @export_group("Kollision")
 ## Haelt die Spielfigur am Ufer auf. Zum Surfen im Spiel ausschalten.
 @export var wasser_sperrt := true: set = _setze_wasser_sperrt
@@ -127,6 +149,11 @@ var _textur_a: ImageTexture
 var _textur_b: ImageTexture
 var _textur_c: ImageTexture
 var _textur_d: ImageTexture
+var _plaetze := PackedInt32Array(range(8)) ## Platz im Shader -> Nummer des Bodens.
+var _eigene_gruppen := 0 ## Bit 0: Boeden 8 bis 11 sind gemalt, Bit 1: 12 bis 15 und so weiter.
+var _textur_mehr: Texture2DArray ## boden_e und boden_f.
+var _textur_hang: ImageTexture
+var _hang_benutzt := PackedByteArray() ## Gemalte Werte aus daten.hang_art, die auf der Karte vorkommen.
 var _kacheln: Array[MeshInstance3D] = [] ## Je Block erst das feine, dann das grobe Gitter.
 var _gras: Array[MultiMeshInstance3D] = []
 var _objekte: Array[Node3D] = []
@@ -140,10 +167,14 @@ var _spawner: Node
 var _foliage: Foliage
 var _aufkleber: Aufkleber
 var _sicht: Sicht ## Nur im Spiel.
+var _verdecker: Verdecker ## Nur im Spiel und nur mit huegel_verdecken.
 var _textur_toenung: ImageTexture
 var merke_treffbar := Engine.is_editor_hint() ## Nur zum Bekleben noetig, im Spiel nicht.
 var _treffbar := {} ## Block -> gesetzte Objekte mit ihrer Lage, damit der Aufkleber-Pinsel sie findet.
 var _textur_zonen: ImageTexture
+var _gebiet_gewaehlt: TerrainGebiet ## Liegt im Editor ueber allen anderen.
+var _gebiet_oben := -1 ## Seine Nummer, 0 solange es nirgends gemalt ist. -1: gar keine Gebiete zeigen.
+var _gebiet_bild := PackedByteArray() ## Je Punkt die Nummern der zwei obersten Gebiete.
 var _koerper: StaticBody3D
 var _form: CollisionShape3D
 var _vorlagen := {}
@@ -158,12 +189,17 @@ var _im_wasser := false
 var _gras_weg := 0.0
 var _letzter_ort := Vector3.INF
 
+## Einmalige Ereignisse, die schon ausgeloest haben. Mit dem Spielstand speichern und beim Laden wieder setzen.
+static var erledigte_ereignisse: Array[StringName] = []
+
 static var _gitter := {} ## Rastergroesse -> feines und grobes Gitter.
 static var _gras_mesh: ArrayMesh
 static var _rauschen: ImageTexture
 static var _mittelwerte := {}
 static var merke_relief := Engine.is_editor_hint() ## Berechnete Reliefs im Aussehen speichern.
 static var _relief_ebenen := {} ## Zusammenstellung der Bilder -> Texture2DArray
+static var _boden_shader := {} ## [Plaetze, mit gemalten Hangtexturen] -> Shader
+static var _hang_ebenen := {} ## Zusammenstellung der Hangtexturen -> Texture2DArray
 static var _nebel_mesh: QuadMesh
 static var _tropfen_mesh: SphereMesh
 static var _klang: AudioStreamWAV
@@ -183,6 +219,7 @@ func _ready() -> void:
 	set_notify_transform(true)
 	if not Engine.is_editor_hint():
 		_suche_spieler.call_deferred()
+		Gebiete.stelle_bereit(self)
 
 
 ## Ohne zugewiesene Figur gilt der erste Node in der Gruppe "spieler".
@@ -232,6 +269,13 @@ func boden_bei(welt: Vector3) -> StringName:
 		var typ := aussehen.eigener(boden) if aussehen else null
 		return StringName(typ.name) if typ else &"Wiese"
 	return TerrainDaten.BODEN_NAMEN[boden]
+
+
+## Name der Felstextur an dieser Stelle, z. B. Bergwand oder Schiefer, auch wenn hier gerade Wiese waechst.
+func fels_bei(welt: Vector3) -> StringName:
+	var a := aussehen if aussehen else TerrainAussehen.new()
+	var art := daten.hangart_bei(_lokal(welt))
+	return StringName(a.hang_name(art if art >= 0 and art in a.haenge() else a.hang_standard))
 
 
 ## Liegt an dieser Stelle Wasser?
@@ -321,6 +365,30 @@ static func karte_bei(wer: Node, welt: Vector3) -> TerrainWelt:
 func spawn_zone_bei(welt: Vector3) -> TerrainSpawnZone:
 	var nr := daten.zone_bei(_lokal(welt))
 	return daten.zonen_typen[nr - 1] if nr > 0 and nr <= daten.zonen_typen.size() else null
+
+
+## Das wichtigste Gebiet an dieser Stelle oder null: zuerst zaehlt der Rang, dann das zuletzt angelegte.
+func gebiet_bei(welt: Vector3) -> TerrainGebiet:
+	var bestes: TerrainGebiet
+	for g in gebiete_bei(welt):
+		if bestes == null or g.rang >= bestes.rang:
+			bestes = g
+	return bestes
+
+
+## Alle Gebiete an dieser Stelle, denn sie duerfen sich ueberlappen.
+func gebiete_bei(welt: Vector3) -> Array[TerrainGebiet]:
+	var aus: Array[TerrainGebiet] = []
+	var bits := daten.gebiete_bits(_lokal(welt))
+	for i in daten.gebiete_typen.size() if bits else 0:
+		if bits & (1 << i) and daten.gebiete_typen[i]:
+			aus.append(daten.gebiete_typen[i])
+	return aus
+
+
+## Die Gebiete, in denen die Spielfigur gerade steht.
+func gebiete_hier() -> Array[TerrainGebiet]:
+	return Gebiete.hier()
 
 
 ## Alle Monster, die gerade durch Spawn-Zonen da sind.
@@ -563,6 +631,38 @@ func _setze_raster_groesse(wert: int) -> void:
 	raster_geaendert.emit()
 
 
+func _setze_huegel_verdecken(wert: bool) -> void:
+	huegel_verdecken = wert
+	if _bereit:
+		_baue_verdecker()
+
+
+func _baue_verdecker(bereich := Rect2i()) -> void:
+	if Engine.is_editor_hint():
+		return
+	if not huegel_verdecken:
+		if _verdecker:
+			remove_child(_verdecker)
+			_verdecker.queue_free()
+			_verdecker = null
+		_schalte_culling()
+		return
+	if _verdecker == null:
+		_verdecker = Verdecker.new()
+		add_child(_verdecker, false, INTERNAL_MODE_BACK)
+	_verdecker.baue(daten, bereich)
+	_schalte_culling()
+
+
+## Godot prueft Verdeckung nur, wenn das Bild es verlangt. Ohne Terrain, das es braucht, gilt wieder die Projekteinstellung.
+func _schalte_culling(ohne_mich := false) -> void:
+	if not is_inside_tree() or Engine.is_editor_hint():
+		return
+	var bild := get_viewport()
+	bild.use_occlusion_culling = ProjectSettings.get_setting("rendering/occlusion_culling/use_occlusion_culling", false) \
+			or get_tree().get_nodes_in_group(&"terrain_welt").any(func(t: TerrainWelt) -> bool: return t.huegel_verdecken and t.get_viewport() == bild and not (ohne_mich and t == self))
+
+
 func _setze_wasser_sperrt(wert: bool) -> void:
 	wasser_sperrt = wert
 	if _sperre:
@@ -603,10 +703,12 @@ func _aktualisiere_aussehen() -> void:
 	var lose: Array = []
 	var vorhanden: Array = []
 	var faktoren := PackedVector3Array()
-	for i in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
-		var da := i < TerrainAussehen.FEST or a.eigener(i) != null
+	_plaetze = PackedInt32Array(Array(a.boeden()).filter(func(i: int) -> bool: return i < TerrainAussehen.FEST or _eigene_gruppen & (1 << (i / 4 - 2))))
+	for platz in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
+		var i := _plaetze[platz] if platz < _plaetze.size() else 0
+		var da := platz < _plaetze.size()
 		var eigene: Texture2D = a.lies(i, &"textur") if da else null
-		var t := eigene if eigene else (BODEN_TEXTUREN[i] if i < TerrainAussehen.FEST else null)
+		var t := eigene if eigene else (BODEN_TEXTUREN[i] if da and i < TerrainAussehen.FEST else null)
 		var farbe: Color = a.lies(i, &"farbe") if da else Color.WHITE
 		var faktor := Vector3.ONE
 		if eigene:
@@ -625,9 +727,15 @@ func _aktualisiere_aussehen() -> void:
 		randsteine.append(da and a.lies(i, &"randstein"))
 		lose.append(da and a.lies(i, &"lose"))
 	_material.set_shader_parameter(&"faktoren", faktoren)
-	_stelle_relief_ein(a)
+	var haenge := _stelle_haenge_ein(a, texturen)
+	_stelle_relief_ein(a, haenge)
+	var quellen := _plaetze.duplicate()
+	while quellen.size() < TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
+		quellen.append(-1)
+	_material.set_shader_parameter(&"quellen", quellen)
+	_material.shader = _hole_shader(PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())], _textur_hang != null)
 	_material.set_shader_parameter(&"farben", farben)
-	_material.set_shader_parameter(&"texturen", texturen)
+	_material.set_shader_parameter(&"texturen", texturen.slice(0, EINZELN))
 	_material.set_shader_parameter(&"mit_textur", mit_textur)
 	_material.set_shader_parameter(&"textur_groessen", groessen)
 	_material.set_shader_parameter(&"mit_randstein", randsteine)
@@ -637,7 +745,7 @@ func _aktualisiere_aussehen() -> void:
 	_material.set_shader_parameter(&"fels_ab", cos(deg_to_rad(a.fels_ab_winkel)) if a.fels_ab_winkel < 90.0 else -1.0)
 	_gras_material.set_shader_parameter(&"farbe", a.hohes_gras)
 	for m: ShaderMaterial in [_fels_material] + _fels_blenden.values():
-		m.set_shader_parameter(&"farbe", farben[TerrainDaten.Boden.FELS])
+		m.set_shader_parameter(&"farbe", farben[TerrainDaten.Boden.FELS] if haenge[0].art == 0 else haenge[0].farbe)
 		m.set_shader_parameter(&"moos", farben[TerrainDaten.Boden.WIESE])
 	for material: ShaderMaterial in [_wasser_material, _fall_material]:
 		material.set_shader_parameter(&"farbe_flach", a.wasser_flach)
@@ -663,7 +771,7 @@ func baue_neu() -> void:
 	_nutze_eigene_typen()
 	if _material == null:
 		_material = ShaderMaterial.new()
-		_material.shader = SHADER
+		_material.shader = _hole_shader(8, false)
 		_gras_material = ShaderMaterial.new()
 		_gras_material.shader = GRAS_SHADER
 		_wasser_material = ShaderMaterial.new()
@@ -829,7 +937,7 @@ func _baue_alle_objekte() -> void:
 
 
 func _raeume_auf() -> void:
-	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage, _aufkleber, _sicht]]:
+	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage, _aufkleber, _sicht, _verdecker]]:
 		for knoten: Node in liste:
 			if knoten:
 				remove_child(knoten)
@@ -842,6 +950,7 @@ func _raeume_auf() -> void:
 	_foliage = null
 	_aufkleber = null
 	_sicht = null
+	_verdecker = null
 	_treffbar.clear()
 	_koerper = null
 	_sperre = null
@@ -909,6 +1018,8 @@ func vorschau(bereich: Rect2i, ebenen: int) -> void:
 	if not bereich.has_area() and not ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
 		return
 	_lade_texturen(ebenen)
+	if ebenen & TerrainDaten.Ebene.GEBIETE:
+		_zeichne_gebiete(bereich)
 	if ebenen & TerrainDaten.Ebene.HOEHE:
 		for i in _bloecke_in(bereich):
 			_passe_box_an(i, _hoehen_spanne(bereich))
@@ -931,6 +1042,8 @@ func vorschau(bereich: Rect2i, ebenen: int) -> void:
 func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 	_lade_texturen(ebenen)
 	var e := TerrainDaten.Ebene
+	if ebenen & e.GEBIETE and _gebiet_oben >= 0:
+		zeige_gebiete(_gebiet_gewaehlt)
 	if ebenen & e.HOEHE:
 		var form := _form.shape as HeightMapShape3D
 		var n := daten.punkte()
@@ -948,6 +1061,8 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 		for i in _bloecke_in(bereich):
 			var start := Vector2i(_kachel_start(i) / ZELLE)
 			_setze_box(i, _hoehen_spanne(Rect2i(start, Vector2i.ONE * (roundi(raster_groesse / ZELLE) + 1))))
+		if huegel_verdecken:
+			_baue_verdecker(bereich)
 	if ebenen & (e.HOEHE | e.GRAS | e.BODEN):
 		for i in _bloecke_in(bereich):
 			_baue_gras(i)
@@ -978,6 +1093,8 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 func zeige_zonen(an: bool) -> void:
 	if _material == null:
 		return
+	_gebiet_oben = -1
+	_gebiet_bild.clear()
 	_material.set_shader_parameter(&"zeige_zonen", an)
 	if not an:
 		_textur_zonen = null
@@ -997,12 +1114,69 @@ func zeige_zonen(an: bool) -> void:
 	_material.set_shader_parameter(&"zonenkarte", _textur_zonen)
 
 
+## Blendet die Gebiete farbig ein, das gewaehlte zuoberst. Wo sich zwei ueberlappen, wechseln sich ihre Farben in Streifen ab.
+func zeige_gebiete(gewaehlt: TerrainGebiet) -> void:
+	if _material == null:
+		return
+	zeige_zonen(false)
+	_gebiet_gewaehlt = gewaehlt
+	_gebiet_oben = daten.gebiete_typen.find(gewaehlt) + 1
+	var farben := PackedColorArray()
+	farben.resize(32)
+	for i in daten.gebiete_typen.size():
+		if daten.gebiete_typen[i]:
+			farben[i + 1] = daten.gebiete_typen[i].farbe
+	_material.set_shader_parameter(&"zonen_farben", farben)
+	_material.set_shader_parameter(&"zeige_zonen", true)
+	_zeichne_gebiete(daten.alles())
+
+
+func _zeichne_gebiete(bereich: Rect2i) -> void:
+	if _gebiet_oben < 0:
+		return
+	if _gebiet_oben != daten.gebiete_typen.find(_gebiet_gewaehlt) + 1:
+		zeige_gebiete(_gebiet_gewaehlt) # Mit dem ersten Abdruck bekommt ein neues Gebiet erst seine Nummer.
+		return
+	var n := daten.punkte()
+	if daten.gebiete.is_empty():
+		_textur_zonen = null
+		_gebiet_bild.clear()
+		_material.set_shader_parameter(&"zonenkarte", null)
+		return
+	if _gebiet_bild.size() != n * n * 2:
+		_gebiet_bild.resize(n * n * 2)
+		bereich = daten.alles()
+	var oben := 1 << (_gebiet_oben - 1) if _gebiet_oben > 0 else 0
+	var gemerkt := { 0: [0, 0] } # Dieselben Bits kommen meist viele Male vor.
+	for z in range(bereich.position.y, bereich.end.y):
+		for i in range(z * n + bereich.position.x, z * n + bereich.end.x):
+			var bits := daten.gebiete[i]
+			if not gemerkt.has(bits):
+				var nummern := []
+				if bits & oben:
+					nummern.append(_gebiet_oben)
+				for k in range(TerrainDaten.GEBIETE_MAX, 0, -1):
+					if bits & (1 << (k - 1)) and k != _gebiet_oben:
+						nummern.append(k)
+				nummern.append(0)
+				gemerkt[bits] = nummern
+			var paar: Array = gemerkt[bits]
+			_gebiet_bild[i * 2] = paar[0]
+			_gebiet_bild[i * 2 + 1] = paar[1] if paar[0] else 0
+	var bild := _bild(_gebiet_bild, Image.FORMAT_RG8, n)
+	if _textur_zonen and _textur_zonen.get_format() == Image.FORMAT_RG8 and _textur_zonen.get_width() == n:
+		_textur_zonen.update(bild)
+	else:
+		_textur_zonen = ImageTexture.create_from_image(bild)
+	_material.set_shader_parameter(&"zonenkarte", _textur_zonen)
+
+
 func _lade_texturen(ebenen: int) -> void:
 	var n := daten.punkte()
 	var e := TerrainDaten.Ebene
 	if ebenen & e.FARBE or _textur_h == null:
 		_lade_toenung(n)
-	if ebenen & e.ZONEN and Engine.is_editor_hint() and _material.get_shader_parameter(&"zeige_zonen"):
+	if ebenen & e.ZONEN and _gebiet_oben < 0 and Engine.is_editor_hint() and _material.get_shader_parameter(&"zeige_zonen"):
 		zeige_zonen(true)
 	if _textur_h == null:
 		_textur_h = ImageTexture.create_from_image(_bild(daten.hoehen.to_byte_array(), Image.FORMAT_RF, n))
@@ -1012,7 +1186,10 @@ func _lade_texturen(ebenen: int) -> void:
 		_material.set_shader_parameter(&"boden_a", _textur_a)
 		_material.set_shader_parameter(&"boden_b", _textur_b)
 		_textur_c = null
+		_textur_mehr = null
+		_textur_hang = null
 		_lade_eigene_boeden(n)
+		_lade_hangarten(n)
 		return
 	if ebenen & e.HOEHE:
 		_textur_h.update(_bild(daten.hoehen.to_byte_array(), Image.FORMAT_RF, n))
@@ -1020,6 +1197,7 @@ func _lade_texturen(ebenen: int) -> void:
 		_textur_a.update(_bild(daten.boden_a, Image.FORMAT_RGBA8, n))
 		_textur_b.update(_bild(daten.boden_b, Image.FORMAT_RGBA8, n))
 		_lade_eigene_boeden(n)
+		_lade_hangarten(n)
 
 
 func _lade_toenung(n: int) -> void:
@@ -1036,13 +1214,98 @@ func _lade_toenung(n: int) -> void:
 		_aktualisiere_aussehen() # Erst jetzt werden die Durchschnittsfarben eigener Texturen gebraucht.
 
 
-## Stellt die Reliefkarten zusammen: erst die acht mitgelieferten, dahinter die eigener Texturen.
-func _stelle_relief_ein(a: TerrainAussehen) -> void:
+## Was der Shader zu jedem Wert in daten.hang_art wissen muss. Geladen wird nur, was die Karte braucht.
+## Boeden ab EINZELN liegen mit im selben Texturstapel, denn einzeln gebundene Texturen sind knapp.
+func _stelle_haenge_ein(a: TerrainAussehen, boeden: Array) -> Array[Dictionary]:
+	var da := a.haenge()
+	var standard := a.hang_standard if a.hang_standard in da else 0
+	var angaben: Array[Dictionary] = []
+	var texturen: Array[Texture2D] = []
+	for wert in 1 + TerrainAussehen.HANG_FEST + TerrainAussehen.HANG_MAX:
+		var art := wert - 1 if wert > 0 and wert - 1 in da else standard
+		var e := { art = art, lage = -1, farbe = a.fels, kachel = 1.0, textur = null }
+		if art >= TerrainAussehen.HANG_FEST:
+			var typ := a.eigener(TerrainAussehen.HANG + art - TerrainAussehen.HANG_FEST)
+			e.textur = typ.textur
+			e.kachel = maxf(typ.groesse, 0.1)
+			e.farbe = _mittlere_farbe(typ.textur) if typ.textur and daten.toenung else typ.farbe
+			e.lage = -2 # Ohne Textur zaehlt nur die Farbe.
+		elif art > 0:
+			var mit := TerrainAussehen.HANGARTEN[art]
+			var ersatz: Texture2D = a.lies(TerrainAussehen.HANG_ERSATZ + art, &"textur")
+			e.kachel = mit.kachel
+			e.farbe = mit.farbe
+			if ersatz:
+				e.textur = ersatz
+				e.kachel = maxf(a.lies(TerrainAussehen.HANG_ERSATZ + art, &"groesse"), 0.1)
+				e.farbe = _mittlere_farbe(ersatz)
+			elif wert == 0 or wert in _hang_benutzt:
+				e.textur = load("res://addons/terrain_editor/boeden/hang_%s.res" % mit.datei)
+		if e.textur and (wert == 0 or wert in _hang_benutzt):
+			if not texturen.has(e.textur):
+				texturen.append(e.textur)
+			e.lage = texturen.find(e.textur)
+		angaben.append(e)
+	var boden_lagen := PackedInt32Array()
+	for i in boeden.size():
+		var t: Texture2D = boeden[i] if i >= EINZELN else null
+		if t and not texturen.has(t):
+			texturen.append(t)
+		boden_lagen.append(texturen.find(t) if t else -1)
+	_material.set_shader_parameter(&"boden_lagen", boden_lagen)
+	_material.set_shader_parameter(&"hang_lagen", PackedInt32Array(angaben.map(func(e: Dictionary) -> int: return e.lage)))
+	_material.set_shader_parameter(&"hang_farben", PackedColorArray(angaben.map(func(e: Dictionary) -> Color: return e.farbe)))
+	_material.set_shader_parameter(&"hang_kacheln", PackedFloat32Array(angaben.map(func(e: Dictionary) -> float: return e.kachel)))
+	_material.set_shader_parameter(&"hangtexturen", _hole_hangtexturen(texturen))
+	return angaben
+
+
+## Der Boden-Shader mit so vielen Plaetzen und nur dem, was die Karte braucht. Ungenutzte Plaetze kosten sonst spuerbar
+## Zeit: Mit allen 24 dauert der Boden fast dreimal so lang wie mit 8.
+static func _hole_shader(plaetze: int, hangkarte: bool) -> Shader:
+	var schluessel := [plaetze, hangkarte]
+	if not _boden_shader.has(schluessel):
+		var s := Shader.new()
+		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte))
+		_boden_shader[schluessel] = s
+	return _boden_shader[schluessel]
+
+
+static func _hole_hangtexturen(texturen: Array[Texture2D]) -> Texture2DArray:
+	const KANTE := 1024
+	if texturen.is_empty():
+		return null
+	if _hang_ebenen.has(texturen):
+		return _hang_ebenen[texturen]
+	if _hang_ebenen.size() > 3: # Beim Ausprobieren im Editor nicht endlos sammeln.
+		_hang_ebenen.clear()
+	var bilder: Array[Image] = []
+	for t in texturen:
+		var bild: Image = t.get_image().duplicate() if t.get_image() else null
+		if bild == null or (bild.is_compressed() and bild.decompress() != OK):
+			bild = Image.create_empty(KANTE, KANTE, false, Image.FORMAT_RGBA8)
+			bild.fill(Color(0.5, 0.5, 0.5))
+		bild.clear_mipmaps()
+		bild.convert(Image.FORMAT_RGBA8)
+		if bild.get_size() != Vector2i(KANTE, KANTE):
+			bild.resize(KANTE, KANTE, Image.INTERPOLATE_CUBIC)
+		bild.generate_mipmaps()
+		bilder.append(bild)
+	var ebenen := Texture2DArray.new()
+	if ebenen.create_from_images(bilder) != OK:
+		return null
+	_hang_ebenen[texturen.duplicate()] = ebenen
+	return ebenen
+
+
+## Stellt die Reliefkarten zusammen: erst die acht mitgelieferten, dahinter die eigener Texturen und der Abhaenge.
+func _stelle_relief_ein(a: TerrainAussehen, haenge: Array[Dictionary]) -> void:
 	var lagen := PackedInt32Array()
 	var tiefen := PackedFloat32Array()
 	var eigene := []
-	for i in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
-		var da := i < TerrainAussehen.FEST or a.eigener(i) != null
+	for platz in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
+		var i := _plaetze[platz] if platz < _plaetze.size() else 0
+		var da := platz < _plaetze.size()
 		var textur: Texture2D = a.lies(i, &"textur") if da else null
 		var staerke: float = a.lies(i, &"relief") if da and relief else 0.0
 		if staerke <= 0.0 or (i >= TerrainAussehen.FEST and textur == null):
@@ -1055,6 +1318,39 @@ func _stelle_relief_ein(a: TerrainAussehen) -> void:
 		else:
 			lagen.append(i)
 			tiefen.append(BODEN_TIEFEN[i] * staerke)
+	var hang_lagen := PackedInt32Array()
+	var hang_tiefen := PackedFloat32Array()
+	var hang_staerken := PackedFloat32Array()
+	for e in haenge:
+		var lage := -1
+		var tiefe := 0.0
+		var staerke := 0.0
+		if e.art == 0: # Wie der Boden "Fels".
+			lage = lagen[TerrainDaten.Boden.FELS]
+			tiefe = tiefen[TerrainDaten.Boden.FELS]
+			staerke = a.lies(TerrainDaten.Boden.FELS, &"relief") if lage >= 0 else 0.0
+		elif relief and e.lage >= 0:
+			var nr: int = e.art - TerrainAussehen.HANG_FEST
+			var eintrag: Array = ["hang", e.art]
+			staerke = 1.0
+			tiefe = EIGENE_TIEFE
+			var platz: int = TerrainAussehen.HANG + nr if nr >= 0 else TerrainAussehen.HANG_ERSATZ + e.art
+			staerke = a.lies(platz, &"relief")
+			if a.lies(platz, &"textur"):
+				eintrag = [platz, a.lies(platz, &"textur"), a.lies(platz, &"normalbild"), a.lies(platz, &"hoehenbild")]
+			else:
+				tiefe = TerrainAussehen.HANGARTEN[e.art].tiefe
+			tiefe *= staerke
+			if staerke > 0.0:
+				if not eigene.has(eintrag):
+					eigene.append(eintrag)
+				lage = TerrainAussehen.FEST + eigene.find(eintrag)
+		hang_lagen.append(lage)
+		hang_tiefen.append(tiefe)
+		hang_staerken.append(staerke)
+	_material.set_shader_parameter(&"hang_relief_lagen", hang_lagen)
+	_material.set_shader_parameter(&"hang_relief_tiefen", hang_tiefen)
+	_material.set_shader_parameter(&"hang_relief_staerken", hang_staerken)
 	if merke_relief: # Reliefs entfernter Texturen nicht weiter mitspeichern.
 		for boden: int in a.reliefdaten.keys():
 			if (boden >= TerrainAussehen.FEST and a.eigener(boden) == null) or a.lies(boden, &"textur") == null:
@@ -1080,7 +1376,7 @@ static func _hole_relief(eigene: Array, a: TerrainAussehen) -> Texture2DArray:
 	for i in TerrainAussehen.FEST:
 		bilder.append(karte.lies(i))
 	for bild: Array in eigene:
-		var fertig := _relief_von(bild, a)
+		var fertig := (load("res://addons/terrain_editor/boeden/hang_relief.res") as Relief).lies(bild[1]) if bild[0] is String else _relief_von(bild, a)
 		if fertig == null:
 			fertig = Image.create_empty(Relief.N, Relief.N, true, Image.FORMAT_RGBA8)
 			fertig.fill(Color(0.5, 0.5, 1.0))
@@ -1129,8 +1425,17 @@ static func _mittlere_farbe(textur: Texture2D) -> Color:
 	return _mittelwerte[textur]
 
 
-## Die beiden Zusatztexturen gibt es nur, wenn eigene Boeden gemalt sind.
+## Die Zusatztexturen gibt es nur, wenn eigene Boeden gemalt sind.
 func _lade_eigene_boeden(n: int) -> void:
+	_lade_weitere_boeden(n)
+	var gruppen := 0
+	for k in 4:
+		var feld: PackedByteArray = [daten.boden_c, daten.boden_d, daten.boden_e, daten.boden_f][k]
+		if feld and feld.count(0) < feld.size():
+			gruppen |= 1 << k
+	if gruppen != _eigene_gruppen:
+		_eigene_gruppen = gruppen
+		_aktualisiere_aussehen() # Texturen und Shader fuer die jetzt gemalten Boeden.
 	if daten.boden_c.is_empty():
 		_textur_c = null
 		_textur_d = null
@@ -1143,6 +1448,39 @@ func _lade_eigene_boeden(n: int) -> void:
 		return
 	_material.set_shader_parameter(&"boden_c", _textur_c)
 	_material.set_shader_parameter(&"boden_d", _textur_d)
+
+
+func _lade_weitere_boeden(n: int) -> void:
+	var gab_es := _textur_mehr != null
+	if daten.boden_e.is_empty():
+		_textur_mehr = null
+	else:
+		var bilder: Array[Image] = [_bild(daten.boden_e, Image.FORMAT_RGBA8, n), _bild(daten.boden_f, Image.FORMAT_RGBA8, n)]
+		if gab_es and _textur_mehr.get_width() == n:
+			for i in 2:
+				_textur_mehr.update_layer(bilder[i], i)
+			return
+		_textur_mehr = Texture2DArray.new()
+		_textur_mehr.create_from_images(bilder)
+	_material.set_shader_parameter(&"boden_mehr", _textur_mehr)
+	_material.set_shader_parameter(&"mit_boden_mehr", _textur_mehr != null)
+
+
+func _lade_hangarten(n: int) -> void:
+	var benutzt := PackedByteArray()
+	for wert in range(1, 1 + TerrainAussehen.HANG_FEST + TerrainAussehen.HANG_MAX) if daten.hang_art else []:
+		if daten.hang_art.has(wert):
+			benutzt.append(wert)
+	if benutzt.is_empty():
+		_textur_hang = null
+	elif _textur_hang and _textur_hang.get_width() == n:
+		_textur_hang.update(_bild(daten.hang_art, Image.FORMAT_R8, n))
+	else:
+		_textur_hang = ImageTexture.create_from_image(_bild(daten.hang_art, Image.FORMAT_R8, n))
+	_material.set_shader_parameter(&"hangkarte", _textur_hang)
+	if benutzt != _hang_benutzt:
+		_hang_benutzt = benutzt
+		_aktualisiere_aussehen() # Laedt neu benutzte Texturen nach und laesst andere wieder los.
 
 
 func _bild(bytes: PackedByteArray, format: Image.Format, n: int) -> Image:
@@ -2185,7 +2523,7 @@ func _baue_objekte(bloecke: Variant) -> void:
 				continue
 			var ort := Vector2(liste[i], liste[i + 1])
 			if typ.art == TerrainObjektTyp.Art.EINZELN:
-				_merke_objekt(gemeint[block], typ, int(liste[i + 5]), func(_v: Vorlage) -> Transform3D: return _lage_einzeln(ort, liste[i + 2], liste[i + 3]))
+				_merke_objekt(gemeint[block], typ, int(liste[i + 5]), func(_v: Vorlage) -> Transform3D: return _lage_am_hang(ort, liste[i + 2], liste[i + 3], typ.standort) if typ.am_hang() else _lage_einzeln(ort, liste[i + 2], liste[i + 3]))
 				continue
 			# Ist das Modell kuerzer als sein Platz, fuellen mehrere die Laenge aus.
 			var meter := liste[i + 4]
@@ -2213,7 +2551,7 @@ func _waehle_vorlage(typ: TerrainObjektTyp, zufall: int) -> Vorlage:
 	if szene == null:
 		return null
 	var vorlage := _hole_vorlage(szene)
-	if typ.auto_kollision and not typ.schwimmt:
+	if typ.auto_kollision and not typ.schwimmt and typ.standort != TerrainObjektTyp.Standort.HANG_ANLIEGEND:
 		vorlage.ergaenze_kollision(typ.art == TerrainObjektTyp.Art.KETTE)
 	if vorlage.sichtweite != typ.sichtweite:
 		vorlage.sichtweite = typ.sichtweite
@@ -2257,6 +2595,26 @@ func _lage_einzeln(ort: Vector2, drehung: float, skala: float) -> Transform3D:
 	for ab: Vector2 in [Vector2(0.25, 0), Vector2(-0.25, 0), Vector2(0, 0.25), Vector2(0, -0.25)]:
 		h = minf(h, daten.hoehe_bei(ort + ab))
 	return Transform3D(Basis(Vector3.UP, drehung).scaled(Vector3.ONE * skala), Vector3(ort.x, h, ort.y))
+
+
+## Dreht ein Modell so, dass seine Rueckseite im Hang steckt. Auf ebenem Boden zeigt es irgendwohin.
+func _lage_am_hang(ort: Vector2, drehung: float, skala: float, standort: TerrainObjektTyp.Standort) -> Transform3D:
+	const EBEN := 0.97
+	var n := daten.normale_um(ort, 0.3)
+	var aufrecht := standort == TerrainObjektTyp.Standort.HANG_AUFRECHT
+	var vorn := Vector3(n.x, 0, n.z).normalized()
+	var schwenk := wrapf(drehung, -PI, PI) / PI * HANG_SCHWENK
+	if n.y > EBEN:
+		vorn = Vector3(cos(drehung), 0, sin(drehung))
+		schwenk = 0.0
+	if not aufrecht:
+		# Entlang der Flaeche hinauf. Auf ebenem Boden gibt es kein Hinauf, dann zaehlt die Zufallsrichtung.
+		var hinauf := (-vorn - n * n.dot(-vorn)).normalized()
+		vorn = n
+		var flach := Basis(hinauf.cross(n), hinauf, n)
+		return Transform3D(Basis(n, schwenk * 0.6) * flach.scaled(Vector3.ONE * skala), Vector3(ort.x, _gezeichnete_hoehe(ort), ort.y))
+	var lage := Basis(Vector3.UP.cross(vorn), Vector3.UP, vorn)
+	return Transform3D(Basis(Vector3.UP, schwenk) * lage.scaled(Vector3.ONE * skala), Vector3(ort.x, _gezeichnete_hoehe(ort), ort.y))
 
 
 ## Worauf ein Objekt liegt: auf dem Grund oder knapp ueber dem Wasser.
@@ -2600,6 +2958,7 @@ func wende_an(zustand: Dictionary) -> void:
 	if zustand.has("wasser"): ebenen |= TerrainDaten.Ebene.WASSER
 	if zustand.has("kanten"): ebenen |= TerrainDaten.Ebene.KANTEN
 	if zustand.has("zonen"): ebenen |= TerrainDaten.Ebene.ZONEN
+	if zustand.has("gebiete"): ebenen |= TerrainDaten.Ebene.GEBIETE
 	if zustand.has("toenung"): ebenen |= TerrainDaten.Ebene.FARBE
 	if zustand.has("aufkleber"):
 		ebenen |= TerrainDaten.Ebene.AUFKLEBER
@@ -2676,7 +3035,16 @@ func ist_geteilt() -> bool:
 	return false
 
 
+func _exit_tree() -> void:
+	if huegel_verdecken:
+		_schalte_culling(true)
+
+
 func _enter_tree() -> void:
+	if _bereit and not Engine.is_editor_hint():
+		Gebiete.stelle_bereit(self)
+	if _bereit and huegel_verdecken:
+		_schalte_culling()
 	if Engine.is_editor_hint():
 		add_to_group(&"terrain_welt_editor")
 		update_configuration_warnings()

@@ -1,0 +1,16 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/hangkiefer_1.res" id="1_muhn5"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_m4tkc"]
+radius = 0.2
+height = 2.4889755
+
+[node name="Hangkiefer1" type="StaticBody3D" unique_id=770095012]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=768757779]
+mesh = ExtResource("1_muhn5")
+
+[node name="Form" type="CollisionShape3D" parent="." unique_id=587781980]
+transform = Transform3D(0.99913394, -0.040177174, 0.010825983, 0.040177174, 0.8638091, -0.5022147, 0.010825983, 0.5022147, 0.86467516, -0.05, 1.025, 0.67499995)
+shape = SubResource("CapsuleShape3D_m4tkc")

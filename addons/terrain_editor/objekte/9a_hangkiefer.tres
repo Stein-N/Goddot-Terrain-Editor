@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_hhtk8"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangkiefer_1.tscn" id="2_700rp"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangkiefer_2.tscn" id="3_k1cx3"]
+
+[resource]
+script = ExtResource("1_hhtk8")
+name = "Hangkiefer"
+szenen = Array[PackedScene]([ExtResource("2_700rp"), ExtResource("3_k1cx3")])
+abstand = 3.2
+standort = 1
+auto_kollision = false
+skala_min = 0.75
+skala_max = 1.25

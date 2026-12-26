@@ -177,6 +177,8 @@ func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteA
 	var a := d.boden_a
 	var c := d.boden_c
 	var c2 := d.boden_d
+	var c3 := d.boden_e
+	var c4 := d.boden_f
 	var je := roundi(_kante() / ZELLE)
 	var start := Vector2i(nr % _je_seite(), nr / _je_seite()) * je
 	var halb := d.groesse * 0.5
@@ -207,6 +209,9 @@ func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteA
 				if c:
 					for q in 4:
 						weg += c[m + q] + c2[m + q]
+				if c3:
+					for q in 4:
+						weg += c3[m + q] + c4[m + q]
 				if weg > 100:
 					continue
 			# Fester Zufall je Punkt, damit beim Malen nichts springt.

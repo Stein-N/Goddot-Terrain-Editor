@@ -18,11 +18,11 @@ func _laufe() -> void:
 func _pruefe_eigene_boeden() -> void:
 	print("Eigene Boeden")
 	var a := TerrainAussehen.new()
-	for i in 8:
+	for i in TerrainAussehen.EIGENE_MAX:
 		var typ := TerrainBodenTyp.new()
 		typ.name = "Weg %d" % i
 		a.setze_eigenen(a.freier_platz(), typ)
-	_pruefe(a.freier_platz() == -1 and a.boeden().size() == 16, "Acht eigene Typen passen hinein")
+	_pruefe(a.freier_platz() == -1 and a.boeden().size() == 24, "Sechzehn eigene Typen passen hinein")
 	var d := TerrainDaten.neu(64)
 	var t := TerrainWelt.new()
 	t.daten = d
@@ -282,7 +282,7 @@ func _pruefe_vorlage() -> void:
 		var typ: TerrainObjektTyp = load("res://addons/terrain_editor/objekte/" + datei)
 		var hinweise := PackedStringArray()
 		for szene in typ.szenen:
-			hinweise.append_array(TerrainWelt.Vorlage.new(szene).pruefe(typ.art == TerrainObjektTyp.Art.KETTE, typ.schwimmt))
+			hinweise.append_array(TerrainWelt.Vorlage.new(szene).pruefe(typ.art == TerrainObjektTyp.Art.KETTE, typ.schwimmt, typ.am_hang()))
 		_pruefe(hinweise.is_empty(), "%s haelt das Spec-Sheet ein %s" % [typ.name, hinweise if hinweise else ""])
 	_pruefe(TerrainWelt.Vorlage.new(_kasten(Vector3(200, 100, 50))).pruefe(true, false).size() >= 2, "Falscher Massstab wird gemeldet")
 	var leer := PackedScene.new()

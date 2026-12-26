@@ -9,8 +9,15 @@ const Flussnetz := preload("terrain_flussnetz.gd")
 const Linien := preload("terrain_linien.gd")
 const LINIEN_ARTEN := { Werkzeug.FLUSS: TerrainLinie.Art.FLUSS, Werkzeug.STRASSE: TerrainLinie.Art.STRASSE, Werkzeug.KANTE: TerrainLinie.Art.KANTE }
 
-enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG, LINIE }
+enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN, STRASSE, REIHE, GRAS, RADIERER, SEE, FLUSS, KANTE, STREUEN, ZONE, ANSCHLUSS, FOLIAGE, MEER, AUFKLEBER, TOENUNG, LINIE, HANG, GEBIET }
 enum Tiefe { FEST, VON_BIS, NATUERLICH }
+enum Hang {
+	VORSPRUNG, ## Ebene Nase auf der Hoehe des ersten Klicks, umgekehrt eine Nische.
+	AUSBEULEN, ## Schiebt den Hang waagerecht heraus, umgekehrt hinein.
+	STEILER, ## Rueckt Fuss und Oberkante zusammen, umgekehrt weicher.
+	ZERKLUEFTEN, ## Rippen und Rinnen, umgekehrt weicher.
+	TEXTUR, ## Malt nur, welcher Fels zu sehen ist, umgekehrt zurueck zum Standard.
+}
 
 const HUB := 8.0 ## Meter je Sekunde bei voller Staerke.
 const BOESCHUNG := 2.0 ## Breite des weichen Uebergangs neben Strassen und Ufern in Metern.
@@ -24,6 +31,12 @@ const MIN_TIEFE := 1.0
 const WASSERFALL_AB := 0.7 ## Ab dieser Hoehe wird ein steiler Abbruch zum Wasserfall.
 const KANTE_WEICH := 0.9 ## So weit wird der Umriss eines Plateaus nach dem Absetzen beruhigt.
 const KANTE_BREIT := 1.0 ## Breiter wird die Boeschung eines Plateaus nicht.
+const HANG_KEHLE := 0.75 ## So weit rundet sich der Winkel zwischen Vorsprung und Wand, waagerecht in Metern.
+const HANG_AB := 0.08 ## Flacher gilt der Boden nicht als Hang, dann gibt es kein "heraus".
+const HANG_SCHUB := 0.6 ## So weit schiebt ein Strich den Hang hoechstens, als Anteil des Radius. Mehr wuerde ihn falten.
+const HANG_STEIL := 3.5 ## Ab dieser Steigung, ueber zwei Zellen gemessen, macht der Pinsel eine Wand nicht mehr steiler.
+const HANG_RISSE := 2.5 ## Tiefe der Rinnen beim Zerklueften in Metern.
+const HANG_NEIGUNG := 0.8 ## Ab dieser Neigung (Y der Normalen, etwa 37 Grad) wachsen Hangpflanzen, darunter alles andere.
 const KANTEN_FALL := 0.5 ## Auf dieser Strecke faellt eine Sprungkante ab.
 const KANTEN_PLATTE := 1.7 ## So weit hinter der Kante bleibt der Boden auf voller Hoehe.
 
@@ -34,6 +47,10 @@ var eckig := false
 var umkehren := false
 var boden: int = Daten.Boden.ERDE
 var stufe := 2.0 ## Hoehe einer Plateau-Stufe in Metern.
+var hang := Hang.VORSPRUNG
+var hang_textur := 0 ## Nummer der Hangtextur, siehe TerrainAussehen.HANGARTEN.
+var hang_uebergang := 2.0 ## So breit laeuft ein Vorsprung ringsum in den Hang aus, in Metern. An hohen Waenden bis doppelt so weit.
+var unruhe := 0.4 ## Wie unregelmaessig der Umriss eines Vorsprungs wird, 0 bis 1.
 var strasse_ebnen := true
 var typ: TerrainObjektTyp
 var abstand := 3.0
@@ -57,6 +74,7 @@ var kanten_hoehe := 0.8
 var streu_typen: Array[TerrainObjektTyp] = []
 var nur_passend := true ## Streupinsel spart Wege, Wasser und Klippen aus.
 var zone: TerrainSpawnZone
+var gebiet: TerrainGebiet
 var auch_boden := false ## Radierer entfernt auch Boden und Strassen.
 
 var bereich := Rect2i() ## Alles, was dieser Strich veraendert hat.
@@ -72,6 +90,9 @@ var _alt_a: PackedByteArray
 var _alt_b: PackedByteArray
 var _alt_c: PackedByteArray
 var _alt_d: PackedByteArray
+var _alt_e: PackedByteArray
+var _alt_f: PackedByteArray
+var _alt_hang: PackedByteArray
 var _alt_w: PackedFloat32Array
 var _alt_kanten: PackedFloat32Array
 var _alt_faelle: PackedFloat32Array
@@ -86,9 +107,14 @@ var _alt_foliage_typen: Array[TerrainFoliageTyp] = []
 var _tiefen_rauschen := FastNoiseLite.new()
 var _alt_zonen: PackedByteArray
 var _alt_zonen_typen: Array[TerrainSpawnZone] = []
+var _alt_gebiete: PackedInt32Array
+var _alt_gebiete_typen: Array[TerrainGebiet] = []
 var _alt_objekte := {}
 var _maske: PackedFloat32Array
 var _maske_ufer: PackedFloat32Array
+var _schub_x: PackedFloat32Array ## Wie weit der Abhang-Pinsel jeden Punkt schon verschoben hat, in Metern.
+var _schub_z: PackedFloat32Array
+var _hang_rauschen := FastNoiseLite.new()
 var _maske_foliage: PackedFloat32Array
 var _belegt := {} ## Streupinsel: Meterzelle -> Liste aus [Ort, Typ].
 var _ziel_hoehe := 0.0
@@ -100,8 +126,8 @@ static func ist_linie(w: Werkzeug) -> bool:
 
 
 ## Wirkt der Pinsel weiter, wenn die Maus gedrueckt stillsteht?
-static func wirkt_dauernd(w: Werkzeug) -> bool:
-	return w in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN]
+static func wirkt_dauernd(w: Werkzeug, form := Hang.VORSPRUNG) -> bool:
+	return w in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN] or (w == Werkzeug.HANG and form in [Hang.AUSBEULEN, Hang.STEILER])
 
 
 static func werkzeug_von(art: TerrainLinie.Art) -> Werkzeug:
@@ -117,8 +143,15 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	ebenen = 0
 	if werkzeug in [Werkzeug.BODEN, Werkzeug.STRASSE] and boden >= 8 and not (umkehren and werkzeug == Werkzeug.BODEN):
 		daten.stelle_eigene_boeden_bereit()
+		if boden >= 16:
+			daten.stelle_weitere_boeden_bereit()
+	if werkzeug == Werkzeug.HANG and hang == Hang.TEXTUR:
+		daten.stelle_hangarten_bereit()
+	_alt_hang = daten.hang_art.duplicate()
 	_alt_c = daten.boden_c.duplicate()
 	_alt_d = daten.boden_d.duplicate()
+	_alt_e = daten.boden_e.duplicate()
+	_alt_f = daten.boden_f.duplicate()
 	_alt_h = daten.hoehen.duplicate()
 	_alt_a = daten.boden_a.duplicate()
 	_alt_b = daten.boden_b.duplicate()
@@ -131,6 +164,12 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	if werkzeug == Werkzeug.PLATEAU:
 		# Vom angeklickten Boden genau eine Stufe hinauf oder hinab.
 		_ziel_hoehe = (roundf(_ziel_hoehe / stufe) + (-1.0 if umkehren else 1.0)) * stufe
+	elif werkzeug == Werkzeug.HANG:
+		_schub_x = _maske.duplicate()
+		_schub_z = _maske.duplicate()
+		if hang == Hang.VORSPRUNG:
+			_maske.fill(-INF) # Merkt sich hier, wie weit jeder Punkt innerhalb des Umrisses liegt.
+		_hang_rauschen.seed = 11
 	elif werkzeug in [Werkzeug.SEE, Werkzeug.FLUSS, Werkzeug.MEER]:
 		if werkzeug == Werkzeug.FLUSS:
 			daten.stelle_stroemung_bereit()
@@ -163,6 +202,10 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 		daten.stelle_zonen_bereit()
 	_alt_zonen = daten.zonen.duplicate()
 	_alt_zonen_typen = daten.zonen_typen.duplicate()
+	if werkzeug == Werkzeug.GEBIET:
+		daten.stelle_gebiete_bereit()
+	_alt_gebiete = daten.gebiete.duplicate()
+	_alt_gebiete_typen = daten.gebiete_typen.duplicate()
 	if werkzeug == Werkzeug.STREUEN:
 		_merke_belegte()
 
@@ -172,6 +215,8 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 	var rand := 0.0 if werkzeug in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN, Werkzeug.EBNEN] else 0.5
 	if werkzeug in [Werkzeug.SEE, Werkzeug.MEER]:
 		rand = _boeschung()
+	elif werkzeug == Werkzeug.HANG and hang == Hang.VORSPRUNG:
+		rand += _ausfransung() + hang_uebergang * 2.0
 	var r := _d.bereich_um(ort, radius + rand)
 	tupfer_ebenen = 0
 	if not r.has_area():
@@ -186,6 +231,8 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 			_glaette(r, ort, clampf(staerke * dt * 20.0, 0.0, 1.0))
 		Werkzeug.EBNEN, Werkzeug.PLATEAU:
 			_ebne(r, ort)
+		Werkzeug.HANG:
+			_forme_hang(r, ort, dt)
 		Werkzeug.BODEN:
 			_male(r, ort, Daten.Boden.WIESE if umkehren else boden, staerke)
 		Werkzeug.GRAS:
@@ -194,6 +241,7 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 			_male_gras(r, ort, false)
 			if auch_boden:
 				_male(r, ort, Daten.Boden.WIESE, 1.0)
+				_male_hangart(r, ort, 0)
 			_radiere_objekte(ort)
 			_radiere_kanten(ort)
 			_male_foliage(r, ort, _d.foliage_typen, false)
@@ -213,6 +261,8 @@ func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 				_streue(ort)
 		Werkzeug.ZONE:
 			_male_zone(r, ort)
+		Werkzeug.GEBIET:
+			_male_gebiet(r, ort)
 	tupfer_ebenen = ebenen
 	ebenen |= bisher
 	_merke(r)
@@ -290,8 +340,15 @@ func beende() -> Dictionary:
 		_d.foliage_typen = _alt_foliage_typen
 	var zonen_jetzt := _d.zonen
 	_d.zonen = _alt_zonen
+	var gebiete_jetzt := _d.gebiete
+	_d.gebiete = _alt_gebiete
+	var hang_jetzt := _d.hang_art
+	_d.hang_art = _alt_hang
 	_d.boden_c = _alt_c
 	_d.boden_d = _alt_d
+	var weitere: Array[PackedByteArray] = [_d.boden_e, _d.boden_f]
+	_d.boden_e = _alt_e
+	_d.boden_f = _alt_f
 	var vorher := _d.lies(bereich, ebenen)
 	_d.hoehen = h
 	_d.boden_a = a
@@ -308,10 +365,16 @@ func beende() -> Dictionary:
 	_d.foliage = foliage
 	_d.foliage_typen = foliage_typen_jetzt
 	_d.zonen = zonen_jetzt
+	_d.gebiete = gebiete_jetzt
+	if vorher.has("gebiete"):
+		vorher.gebiete_typen = _alt_gebiete_typen
 	if vorher.has("zonen"):
 		vorher.zonen_typen = _alt_zonen_typen
+	_d.hang_art = hang_jetzt
 	_d.boden_c = c
 	_d.boden_d = d
+	_d.boden_e = weitere[0]
+	_d.boden_f = weitere[1]
 	if vorher.has("faelle"):
 		vorher.faelle = _alt_faelle
 	if vorher.has("kanten"):
@@ -336,6 +399,8 @@ func _merke_linie() -> void:
 	alt.boden_b = _alt_b
 	alt.boden_c = _alt_c
 	alt.boden_d = _alt_d
+	alt.boden_e = _alt_e
+	alt.boden_f = _alt_f
 	alt.wasser = _alt_w
 	alt.wasser_soll = _alt_soll
 	alt.wasser_art = _alt_art
@@ -483,6 +548,159 @@ func _glaette_kante() -> void:
 	_merke(gesamt)
 
 
+func _forme_hang(r: Rect2i, ort: Vector2, dt: float) -> void:
+	match hang:
+		Hang.VORSPRUNG:
+			_zeichne_vorsprung(r, ort)
+		Hang.AUSBEULEN:
+			_beule_aus(r, ort, HUB * 0.5 * staerke * dt * (-1.0 if umkehren else 1.0))
+		Hang.STEILER when not umkehren:
+			_mache_steiler(r, ort, minf(staerke * dt * 8.0, 1.0))
+		Hang.ZERKLUEFTEN when not umkehren:
+			_zerkluefte(r, ort)
+		Hang.TEXTUR:
+			_male_hangart(r, ort, 0 if umkehren else hang_textur + 1)
+		_:
+			_glaette(r, ort, clampf(staerke * dt * 20.0, 0.0, 1.0))
+
+
+## Ebene Flaeche im Umriss des Pinsels, die ringsum weich in den Hang auslaeuft. Der Hang darueber bleibt stehen,
+## umgekehrt der darunter.
+func _zeichne_vorsprung(r: Rect2i, ort: Vector2) -> void:
+	ebenen |= Daten.Ebene.HOEHE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var franst := _ausfransung() * 1.6
+	var breit := maxf(hang_uebergang, Daten.ZELLE)
+	_hang_rauschen.frequency = clampf(0.35 / radius, 0.03, 0.2)
+	for z in range(r.position.y, r.end.y):
+		var pz := z * Daten.ZELLE - halb
+		for x in range(r.position.x, r.end.x):
+			var px := x * Daten.ZELLE - halb
+			var innen := radius - _entfernung(px - ort.x, pz - ort.y) - _hang_rauschen.get_noise_2d(px, pz) * franst
+			var i := z * n + x
+			if innen <= _maske[i] or innen <= -breit * 2.0:
+				continue
+			_maske[i] = innen
+			var alt := _alt_h[i]
+			# Weiches Maximum aus Hang und Flaeche: Wo beide sich treffen, entsteht eine Kehle statt eines Knicks.
+			# Je steiler die Wand, desto hoeher muss sie reichen, damit sie gleich breit wird.
+			var steil := Vector2(_alt_h[z * n + mini(x + 1, n - 1)] - _alt_h[z * n + maxi(x - 1, 0)], _alt_h[mini(z + 1, n - 1) * n + x] - _alt_h[maxi(z - 1, 0) * n + x]).length() / (2.0 * Daten.ZELLE)
+			var kehle := minf(steil * HANG_KEHLE, 1.5)
+			var rund := pow(maxf(kehle - absf(alt - _ziel_hoehe), 0.0), 2.0) / (4.0 * kehle) if kehle > 0.0 else 0.0
+			var ziel := minf(alt, _ziel_hoehe) - rund if umkehren else maxf(alt, _ziel_hoehe) + rund
+			# Je tiefer es hinabgeht, desto mehr Platz braucht die Rundung, sonst knickt sie an steilen Waenden doch ab.
+			var weit := minf(breit + absf(alt - _ziel_hoehe) * 0.5, breit * 2.0)
+			_d.hoehen[i] = lerpf(alt, ziel, smoothstep(-weit, 0.0, innen))
+
+
+## So weit weicht der Umriss eines Vorsprungs hoechstens vom Kreis ab.
+func _ausfransung() -> float:
+	return radius * 0.45 * unruhe
+
+
+## Hoehe vor dem Strich an einer Stelle zwischen den Rasterpunkten.
+func _alte_hoehe(x: float, z: float) -> float:
+	var n := _d.punkte()
+	x = clampf(x, 0.0, n - 1.001)
+	z = clampf(z, 0.0, n - 1.001)
+	var i := int(z) * n + int(x)
+	var fx := x - int(x)
+	return lerpf(lerpf(_alt_h[i], _alt_h[i + 1], fx), lerpf(_alt_h[i + n], _alt_h[i + n + 1], fx), z - int(z))
+
+
+## Wohin es unter dem Pinsel im Ganzen hinabgeht, als Richtung mit Laenge 1. Null auf ebenem Boden.
+func _hangabwaerts(ort: Vector2) -> Vector2:
+	const TEILE := 4
+	var mitte := (ort + Vector2.ONE * _d.groesse * 0.5) / Daten.ZELLE
+	var weit := maxf(radius, 1.0) / Daten.ZELLE / TEILE
+	var summe := Vector2.ZERO
+	var gewicht := 0.0
+	for z in range(-TEILE, TEILE + 1):
+		for x in range(-TEILE, TEILE + 1):
+			summe += Vector2(x, z) * _alte_hoehe(mitte.x + x * weit, mitte.y + z * weit)
+			gewicht += x * x
+	var steigung := summe / (gewicht * weit * Daten.ZELLE)
+	return -steigung.normalized() if steigung.length() > HANG_AB else Vector2.ZERO
+
+
+## Verschiebt den Hang waagerecht. Anders als beim Anheben bleiben Fuss und Oberkante so hoch, wie sie sind.
+## Gerechnet wird immer vom Zustand vor dem Strich aus, sonst verschwimmt der Hang mit jedem Abdruck.
+func _beule_aus(r: Rect2i, ort: Vector2, weit: float) -> void:
+	var hinab := _hangabwaerts(ort)
+	if hinab == Vector2.ZERO:
+		return
+	ebenen |= Daten.Ebene.HOEHE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
+			if f <= 0.0:
+				continue
+			f = f * f * (3.0 - 2.0 * f)
+			var i := z * n + x
+			_maske[i] = maxf(_maske[i], f)
+			var schub := (Vector2(_schub_x[i], _schub_z[i]) + hinab * weit * f).limit_length(radius * HANG_SCHUB * _maske[i])
+			_schub_x[i] = schub.x
+			_schub_z[i] = schub.y
+			_d.hoehen[i] = _alte_hoehe(x - schub.x / Daten.ZELLE, z - schub.y / Daten.ZELLE)
+
+
+## Zieht alles ueber der Hoehe des ersten Klicks hinauf und alles darunter hinab, aber nie ueber Oberkante und Fuss
+## hinaus. Ginge es nach der Mitte des Pinsels, wuerfe jede unruhige Handbewegung eine Falte.
+func _mache_steiler(r: Rect2i, ort: Vector2, kraft: float) -> void:
+	ebenen |= Daten.Ebene.HOEHE
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var h := _d.hoehen
+	var fuss := INF
+	var kante := -INF
+	var anteile := {}
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			var f := 1.0 - _entfernung(x * Daten.ZELLE - halb - ort.x, dz) / radius
+			if f > 0.0:
+				var i := z * n + x
+				anteile[i] = f * f * (3.0 - 2.0 * f)
+				fuss = minf(fuss, _alt_h[i])
+				kante = maxf(kante, _alt_h[i])
+	var quelle := h.duplicate()
+	for i: int in anteile:
+		# Ist die Wand nur noch eine Zelle breit, bekommt ihr Fuss Zaehne. Darum hoert es vorher auf.
+		var x := i % n
+		var z := i / n
+		var steigung := Vector2(quelle[z * n + mini(x + 1, n - 1)] - quelle[z * n + maxi(x - 1, 0)], quelle[mini(z + 1, n - 1) * n + x] - quelle[maxi(z - 1, 0) * n + x]).length() / (2.0 * Daten.ZELLE)
+		anteile[i] *= 1.0 - smoothstep(HANG_STEIL * 0.6, HANG_STEIL, steigung)
+		var neu: float = h[i] + (h[i] - _ziel_hoehe) * kraft * anteile[i]
+		h[i] = clampf(neu, minf(fuss, h[i]), maxf(kante, h[i]))
+
+
+## Rinnen und Rippen im Hang. Ebener Boden bleibt glatt, weil auch hier nur waagerecht verschoben wird.
+func _zerkluefte(r: Rect2i, ort: Vector2) -> void:
+	var hinab := _hangabwaerts(ort)
+	if hinab == Vector2.ZERO:
+		return
+	ebenen |= Daten.Ebene.HOEHE
+	_hang_rauschen.frequency = 0.09
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	var tief := minf(HANG_RISSE, radius * HANG_SCHUB) * 1.8 # Das Rauschen erreicht selten mehr als 0,55.
+	for z in range(r.position.y, r.end.y):
+		var pz := z * Daten.ZELLE - halb
+		for x in range(r.position.x, r.end.x):
+			var px := x * Daten.ZELLE - halb
+			var f := clampf((1.0 - _entfernung(px - ort.x, pz - ort.y) / radius) * 2.0, 0.0, 1.0) * staerke
+			var i := z * n + x
+			if f <= _maske[i]:
+				continue
+			_maske[i] = f
+			var schub := hinab * _hang_rauschen.get_noise_2d(px, pz) * tief * f / Daten.ZELLE
+			_d.hoehen[i] = _alte_hoehe(x - schub.x, z - schub.y)
+
+
 ## Zieht das Gelaende auf die Hoehen "soll" entlang des Pfades. "rand" ist die Breite der Boeschung.
 func _hoehen_entlang(pfad: PackedVector2Array, soll: PackedFloat32Array, halbe_breite: float, rand: float) -> Rect2i:
 	ebenen |= Daten.Ebene.HOEHE
@@ -547,7 +765,19 @@ func _setze_boden(i: int, ziel: int, f: float, maske: PackedFloat32Array) -> voi
 		for c in 4:
 			c_[k + c] = roundi(_alt_c[k + c] * (1.0 - f))
 			d_[k + c] = roundi(_alt_d[k + c] * (1.0 - f))
-		if ziel >= 12:
+		if _alt_e:
+			var e_ := _d.boden_e
+			var f_ := _d.boden_f
+			for c in 4:
+				e_[k + c] = roundi(_alt_e[k + c] * (1.0 - f))
+				f_[k + c] = roundi(_alt_f[k + c] * (1.0 - f))
+			if ziel >= 20:
+				f_[k + ziel - 20] = mini(255, f_[k + ziel - 20] + roundi(255.0 * f))
+			elif ziel >= 16:
+				e_[k + ziel - 16] = mini(255, e_[k + ziel - 16] + roundi(255.0 * f))
+		if ziel >= 16:
+			pass # Schon erledigt.
+		elif ziel >= 12:
 			d_[k + ziel - 12] = mini(255, d_[k + ziel - 12] + roundi(255.0 * f))
 		elif ziel >= 8:
 			c_[k + ziel - 8] = mini(255, c_[k + ziel - 8] + roundi(255.0 * f))
@@ -557,6 +787,19 @@ func _setze_boden(i: int, ziel: int, f: float, maske: PackedFloat32Array) -> voi
 		b[k + ziel - 5] = mini(255, b[k + ziel - 5] + roundi(255.0 * f))
 	if f >= 0.5 and ziel != Daten.Boden.WIESE and ziel != Daten.Boden.WALDBODEN:
 		b[k + 3] = 0 # Auf Wegen, Sand und Fels waechst kein hohes Gras.
+
+
+func _male_hangart(r: Rect2i, ort: Vector2, wert: int) -> void:
+	if _d.hang_art.is_empty():
+		return
+	ebenen |= Daten.Ebene.BODEN
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			if _entfernung(x * Daten.ZELLE - halb - ort.x, dz) <= radius:
+				_d.hang_art[z * n + x] = wert
 
 
 func _male_gras(r: Rect2i, ort: Vector2, an: bool) -> void:
@@ -1297,10 +1540,15 @@ func _streue(ort: Vector2) -> void:
 	for t in streu_typen:
 		if t == null or t.szenen.is_empty():
 			continue
-		var luft := t.abstand * lerpf(2.4, 0.7, staerke) * sqrt(streu_typen.size())
-		for versuch in clampi(ceili(PI * radius * radius / (luft * luft) / 2.0), 1, 60):
+		var am_hang := t.am_hang()
+		var teilen := streu_typen.reduce(func(zahl: int, s: TerrainObjektTyp) -> int: return zahl + int(s != null and s.am_hang() == am_hang), 0)
+		var luft := t.abstand * lerpf(2.4, 0.7, staerke) * sqrt(teilen)
+		var versuche := clampi(ceili(PI * radius * radius / (luft * luft) / 2.0), 1, 60)
+		if am_hang:
+			versuche *= 4 # Von oben gesehen ist eine Wand schmal, die meisten Wuerfe gehen daneben.
+		for versuch in versuche:
 			var p := ort + Vector2.from_angle(_zufall.randf() * TAU) * sqrt(_zufall.randf()) * radius
-			if not _d.ist_auf_karte(p) or not _ist_frei(p, t, luft) or (nur_passend and not _waechst_hier(p)):
+			if not _d.ist_auf_karte(p) or not _ist_frei(p, t, luft) or (nur_passend and not (_haftet_hier(p) if am_hang else _waechst_hier(p))):
 				continue
 			_belege(p, t)
 			if not neu.has(t):
@@ -1316,18 +1564,30 @@ func _streue(ort: Vector2) -> void:
 func _ist_frei(ort: Vector2, was: TerrainObjektTyp, luft: float) -> bool:
 	var weit := ceili(luft)
 	var mitte := _zelle(ort)
+	# An einer Wand liegt vieles uebereinander, dort zaehlt der Abstand im Raum.
+	var steil := was.am_hang()
+	var hoch := _d.hoehe_bei(ort) if steil else 0.0
 	for z in range(mitte.y - weit, mitte.y + weit + 1):
 		for x in range(mitte.x - weit, mitte.x + weit + 1):
 			for eintrag: Array in _belegt.get(Vector2i(x, z), []):
 				var noetig := luft if eintrag[1] == was else minf(luft * 0.5, 0.8)
-				if ort.distance_squared_to(eintrag[0]) < noetig * noetig:
+				var ab := ort.distance_squared_to(eintrag[0])
+				if ab < noetig * noetig and steil:
+					ab += pow(_d.hoehe_bei(eintrag[0]) - hoch, 2.0)
+				if ab < noetig * noetig:
 					return false
 	return true
 
 
 func _waechst_hier(ort: Vector2) -> bool:
-	return _d.wasser_bei(ort) == Daten.KEIN_WASSER and _d.normale_bei(ort).y > 0.8 \
+	return _d.wasser_bei(ort) == Daten.KEIN_WASSER and _d.normale_bei(ort).y > HANG_NEIGUNG \
 			and _d.boden_bei(ort) in [Daten.Boden.WIESE, Daten.Boden.WALDBODEN, Daten.Boden.SAND]
+
+
+## Ist es genau hier steil genug fuer eine Hangpflanze? Strassen bleiben auch am Hang frei.
+func _haftet_hier(ort: Vector2) -> bool:
+	return _d.wasser_bei(ort) == Daten.KEIN_WASSER and _d.normale_um(ort, 0.25).y < HANG_NEIGUNG \
+			and _d.boden_bei(ort) not in [Daten.Boden.PFLASTER, Daten.Boden.ASPHALT, Daten.Boden.KIES]
 
 
 ## Faerbt den Boden. Gespeichert wird mit vormultiplizierter Deckkraft, dann bleiben weiche Raender sauber.
@@ -1494,6 +1754,28 @@ func _male_zone(r: Rect2i, ort: Vector2) -> void:
 		for x in range(r.position.x, r.end.x):
 			if _entfernung(x * Daten.ZELLE - halb - ort.x, dz) <= radius:
 				_d.zonen[z * n + x] = nummer
+
+
+## Malt oder entfernt nur das gewaehlte Gebiet. Andere an derselben Stelle bleiben.
+func _male_gebiet(r: Rect2i, ort: Vector2) -> void:
+	if gebiet == null:
+		return
+	var stelle := _d.gebiete_typen.find(gebiet)
+	if stelle < 0:
+		if umkehren or _d.gebiete_typen.size() >= Daten.GEBIETE_MAX:
+			return
+		_d.gebiete_typen.append(gebiet)
+		stelle = _d.gebiete_typen.size() - 1
+	ebenen |= Daten.Ebene.GEBIETE
+	var bit := 1 << stelle
+	var n := _d.punkte()
+	var halb := _d.groesse * 0.5
+	for z in range(r.position.y, r.end.y):
+		var dz := z * Daten.ZELLE - halb - ort.y
+		for x in range(r.position.x, r.end.x):
+			if _entfernung(x * Daten.ZELLE - halb - ort.x, dz) <= radius:
+				var i := z * n + x
+				_d.gebiete[i] = _d.gebiete[i] & ~bit if umkehren else _d.gebiete[i] | bit
 
 #endregion
 

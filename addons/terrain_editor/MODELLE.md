@@ -1,4 +1,4 @@
-# Spec-Sheet: Modelle und Texturen für den Goddot Terrain Editor
+# Spec-Sheet: Modelle, Texturen und Musik für den Goddot Terrain Editor
 
 Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funktioniert. **Muss** heißt: sonst klappt es nicht richtig. **Empfohlen** heißt: sieht besser aus oder läuft schneller. Beim Hinzufügen prüft das Addon die wichtigsten Punkte und meldet Auffälligkeiten unten rechts im Editor.
 
@@ -55,6 +55,32 @@ Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht 
 - **Rundum ansehnlich**, denn jedes Stück wird zufällig gedreht. Für Laternen *Zufaellig Drehen* ausschalten.
 - **Größe** schwankt ab Werk zwischen 90 und 115 %, einstellbar je Typ.
 - **Wurzeln 0,1 bis 0,3 m tief** unter den Ursprung ziehen, dann schwebt am Hang nichts.
+
+## Bäume und Pflanzen für Abhänge
+
+Sie wachsen aus einer Wand heraus oder liegen an ihr an. Was von beidem gilt, legt *Standort* im Typ fest, zu finden bei **Reihen** unter *Weitere Einstellungen …*:
+
+| | *Hang aufrecht* | *Hang anliegend* |
+| --- | --- | --- |
+| **Für** | Bäume, Büsche, Farne | Efeu, Ranken, Moos, Polsterblumen |
+| **+Y des Modells** | zeigt immer senkrecht nach oben | zeigt an der Wand hinauf |
+| **+Z des Modells** | zeigt waagerecht vom Hang weg | zeigt aus der Wand heraus |
+| **Ursprung** | dort, wo der Stamm aus dem Fels tritt | auf der Wandfläche, bei Ranken im oberen Drittel |
+| **Dreiecke** | bis 10.000 | bis 1.500 |
+
+**Muss**
+- **Vorderseite auf +Z.** In Blender ist das −Y, also die Ansicht *Vorne* (Numpad 1). Zeigt das Modell nach hinten, meldet es das Addon.
+- **Stamm und Wurzeln reichen in den Hang:** 0,4 bis 0,6 m nach −Z und etwas nach unten. An sanften Hängen schwebt sonst der Stammfuß.
+- **Seitlich mittig** auf dem Ursprung. Nach vorn darf es beliebig ausladen.
+
+**Empfohlen**
+- **Erst hinaus, dann hinauf:** Der Stamm führt 0,5 bis 1 m vom Hang weg, bevor er sich aufrichtet. So steckt die Krone auch an einer senkrechten Wand nicht im Fels.
+- **Die Rückseite darf fehlen,** man sieht sie nicht. Blätter, die weit abstehen, brauchen beide Seiten.
+- **Anliegende Pflanzen höchstens 2 m breit** und 5 bis 15 cm dick. An unebenem Fels steckt sonst ein Teil im Boden, und ein anderer steht ab.
+- **Gedreht** wird nur leicht zur Seite, bis etwa 28°. Mehr Abwechslung bringen zwei oder drei Varianten.
+- **Kollision:** Für begehbare oder feste Stämme eine Kapsel entlang des Stamms. Anliegende Pflanzen bekommen von selbst keine, bei aufrechten Pflanzen *Auto Kollision* ausschalten.
+
+Steil genug ist es ab etwa 37°. Auf flacherem Boden setzt der Streupinsel diese Typen nur, wenn *Nur wo es passt* aus ist.
 
 ## Foliage: Bilder und Modelle für dichten Bewuchs
 
@@ -143,7 +169,21 @@ Hecken und Zäune am besten höher als die Sprunghöhe deiner Figur machen.
 - **Gleiche Kachelung** wie die Farbtextur. Intern werden beide auf 512 × 512 Pixel verkleinert.
 - **Ohne beide** zählt die Helligkeit der Farbtextur. Das klappt gut bei hellen Steinen mit dunklen Fugen und schlecht bei dunklen Steinen mit hellen Fugen.
 
-Mipmaps schaltet das Addon beim Auswählen selbst ein. Kachelgröße (0,5 bis 16 m), Rand und Randstein stellst du in der Werkzeugleiste ein. Je Aussehen sind acht eigene Typen möglich.
+**Texturen für Abhänge**
+- Es gilt dasselbe wie für Böden: quadratisch und nahtlos kachelbar.
+- **Oben im Bild ist oben an der Wand.** Schichten und Laufspuren dürfen hier also eine Richtung haben.
+- **Große Kacheln:** 6 bis 10 m mit großen Formen. Kleine Kacheln wiederholen sich an hohen Wänden sichtbar.
+- **Keine Fugen** rund um jede Fläche, sonst wirkt der Fels gemauert.
+- **1024 × 1024 Pixel.** Andere Größen rechnet das Addon darauf um.
+
+Mipmaps schaltet das Addon beim Auswählen selbst ein. Kachelgröße (0,5 bis 16 m), Rand und Randstein stellst du in der Werkzeugleiste ein. Je Aussehen sind 16 eigene Straßen und Böden möglich, dazu 24 eigene Texturen für Abhänge. Die ersten acht Straßen und Böden behalten ihre volle Auflösung, ab dem neunten rechnet das Addon sie auf 1024 × 1024 Pixel um.
+
+## Musik für Gebiete
+
+- **Muss:** `.ogg`, `.mp3` oder `.wav`, von Godot importiert.
+- **Empfohlen:** Ogg Vorbis, für lange Stücke deutlich kleiner als WAV.
+- **Schleife:** Im Import *Loop* einschalten, dann geht das Ende nahtlos in den Anfang über. Ohne *Loop* beginnt das Stück nach dem Ende von selbst neu, dabei kann eine kurze Lücke zu hören sein.
+- **Ähnlich laut** abmischen. Kleine Unterschiede gleicht der Regler *Lautstärke* je Gebiet aus.
 
 ## Zum Vergleich
 
@@ -162,6 +202,7 @@ Der Zaun ist ein gutes Vorbild. Die Hecke darf für lange Reihen gern sparsamer 
 
 - [ ] Transformationen angewendet, Größe in Metern stimmt
 - [ ] Unterkante auf Höhe 0, Ursprung mittig
+- [ ] Hangpflanze: +Z zeigt vom Hang weg, Wurzeln reichen nach −Z in den Fels
 - [ ] Kette: Enden schließen bündig, nichts steht über
 - [ ] Höchstens zwei Materialien, Dreiecke im Rahmen
 - [ ] Kollision vorhanden oder automatische gewünscht

@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_ajy8w"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangblumen_1.tscn" id="2_gqxep"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangblumen_2.tscn" id="3_2w5q5"]
+
+[resource]
+script = ExtResource("1_ajy8w")
+name = "Polsterblumen"
+szenen = Array[PackedScene]([ExtResource("2_gqxep"), ExtResource("3_2w5q5")])
+abstand = 0.9
+standort = 2
+sichtweite = 70.0
+auto_kollision = false
+skala_min = 0.75
+skala_max = 1.4

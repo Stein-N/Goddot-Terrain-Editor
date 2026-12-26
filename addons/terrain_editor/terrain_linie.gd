@@ -20,7 +20,7 @@ enum Art { FLUSS, STRASSE, KANTE }
 @export_storage var hoehen_vorher := PackedFloat32Array()
 @export_storage var hoehen_nachher := PackedFloat32Array()
 @export_storage var boden_orte := PackedInt32Array()
-@export_storage var boden_vorher := PackedByteArray() ## Je Stelle boden_a und boden_b, mit eigenen Boeden auch c und d.
+@export_storage var boden_vorher := PackedByteArray() ## Je Stelle boden_a und boden_b, mit eigenen Boeden auch c und d, ab dem neunten auch e und f.
 @export_storage var boden_nachher := PackedByteArray()
 @export_storage var wasser_orte := PackedInt32Array()
 @export_storage var wasser_vorher := PackedFloat32Array() ## Je Stelle Spiegel und gewuenschte Tiefe.

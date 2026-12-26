@@ -7,7 +7,7 @@ extends Resource
 ## Alle Positionen sind lokale Koordinaten des Terrain-Nodes, dessen Ursprung in der Kartenmitte liegt.
 
 enum Boden { WIESE, ERDE, SAND, FELS, WALDBODEN, PFLASTER, ASPHALT, KIES }
-enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, ALLES = 2047 }
+enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, GEBIETE = 2048, ALLES = 4095 }
 enum Wasserart { FLUSS, SEE, MEER }
 enum Seite { NORD, OST, SUED, WEST }
 
@@ -20,6 +20,7 @@ const FASSUNG := 2
 const STROEMUNG_MAX := 6.0 ## Meter je Sekunde.
 ## Werte je Aufkleber: Ort, Normale, Drehung, Groesse, Zufallszahl fuer das Bild, auf dem Boden, auf fremdem Modell.
 const AUFKLEBER_SCHRITT := 11
+const GEBIETE_MAX := 31 ## So viele Bits passen je Punkt.
 
 ## Aufbau der Datei. Bis Fassung 1 stand bei Ketten statt der Laenge ein Faktor.
 @export_storage var fassung := 1
@@ -32,6 +33,12 @@ const AUFKLEBER_SCHRITT := 11
 ## Anteile der eigenen Boeden 8 bis 11 und 12 bis 15. Leer, solange keine gemalt sind.
 @export_storage var boden_c := PackedByteArray()
 @export_storage var boden_d := PackedByteArray()
+## Dasselbe fuer 16 bis 19 und 20 bis 23. Belegt nur, wenn so viele eigene Boeden gemalt sind, und nie ohne boden_c.
+@export_storage var boden_e := PackedByteArray()
+@export_storage var boden_f := PackedByteArray()
+## Textur des Felses je Punkt: 0 ist der Standard aus dem Aussehen, sonst die Nummer der Hangtextur plus 1.
+## Zu sehen nur, wo es steil oder Fels gemalt ist. Leer, solange nichts gemalt ist.
+@export_storage var hang_art := PackedByteArray()
 @export_storage var typen: Array[TerrainObjektTyp] = []
 ## Zu jedem Typ die gesetzten Objekte, siehe SCHRITT.
 @export_storage var objekte: Array[PackedFloat32Array] = []
@@ -60,6 +67,10 @@ const AUFKLEBER_SCHRITT := 11
 @export_storage var zonen := PackedByteArray()
 ## Zone Nummer 1 steht an Stelle 0.
 @export_storage var zonen_typen: Array[TerrainSpawnZone] = []
+## Staedte, Routen und Ereignisse je Punkt als Bits, denn sie duerfen sich ueberlappen. Leer, solange keine gemalt sind.
+@export_storage var gebiete := PackedInt32Array()
+## Bit 0 gehoert zu Stelle 0.
+@export_storage var gebiete_typen: Array[TerrainGebiet] = []
 ## Schon angeschlossene Seiten als Bits, damit eine zweite die erste nicht wieder verzieht.
 @export_storage var angeschlossen := 0
 ## Szene, zu der die Karte gehoert. Dient nur der Warnung bei versehentlich geteilten Karten.
@@ -91,9 +102,11 @@ func alles() -> Rect2i:
 func ist_gueltig() -> bool:
 	var n := punkte()
 	return hoehen.size() == n * n and boden_a.size() == n * n * 4 and boden_b.size() == n * n * 4 and typen.size() == objekte.size() and (wasser.is_empty() or wasser.size() == n * n) \
-			and (zonen.is_empty() or zonen.size() == n * n) and foliage.size() == foliage_typen.size() \
+			and (zonen.is_empty() or zonen.size() == n * n) and (gebiete.is_empty() or gebiete.size() == n * n) and foliage.size() == foliage_typen.size() \
 			and (toenung.is_empty() or toenung.size() == n * n * 4) and aufkleber.size() == aufkleber_typen.size() \
-			and boden_c.size() == boden_d.size() and (boden_c.is_empty() or boden_c.size() == n * n * 4)
+			and boden_c.size() == boden_d.size() and (boden_c.is_empty() or boden_c.size() == n * n * 4) \
+			and boden_e.size() == boden_f.size() and (boden_e.is_empty() or boden_e.size() == boden_c.size()) \
+			and (hang_art.is_empty() or hang_art.size() == n * n)
 
 
 func ist_auf_karte(ort: Vector2) -> bool:
@@ -127,7 +140,11 @@ func hoehe_bei(ort: Vector2) -> float:
 
 
 func normale_bei(ort: Vector2) -> Vector3:
-	var e := ZELLE
+	return normale_um(ort, ZELLE)
+
+
+## Normale aus den Hoehen "e" Meter rund um diese Stelle.
+func normale_um(ort: Vector2, e: float) -> Vector3:
 	return Vector3(
 		hoehe_bei(ort - Vector2(e, 0)) - hoehe_bei(ort + Vector2(e, 0)),
 		2.0 * e,
@@ -136,11 +153,7 @@ func normale_bei(ort: Vector2) -> Vector3:
 
 ## Normale der Dreiecksflaeche genau an dieser Stelle, auch an Klippen.
 func flaeche_bei(ort: Vector2) -> Vector3:
-	const E := 0.02
-	return Vector3(
-		hoehe_bei(ort - Vector2(E, 0)) - hoehe_bei(ort + Vector2(E, 0)),
-		2.0 * E,
-		hoehe_bei(ort - Vector2(0, E)) - hoehe_bei(ort + Vector2(0, E))).normalized()
+	return normale_um(ort, 0.02)
 
 
 func stelle_toenung_bereit() -> void:
@@ -163,6 +176,11 @@ func boden_bei(ort: Vector2) -> int:
 			anteile.append(boden_c[i + k])
 		for k in 4:
 			anteile.append(boden_d[i + k])
+	if boden_e:
+		for k in 4:
+			anteile.append(boden_e[i + k])
+		for k in 4:
+			anteile.append(boden_f[i + k])
 	for k in range(1, anteile.size()):
 		anteile[0] -= anteile[k]
 	return anteile.find(anteile.max())
@@ -260,6 +278,24 @@ func stelle_eigene_boeden_bereit() -> void:
 		boden_d.resize(boden_a.size())
 
 
+## Auch die Plaetze ab 16.
+func stelle_weitere_boeden_bereit() -> void:
+	stelle_eigene_boeden_bereit()
+	if boden_e.is_empty():
+		boden_e.resize(boden_a.size())
+		boden_f.resize(boden_a.size())
+
+
+func stelle_hangarten_bereit() -> void:
+	if hang_art.is_empty():
+		hang_art.resize(hoehen.size())
+
+
+## Gemalte Hangtextur an dieser Stelle oder -1, wenn der Standard gilt.
+func hangart_bei(ort: Vector2) -> int:
+	return hang_art[_naechster_punkt(ort)] - 1 if hang_art else -1
+
+
 ## Nummer der Spawn-Zone an dieser Stelle, 0 ohne Zone.
 func zone_bei(ort: Vector2) -> int:
 	return zonen[_naechster_punkt(ort)] if zonen and ist_auf_karte(ort) else 0
@@ -284,6 +320,34 @@ func ohne_zone(zone: TerrainSpawnZone) -> Dictionary:
 			if neu[i] > stelle:
 				neu[i] = 0 if neu[i] == stelle + 1 else neu[i] - 1
 	z.zonen = neu
+	return z
+
+
+## Alle Gebiete an dieser Stelle als Bits, siehe gebiete_typen.
+func gebiete_bits(ort: Vector2) -> int:
+	return gebiete[_naechster_punkt(ort)] if gebiete and ist_auf_karte(ort) else 0
+
+
+func stelle_gebiete_bereit() -> void:
+	if gebiete.is_empty():
+		gebiete.resize(hoehen.size())
+
+
+## Zustand fuer schreibe(), in dem dieses Gebiet nirgends mehr gemalt ist. Die Bits dahinter ruecken auf.
+func ohne_gebiet(gebiet: TerrainGebiet) -> Dictionary:
+	var z := lies(alles(), Ebene.GEBIETE)
+	var stelle := gebiete_typen.find(gebiet)
+	if stelle < 0:
+		return z
+	z.gebiete_typen.remove_at(stelle)
+	var neu := PackedInt32Array()
+	if z.gebiete_typen:
+		neu = gebiete.duplicate()
+		var davor := (1 << stelle) - 1
+		for i in neu.size():
+			if neu[i]:
+				neu[i] = (neu[i] & davor) | ((neu[i] >> (stelle + 1)) << stelle)
+	z.gebiete = neu
 	return z
 
 
@@ -342,6 +406,9 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 		z.boden_b = _schneide_b(boden_b, bereich)
 		z.boden_c = PackedByteArray() if boden_c.is_empty() else _schneide_b(boden_c, bereich)
 		z.boden_d = PackedByteArray() if boden_d.is_empty() else _schneide_b(boden_d, bereich)
+		z.boden_e = PackedByteArray() if boden_e.is_empty() else _schneide_b(boden_e, bereich)
+		z.boden_f = PackedByteArray() if boden_f.is_empty() else _schneide_b(boden_f, bereich)
+		z.hang_art = PackedByteArray() if hang_art.is_empty() else _schneide_z(hang_art, bereich)
 	if ebenen & Ebene.OBJEKTE:
 		z.typen = typen.duplicate()
 		z.objekte = objekte.duplicate()
@@ -370,6 +437,9 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 	if ebenen & Ebene.ZONEN:
 		z.zonen = PackedByteArray() if zonen.is_empty() else _schneide_z(zonen, bereich)
 		z.zonen_typen = zonen_typen.duplicate()
+	if ebenen & Ebene.GEBIETE:
+		z.gebiete = PackedInt32Array() if gebiete.is_empty() else _schneide_i(gebiete, bereich)
+		z.gebiete_typen = gebiete_typen.duplicate()
 	return z
 
 
@@ -388,6 +458,8 @@ func schreibe(z: Dictionary) -> void:
 			boden_b = (z.boden_b as PackedByteArray).duplicate()
 			boden_c = (z.boden_c as PackedByteArray).duplicate()
 			boden_d = (z.boden_d as PackedByteArray).duplicate()
+			boden_e = (z.boden_e as PackedByteArray).duplicate()
+			boden_f = (z.boden_f as PackedByteArray).duplicate()
 		else:
 			_setze_b(boden_a, z.boden_a, bereich)
 			_setze_b(boden_b, z.boden_b, bereich)
@@ -397,6 +469,16 @@ func schreibe(z: Dictionary) -> void:
 				leer.resize(z.boden_a.size())
 				_setze_b(boden_c, z.boden_c if z.boden_c else leer, bereich)
 				_setze_b(boden_d, z.boden_d if z.boden_d else leer, bereich)
+				if z.boden_e or boden_e:
+					stelle_weitere_boeden_bereit()
+					_setze_b(boden_e, z.boden_e if z.boden_e else leer, bereich)
+					_setze_b(boden_f, z.boden_f if z.boden_f else leer, bereich)
+	if z.has("hang_art"):
+		if bereich == alles():
+			hang_art = (z.hang_art as PackedByteArray).duplicate()
+		elif z.hang_art or hang_art:
+			stelle_hangarten_bereit()
+			_setze_z(hang_art, z.hang_art, bereich)
 	if z.has("objekte"):
 		typen = (z.typen as Array[TerrainObjektTyp]).duplicate()
 		objekte = (z.objekte as Array[PackedFloat32Array]).duplicate()
@@ -405,9 +487,14 @@ func schreibe(z: Dictionary) -> void:
 			wasser = (z.wasser as PackedFloat32Array).duplicate()
 			wasser_soll = (z.wasser_soll as PackedFloat32Array).duplicate()
 			wasser_art = (z.wasser_art as PackedByteArray).duplicate()
-		else:
+		elif z.wasser or wasser:
 			stelle_wasser_bereit()
-			_setze_f(wasser, z.wasser, bereich)
+			var spiegel: PackedFloat32Array = z.wasser
+			if spiegel.is_empty(): # Als dieser Zustand entstand, hatte die Karte noch gar kein Wasser.
+				spiegel = PackedFloat32Array()
+				spiegel.resize(bereich.get_area())
+				spiegel.fill(KEIN_WASSER)
+			_setze_f(wasser, spiegel, bereich)
 			if z.wasser_soll:
 				_setze_f(wasser_soll, z.wasser_soll, bereich)
 				_setze_z(wasser_art, z.wasser_art, bereich)
@@ -432,6 +519,13 @@ func schreibe(z: Dictionary) -> void:
 		else:
 			stelle_zonen_bereit()
 			_setze_z(zonen, z.zonen, bereich)
+	if z.has("gebiete"):
+		gebiete_typen = (z.gebiete_typen as Array[TerrainGebiet]).duplicate()
+		if bereich == alles():
+			gebiete = (z.gebiete as PackedInt32Array).duplicate()
+		else:
+			stelle_gebiete_bereit()
+			_setze_i(gebiete, z.gebiete, bereich)
 	if z.has("toenung"):
 		if bereich == alles():
 			toenung = (z.toenung as PackedByteArray).duplicate()
@@ -493,6 +587,26 @@ func _schneide_z(quelle: PackedByteArray, r: Rect2i) -> PackedByteArray:
 	return aus
 
 
+func _schneide_i(quelle: PackedInt32Array, r: Rect2i) -> PackedInt32Array:
+	if r == alles():
+		return quelle.duplicate()
+	var n := punkte()
+	var aus := PackedInt32Array()
+	for y in range(r.position.y, r.end.y):
+		aus.append_array(quelle.slice(y * n + r.position.x, y * n + r.end.x))
+	return aus
+
+
+## Leere Quellen bedeuten ueberall 0.
+func _setze_i(ziel: PackedInt32Array, q: PackedInt32Array, r: Rect2i) -> void:
+	var n := punkte()
+	var k := 0
+	for y in range(r.position.y, r.end.y):
+		for i in range(y * n + r.position.x, y * n + r.end.x):
+			ziel[i] = q[k] if q else 0
+			k += 1
+
+
 ## Leere Quellen bedeuten ueberall 0.
 func _setze_z(ziel: PackedByteArray, q: PackedByteArray, r: Rect2i) -> void:
 	var n := punkte()
@@ -550,6 +664,13 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 	if zonen:
 		d.stelle_zonen_bereit()
 	var neue_zonen := d.zonen
+	if gebiete:
+		d.stelle_gebiete_bereit()
+	var neue_gebiete := d.gebiete
+	if boden_e:
+		d.stelle_weitere_boeden_bereit()
+	if hang_art:
+		d.stelle_hangarten_bereit()
 	var eigene_c := d.boden_c
 	var eigene_d := d.boden_d
 	for y in n_neu:
@@ -559,6 +680,8 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 			var i := y_alt * n_alt + clampi(x - versatz, 0, n_alt - 1)
 			var k := y * n_neu + x
 			h[k] = hoehen[i]
+			if hang_art:
+				d.hang_art[k] = hang_art[i]
 			var innen := y - versatz == y_alt and x - versatz >= 0 and x - versatz < n_alt
 			for c in 4:
 				a[k * 4 + c] = boden_a[i * 4 + c]
@@ -567,6 +690,9 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 				if boden_c:
 					eigene_c[k * 4 + c] = boden_c[i * 4 + c]
 					eigene_d[k * 4 + c] = boden_d[i * 4 + c]
+				if boden_e:
+					d.boden_e[k * 4 + c] = boden_e[i * 4 + c]
+					d.boden_f[k * 4 + c] = boden_f[i * 4 + c]
 			if innen and wasser:
 				w[k] = wasser[i]
 				if wasser_soll:
@@ -583,6 +709,8 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 					neue_toenung[k * 4 + c] = toenung[i * 4 + c]
 			if innen and zonen:
 				neue_zonen[k] = zonen[i]
+			if innen and gebiete:
+				neue_gebiete[k] = gebiete[i]
 	var neue_objekte: Array[PackedFloat32Array] = []
 	for liste in objekte:
 		var bleibt := PackedFloat32Array()
@@ -599,8 +727,9 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 		neue_aufkleber.append(bleibt)
 	return {
 		bereich = d.alles(), groesse = neue_groesse, hoehen = h, boden_a = a, boden_b = b,
-		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, kanten = d._strecken_auf_karte(kanten), faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d,
+		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, kanten = d._strecken_auf_karte(kanten), faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d, boden_e = d.boden_e, boden_f = d.boden_f, hang_art = d.hang_art,
 		zonen = neue_zonen, zonen_typen = zonen_typen.duplicate(), angeschlossen = 0,
+		gebiete = neue_gebiete, gebiete_typen = gebiete_typen.duplicate(),
 		wasser_soll = d.wasser_soll, wasser_art = d.wasser_art, stroemung_x = d.stroemung_x, stroemung_z = d.stroemung_z,
 		toenung = neue_toenung, aufkleber_typen = aufkleber_typen.duplicate(), aufkleber = neue_aufkleber,
 		foliage = neue_foliage, foliage_typen = foliage_typen.duplicate(),
@@ -668,8 +797,12 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 		stelle_stroemung_bereit()
 	if nachbar.boden_c:
 		stelle_eigene_boeden_bereit()
+	if nachbar.boden_e:
+		stelle_weitere_boeden_bereit()
 	if nachbar.toenung:
 		stelle_toenung_bereit()
+	if nachbar.hang_art:
+		stelle_hangarten_bereit()
 	for laengs in n:
 		var l := laengs - (n - 1) / 2 + (dort - 1) / 2 - laengs_versatz
 		var daneben := maxi(maxi(-l, l - dort + 1), 0) # Punkte neben dem Nachbarn laufen weich aus.
@@ -699,11 +832,16 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 				if boden_c:
 					boden_c[k + c] = roundi(lerpf(boden_c[k + c], nachbar.boden_c[m + c] if nachbar.boden_c else 0, deckend))
 					boden_d[k + c] = roundi(lerpf(boden_d[k + c], nachbar.boden_d[m + c] if nachbar.boden_d else 0, deckend))
+				if boden_e:
+					boden_e[k + c] = roundi(lerpf(boden_e[k + c], nachbar.boden_e[m + c] if nachbar.boden_e else 0, deckend))
+					boden_f[k + c] = roundi(lerpf(boden_f[k + c], nachbar.boden_f[m + c] if nachbar.boden_f else 0, deckend))
 			if toenung:
 				for c in 4:
 					toenung[k + c] = roundi(lerpf(toenung[k + c], nachbar.toenung[m + c] if nachbar.toenung else 0, deckend))
 			if anteil > 0.5:
 				boden_b[k + 3] = nachbar.boden_b[m + 3]
+				if hang_art:
+					hang_art[i] = nachbar.hang_art[j] if nachbar.hang_art else 0
 			if wasser and anteil > 0.3:
 				if spiegel > KEIN_WASSER:
 					wasser[i] = spiegel + hoehen_versatz

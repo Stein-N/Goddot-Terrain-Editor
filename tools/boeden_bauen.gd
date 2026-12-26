@@ -1,5 +1,6 @@
 extends SceneTree
-## Zeichnet die acht mitgelieferten Bodentexturen samt Reliefkarten, alle nahtlos kachelbar.
+## Zeichnet die mitgelieferten Bodentexturen samt Reliefkarten, alle nahtlos kachelbar. Der Fels und die Abhaenge
+## stammen aus tools/haenge_bauen.gd, das danach noch einmal laufen muss.
 ## Aufruf: godot --headless --path . --script res://tools/boeden_bauen.gd
 
 const ZIEL := "res://addons/terrain_editor/boeden/"
@@ -16,7 +17,7 @@ func _init() -> void:
 	_speichere("wiese", _wiese())
 	_speichere("erde", _erde())
 	_speichere("sand", _sand())
-	_speichere("fels", _fels())
+	_speichere_bruchstein()
 	_speichere("waldboden", _waldboden())
 	_speichere("pflaster", _pflaster())
 	_speichere("asphalt", _asphalt())
@@ -25,6 +26,16 @@ func _init() -> void:
 	print("Relief %d KB" % (FileAccess.get_size(ZIEL + "relief.res") / 1024))
 	print("Boeden fertig")
 	quit()
+
+
+## Die alte Felstextur ist jetzt eine von mehreren fuer Abhaenge. Ihr Relief steht bei den anderen.
+func _speichere_bruchstein() -> void:
+	_speichere("hang_bruchstein", _fels())
+	var pfad := ZIEL + "hang_relief.res"
+	var waende: Relief = load(pfad) if ResourceLoader.exists(pfad) else Relief.new()
+	waende.bilder.resize(TerrainAussehen.HANGARTEN.size())
+	waende.bilder[TerrainAussehen.HANGARTEN.find_custom(func(a: Dictionary) -> bool: return a.datei == "bruchstein")] = _relief.bilder[-1]
+	ResourceSaver.save(waende, pfad, ResourceSaver.FLAG_COMPRESS)
 
 
 func _speichere(name_: String, bild: Image) -> void:
@@ -60,6 +71,8 @@ func _speichere_relief(name_: String, bild: Image) -> void:
 	var nr: int = _relief.bilder.size()
 	# Tiefe und Kachelgroesse in Metern ergeben die echte Steigung.
 	var steil := TerrainWelt.BODEN_TIEFEN[nr] / TerrainWelt.BODEN_KACHELN[nr] * N
+	if name_ == "hang_bruchstein":
+		steil = 0.12 / 5.0 * N
 	_relief.bilder.append(Relief.aus_hoehen(_h, steil).save_webp_to_buffer(true, 0.93))
 	_h = PackedFloat32Array()
 

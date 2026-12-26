@@ -177,7 +177,7 @@ func dreiecke() -> int:
 
 
 ## Prueft ein Modell gegen das Spec-Sheet (MODELLE.md) und nennt Auffaelligkeiten.
-func pruefe(kette: bool, schwimmt: bool) -> PackedStringArray:
+func pruefe(kette: bool, schwimmt: bool, am_hang := false) -> PackedStringArray:
 	if meshes.is_empty():
 		return ["enthält kein sichtbares 3D-Modell"]
 	var aus := PackedStringArray()
@@ -185,10 +185,15 @@ func pruefe(kette: bool, schwimmt: bool) -> PackedStringArray:
 	var groesste := maxf(g.x, maxf(g.y, g.z))
 	if groesste > 30.0 or groesste < 0.1:
 		aus.append("ist %s m groß, vermutlich stimmt der Maßstab nicht" % String.num(groesste, 2))
-	if absf(masse.position.y) > maxf(0.15, g.y * 0.15) and not schwimmt:
+	if am_hang:
+		if masse.get_center().z < -0.05:
+			aus.append("zeigt nach hinten in den Hang, +Z muss vom Hang weg zeigen")
+	elif absf(masse.position.y) > maxf(0.15, g.y * 0.15) and not schwimmt:
 		aus.append("steht nicht auf dem Ursprung (Unterkante bei %s m)" % String.num(masse.position.y, 2))
 	var mitte := masse.get_center()
 	var quer := absf(mitte.z if g.x >= g.z else mitte.x) if kette else maxf(absf(mitte.x), absf(mitte.z))
+	if am_hang:
+		quer = absf(mitte.x) # Nach vorn darf es ausladen.
 	if quer > maxf(0.2, minf(g.x, g.z) * 0.3):
 		aus.append("liegt %s m neben dem Ursprung" % String.num(quer, 2))
 	if kette and (laenge < 0.5 or laenge > 4.0):

@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/efeu_1.res" id="1_mvtas"]
+
+[node name="Efeu1" type="StaticBody3D" unique_id=394523017]
+
+[node name="Modell" type="MeshInstance3D" parent="." unique_id=834411744]
+mesh = ExtResource("1_mvtas")

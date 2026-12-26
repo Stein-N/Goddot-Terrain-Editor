@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_y07g5"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangfarn.tscn" id="2_xfx83"]
+
+[resource]
+script = ExtResource("1_y07g5")
+name = "Hangfarn"
+szenen = Array[PackedScene]([ExtResource("2_xfx83")])
+abstand = 1.0
+standort = 1
+sichtweite = 90.0
+auto_kollision = false
+skala_min = 0.7
+skala_max = 1.3

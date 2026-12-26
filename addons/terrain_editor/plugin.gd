@@ -50,6 +50,8 @@ func _enter_tree() -> void:
 	_leiste.modelle_gewuenscht.connect(_tausche_modelle)
 	_leiste.zone_gewuenscht.connect(_aendere_eigenes)
 	_leiste.zone_weg_gewuenscht.connect(_loesche_zone)
+	_leiste.gebiet_gewuenscht.connect(_aendere_eigenes)
+	_leiste.gebiet_gewaehlt.connect(_zeige_zonen)
 	_leiste.foliage_gewuenscht.connect(_aendere_eigenes)
 	_leiste.aufkleber_gewuenscht.connect(_aendere_eigenes)
 	_leiste.anschluss_gewuenscht.connect(_schliesse_an)
@@ -96,13 +98,13 @@ func _edit(object: Object) -> void:
 	_lies_linien.call_deferred()
 	if _terrain and _terrain.is_node_ready():
 		_leiste.zeige_terrain(_terrain)
-		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
+		_zeige_zonen()
 
 
 func _make_visible(sichtbar: bool) -> void:
 	_leiste.visible = sichtbar
 	if sichtbar and is_instance_valid(_terrain):
-		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
+		_zeige_zonen()
 	if not sichtbar:
 		_lass_los()
 
@@ -121,6 +123,16 @@ func _lass_los() -> void:
 	_terrain.zeige_zonen(false)
 
 
+## Farbige Flaechen auf dem Boden, passend zum Werkzeug.
+func _zeige_zonen() -> void:
+	if not is_instance_valid(_terrain) or _terrain.daten == null:
+		return
+	if _leiste.werkzeug == Pinsel.Werkzeug.GEBIET:
+		_terrain.zeige_gebiete(_leiste.gebiet)
+	else:
+		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
+
+
 func _werkzeug_gewechselt() -> void:
 	if _malt:
 		_beende_strich()
@@ -130,7 +142,7 @@ func _werkzeug_gewechselt() -> void:
 	_entwurf.clear()
 	_lies_linien()
 	if is_instance_valid(_terrain):
-		_terrain.zeige_zonen(_leiste.werkzeug == Pinsel.Werkzeug.ZONE)
+		_zeige_zonen()
 
 
 #region Eingabe
@@ -182,6 +194,14 @@ func _beginne_strich(umkehren: bool) -> void:
 	if _leiste.werkzeug == Pinsel.Werkzeug.ZONE and _leiste.zone == null and not umkehren:
 		_leiste._melde("Lege links erst eine Spawn-Zone an.")
 		return
+	if _leiste.werkzeug == Pinsel.Werkzeug.GEBIET:
+		if _leiste.gebiet == null:
+			_leiste._melde("Lege links erst eine Stadt, eine Route oder ein Ereignis an.")
+			return
+		var da := _terrain.daten.gebiete_typen
+		if not da.has(_leiste.gebiet) and not umkehren and da.size() >= TerrainDaten.GEBIETE_MAX:
+			_leiste._melde("Mehr als %d Gebiete passen nicht auf eine Karte." % TerrainDaten.GEBIETE_MAX)
+			return
 	_leiste.stelle_ein(_pinsel, _terrain)
 	_pinsel.umkehren = umkehren
 	_pinsel.beginne(_terrain.daten, _ort)
@@ -233,7 +253,7 @@ func _process(delta: float) -> void:
 	for i in schritte:
 		orte.append(_zuletzt + weg * (i + 1.0) / schritte)
 	if orte.is_empty():
-		if not Pinsel.wirkt_dauernd(_pinsel.werkzeug):
+		if not Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang):
 			if _offen_ebenen:
 				_tupfe(orte, 0.0) # Zurueckgestellte Vorschau nachholen.
 			return
@@ -386,6 +406,9 @@ func _zeige_pinsel(umkehren := false) -> void:
 	if w == Pinsel.Werkzeug.ZONE and _leiste.zone and not weg:
 		_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig, _leiste.zone.farbe)
 		return
+	if w == Pinsel.Werkzeug.GEBIET and _leiste.gebiet and not weg:
+		_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig, _leiste.gebiet.farbe)
+		return
 	_terrain.zeige_pinsel(_ort, _leiste.radius(), _leiste.eckig and _leiste.hat_ecken(), FARBE_WEG if weg else FARBE)
 
 
@@ -517,7 +540,7 @@ func _setze_modelle(typ: TerrainObjektTyp, szenen: Array[PackedScene]) -> void:
 
 ## Aendert eine Zone oder einen Foliage-Typ, speichert ihn und macht es rueckgaengig machbar.
 func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
-	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft", &"haeufigkeit"]
+	var regler := was in [&"hoechstens", &"nachschub", &"dichte", &"bild_hoehe", &"wind", &"deckkraft", &"haeufigkeit", &"lautstaerke", &"ueberblendung"]
 	var feld := &"monster" if was == &"haeufigkeit" else was # Die Haeufigkeit steckt in der Liste der Monster.
 	var u := get_undo_redo()
 	u.create_action("Terrain: %s anpassen (%s)" % [was_.name, was], UndoRedo.MERGE_ENDS if regler else UndoRedo.MERGE_DISABLE, _terrain)
@@ -533,11 +556,13 @@ func _aendere_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 func _setze_eigenes(was_: Resource, was: StringName, wert: Variant) -> void:
 	was_.set(was, wert)
 	_leiste.speichere(was_)
+	if was == &"farbe":
+		_zeige_zonen()
 
 
 ## Loescht eine Zone samt allem, was in der offenen Szene damit gemalt ist.
 ## Ihre Datei verschwindet erst, wenn keine gespeicherte Karte sie mehr braucht. Sonst liesse sich die Karte nicht mehr laden.
-func _loesche_zone(zone: TerrainSpawnZone) -> void:
+func _loesche_zone(zone: Resource) -> void:
 	if not is_instance_valid(_terrain):
 		return
 	var szene := EditorInterface.get_edited_scene_root()
@@ -549,8 +574,9 @@ func _loesche_zone(zone: TerrainSpawnZone) -> void:
 	var u := get_undo_redo()
 	u.create_action("Terrain: %s löschen" % zone.name, UndoRedo.MERGE_DISABLE, _terrain)
 	for t in karten:
-		u.add_do_method(t, &"wende_an", t.daten.ohne_zone(zone))
-		u.add_undo_method(t, &"wende_an", t.daten.lies(t.daten.alles(), TerrainDaten.Ebene.ZONEN))
+		var ist_gebiet := zone is TerrainGebiet
+		u.add_do_method(t, &"wende_an", t.daten.ohne_gebiet(zone) if ist_gebiet else t.daten.ohne_zone(zone))
+		u.add_undo_method(t, &"wende_an", t.daten.lies(t.daten.alles(), TerrainDaten.Ebene.GEBIETE if ist_gebiet else TerrainDaten.Ebene.ZONEN))
 	if woanders.is_empty():
 		u.add_do_method(self, &"_nimm_zone_weg", zone)
 		u.add_undo_method(self, &"_hole_zone_zurueck", zone, ResourceLoader.get_resource_uid(zone.resource_path))
@@ -559,25 +585,28 @@ func _loesche_zone(zone: TerrainSpawnZone) -> void:
 		_leiste._melde("%s ist hier entfernt, bleibt aber in der Liste. Benutzt wird sie noch von %s. Dort öffnen, löschen und speichern." % [zone.name, ", ".join(woanders)])
 
 
-func _nimm_zone_weg(zone: TerrainSpawnZone) -> void:
+func _nimm_zone_weg(zone: Resource) -> void:
 	_leiste.geloescht.append(zone)
 	_leiste.lade_typen()
 	_raeume_zonen_auf()
 
 
-func _hole_zone_zurueck(zone: TerrainSpawnZone, uid: int) -> void:
+func _hole_zone_zurueck(zone: Resource, uid: int) -> void:
 	_leiste.geloescht.erase(zone)
 	var datei := zone.resource_path
 	if not FileAccess.file_exists(datei) and _leiste.speichere(zone, datei) and uid != ResourceUID.INVALID_ID:
 		ResourceSaver.set_uid(datei, uid)
 		EditorInterface.get_resource_filesystem().update_file(datei)
-	_leiste.zone = zone
+	if zone is TerrainGebiet:
+		_leiste.gebiet = zone
+	else:
+		_leiste.zone = zone
 	_leiste.lade_typen()
 
 
 ## Legt die Dateien geloeschter Zonen in den Papierkorb, sobald nichts Gespeichertes mehr auf sie zeigt.
 func _raeume_zonen_auf() -> void:
-	for zone: TerrainSpawnZone in _leiste.geloescht.duplicate():
+	for zone: Resource in _leiste.geloescht.duplicate():
 		var datei := zone.resource_path
 		if not _dateien_mit(datei).is_empty():
 			continue
@@ -604,12 +633,12 @@ func _karten_in(szene: Node) -> Array[TerrainWelt]:
 	return aus
 
 
-func _karten_mit(zone: TerrainSpawnZone, szene: Node) -> Array[TerrainWelt]:
-	return _karten_in(szene).filter(func(t: TerrainWelt) -> bool: return t.daten.zonen_typen.has(zone))
+func _karten_mit(zone: Resource, szene: Node) -> Array[TerrainWelt]:
+	return _karten_in(szene).filter(func(t: TerrainWelt) -> bool: return t.daten.gebiete_typen.has(zone) if zone is TerrainGebiet else t.daten.zonen_typen.has(zone))
 
 
 ## Namen aller Dateien ausserhalb dieser Szene, die die Zone brauchen, auch in anderen offenen Szenen.
-func _andere_nutzer(zone: TerrainSpawnZone, szene: Node) -> PackedStringArray:
+func _andere_nutzer(zone: Resource, szene: Node) -> PackedStringArray:
 	var hier := [szene.scene_file_path]
 	for t in _karten_in(szene):
 		hier.append(t.daten.resource_path)
@@ -677,6 +706,8 @@ func _schliesse_an(seite: TerrainDaten.Seite, datei: String, uebergang: float) -
 		d.stelle_wasser_bereit()
 	if nachbar.boden_c:
 		d.stelle_eigene_boeden_bereit()
+	if nachbar.boden_e:
+		d.stelle_weitere_boeden_bereit()
 	var streifen := d.randstreifen(seite, uebergang)
 	var vorher := d.lies(streifen, RAND_EBENEN)
 	vorher.angeschlossen = d.angeschlossen
@@ -705,7 +736,7 @@ func _lege_nachbar_an(seite: TerrainDaten.Seite, uebergang: float) -> void:
 	var neu := TerrainWelt.new()
 	neu.name = "TerrainWelt"
 	neu.daten = d
-	for was: StringName in [&"aussehen", &"spieler", &"gras_sichtweite", &"gras_schatten", &"modell_details", &"weicher_uebergang", &"raster_groesse", &"nur_sichtbares", &"sicht_rand", &"sicht_kamera", &"kollision_ebene", &"kollision_maske", &"wasser_sperrt", &"monster_spawnen"]:
+	for was: StringName in [&"aussehen", &"spieler", &"gras_sichtweite", &"gras_schatten", &"modell_details", &"weicher_uebergang", &"raster_groesse", &"nur_sichtbares", &"sicht_rand", &"sicht_kamera", &"huegel_verdecken", &"kollision_ebene", &"kollision_maske", &"wasser_sperrt", &"monster_spawnen", &"gebiete_musik", &"grundmusik", &"grundmusik_lautstaerke", &"musik_bus"]:
 		neu.set(was, _terrain.get(was))
 	var weg := TerrainDaten.aussen(seite)
 	neu.position = _terrain.position + Vector3(weg.x, 0, weg.y) * alt.groesse

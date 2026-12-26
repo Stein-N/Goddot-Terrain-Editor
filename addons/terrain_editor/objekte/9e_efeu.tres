@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_jtq5y"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/efeu_1.tscn" id="2_d1m0w"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/efeu_2.tscn" id="3_ysij1"]
+
+[resource]
+script = ExtResource("1_jtq5y")
+name = "Efeu"
+szenen = Array[PackedScene]([ExtResource("2_d1m0w"), ExtResource("3_ysij1")])
+abstand = 1.5
+standort = 2
+sichtweite = 120.0
+auto_kollision = false
+skala_min = 0.8
+skala_max = 1.35

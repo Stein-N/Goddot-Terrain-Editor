@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_e7jik"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangbaum_1.tscn" id="2_g41u8"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangbaum_2.tscn" id="3_arxkc"]
+
+[resource]
+script = ExtResource("1_e7jik")
+name = "Krummer Laubbaum"
+szenen = Array[PackedScene]([ExtResource("2_g41u8"), ExtResource("3_arxkc")])
+standort = 1
+auto_kollision = false
+skala_min = 0.75
+skala_max = 1.25

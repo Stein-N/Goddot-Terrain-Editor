@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TerrainObjektTyp" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_objekt_typ.gd" id="1_3nwdw"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/hangbusch.tscn" id="2_2j1wt"]
+
+[resource]
+script = ExtResource("1_3nwdw")
+name = "Hangbusch"
+szenen = Array[PackedScene]([ExtResource("2_2j1wt")])
+abstand = 1.5
+standort = 1
+auto_kollision = false
+skala_min = 0.7
+skala_max = 1.3

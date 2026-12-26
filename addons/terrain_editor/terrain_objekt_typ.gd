@@ -15,6 +15,12 @@ enum Achse {
 	Z,
 }
 
+enum Standort {
+	BODEN, ## Steht senkrecht auf dem Boden.
+	HANG_AUFRECHT, ## Waechst aus dem Hang und richtet sich auf. +Z des Modells zeigt vom Hang weg.
+	HANG_ANLIEGEND, ## Liegt am Hang an wie Efeu. +Z zeigt aus der Flaeche heraus, +Y hangaufwaerts.
+}
+
 const EIGENE := "res://terrain_objekte"
 const MITGELIEFERT := "res://addons/terrain_editor/objekte"
 
@@ -28,6 +34,8 @@ const MITGELIEFERT := "res://addons/terrain_editor/objekte"
 @export var laengsachse := Achse.AUTOMATISCH: set = _setze_achse
 ## Bleibt am Hang senkrecht stehen wie eine Mauer, statt sich mit dem Boden zu neigen.
 @export var senkrecht := false: set = _setze_senkrecht
+## Wo einzelne Objekte wachsen und wie sie sich ausrichten. Ketten ignorieren das.
+@export var standort := Standort.BODEN: set = _setze_standort
 ## Liegt auf dem Wasser statt auf dem Grund, z. B. Stege und Bruecken.
 @export var schwimmt := false: set = _setze_schwimmt
 ## Kleine Dinge wie Blumen in der Ferne weglassen. 0 zeigt sie immer.
@@ -53,6 +61,12 @@ func gueltige_fassung() -> TerrainObjektTyp:
 	return self
 
 
+## Waechst dieser Typ an Abhaengen statt auf ebenem Boden?
+func am_hang() -> bool:
+	return art == Art.EINZELN and standort != Standort.BODEN
+
+
+func _setze_standort(w: Standort) -> void: standort = w; emit_changed()
 func _setze_art(w: Art) -> void: art = w; emit_changed()
 func _setze_szenen(w: Array[PackedScene]) -> void: szenen = w; emit_changed()
 func _setze_achse(w: Achse) -> void: laengsachse = w; emit_changed()

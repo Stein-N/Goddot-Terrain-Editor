@@ -1,6 +1,7 @@
 extends SceneTree
 ## Erzeugt die mitgelieferten Beispielmodelle und Objekttypen.
 ## Aufruf: godot --headless --path . --script res://tools/modelle_bauen.gd
+## Nur die Hangpflanzen: dahinter noch -- hang
 
 const ZIEL := "res://addons/terrain_editor/modelle/"
 const TYPEN := "res://addons/terrain_editor/objekte/"
@@ -20,8 +21,15 @@ func _init() -> void:
 	_material.vertex_color_is_srgb = true
 	_material.roughness = 0.95
 	_material.metallic_specular = 0.2
-	ResourceSaver.save(_material, ZIEL + "material.tres")
+	var nur_hang := "hang" in OS.get_cmdline_user_args()
+	if not nur_hang:
+		ResourceSaver.save(_material, ZIEL + "material.tres")
 	_material = load(ZIEL + "material.tres")
+	_baue_hangpflanzen()
+	if nur_hang:
+		print("Hangpflanzen fertig")
+		quit()
+		return
 
 	_beginne()
 	_heckenkoerper(Color(0.36, 0.58, 0.26))
@@ -256,15 +264,13 @@ func _stamm(unten: float, oben: float, hoehe: float) -> void:
 
 
 ## Unregelmaessige Laubkugel, unten dunkler.
-func _kugel(mitte: Vector3, radius: float, farbe: Color, saat: int) -> void:
+func _kugel(mitte: Vector3, radius: float, farbe: Color, saat: int, form := Vector3(1, 0.9, 1), ringe := 7, teile := 11) -> void:
 	_rauschen.seed = saat
-	var ringe := 7
-	var teile := 11
 	var p := func(r: int, t: int) -> Array:
 		var w := r * PI / ringe
 		var d := Vector3(sin(w) * cos(t * TAU / teile), cos(w), sin(w) * sin(t * TAU / teile))
 		var x := _rauschen.get_noise_3dv(d * 2.0)
-		return [mitte + d * radius * (1.0 + x * 0.32) * Vector3(1, 0.9, 1), d, farbe.darkened(clampf(0.28 - d.y * 0.32, 0.0, 0.5)).lightened(clampf(x * 0.35, 0.0, 0.2))]
+		return [mitte + d * radius * (1.0 + x * 0.32) * form, d, farbe.darkened(clampf(0.28 - d.y * 0.32, 0.0, 0.5)).lightened(clampf(x * 0.35, 0.0, 0.2))]
 	for r in ringe:
 		for t in teile:
 			var a: Array = p.call(r, t)
@@ -395,6 +401,243 @@ func _stadtmauer() -> PackedScene:
 		_quader(Vector3(0, 3.505, 0), Vector3(0.58, 0.63, 0.82), stein))
 	return _speichere("mauer_stadt", _box_form(Vector3(1.0, 4.1, 0.84)), Vector3(0, 1.65, 0))
 
+
+#region Hangpflanzen
+
+## Alle zeigen mit +Z vom Hang weg, der Ursprung liegt auf seiner Oberflaeche. Was dahinter liegt, steckt im Fels.
+func _baue_hangpflanzen() -> void:
+	var S := TerrainObjektTyp.Standort
+	var kiefern: Array[PackedScene] = []
+	for v in 2:
+		var s := 1.0 if v == 0 else -1.0
+		_beginne()
+		var stamm: Array[Vector3] = []
+		stamm.assign([Vector3(0, -0.35, -0.6), Vector3(0, -0.05, 0.05), Vector3(0.08 * s, 0.22, 0.6), Vector3(0.22 * s, 0.75, 1.0), Vector3(0.12 * s, 1.45, 1.12), Vector3(-0.1 * s, 2.1, 1.3)])
+		if v == 1:
+			stamm.assign([Vector3(0, -0.3, -0.6), Vector3(0, 0.0, 0.05), Vector3(-0.15, 0.1, 0.75), Vector3(-0.35, 0.4, 1.35), Vector3(-0.3, 0.95, 1.75)])
+		_rohr(stamm, 0.21, 0.07, HOLZ)
+		_wurzeln(0.2, v)
+		var gruen := Color(0.13, 0.42, 0.28)
+		var kronen := [[Vector3(-0.1, 2.3, 1.3), 0.78], [Vector3(0.75, 1.55, 1.35), 0.6], [Vector3(-0.65, 1.3, 1.5), 0.55]] if v == 0 else [[Vector3(-0.3, 1.15, 1.8), 0.72], [Vector3(0.35, 0.75, 1.5), 0.52], [Vector3(-0.95, 0.65, 1.45), 0.45]]
+		for i in kronen.size():
+			var ort: Vector3 = kronen[i][0]
+			if i > 0:
+				var ast: Array[Vector3] = []
+				ast.assign([stamm[-2].lerp(stamm[-3], 0.3 * i), ort + Vector3.DOWN * 0.08])
+				_rohr(ast, 0.07, 0.035, HOLZ)
+			_kugel(ort, kronen[i][1], gruen.lightened(0.08 * i), 70 + v * 5 + i, Vector3(1.0, 0.42, 0.85))
+		kiefern.append(_speichere_hang("hangkiefer_%d" % (v + 1), stamm))
+	_hangtyp("9a_hangkiefer", "Hangkiefer", kiefern, 3.2, S.HANG_AUFRECHT, 0.0, 0.75, 1.25)
+
+	var baeume: Array[PackedScene] = []
+	for v in 2:
+		var s := 1.0 if v == 0 else -1.0
+		_beginne()
+		var stamm: Array[Vector3] = []
+		stamm.assign([Vector3(0, -0.3, -0.6), Vector3(0, -0.03, 0.05), Vector3(0.1 * s, 0.3, 0.55), Vector3(0.05 * s, 0.95, 0.85 + v * 0.2), Vector3(-0.1 * s, 1.7 - v * 0.4, 1.0 + v * 0.3)])
+		_rohr(stamm, 0.18, 0.09, HOLZ.lightened(0.05))
+		_wurzeln(0.17, 4 + v)
+		var laub := Color(0.42, 0.66, 0.31) if v == 0 else Color(0.55, 0.70, 0.30)
+		var krone: Vector3 = stamm[-1] + Vector3(0, 0.45, 0.05)
+		_kugel(krone, 0.85 - v * 0.1, laub, 80 + v * 5)
+		for i in 3:
+			var w := i * TAU / 3.0 + 0.5 * v
+			_kugel(krone + Vector3(cos(w) * 0.6, -0.25 + (i % 2) * 0.3, sin(w) * 0.45 + 0.1), 0.52 + (i % 2) * 0.08, laub, 81 + v * 5 + i)
+		baeume.append(_speichere_hang("hangbaum_%d" % (v + 1), stamm))
+	_hangtyp("9b_hangbaum", "Krummer Laubbaum", baeume, 3.0, S.HANG_AUFRECHT, 0.0, 0.75, 1.25)
+
+	_beginne()
+	_wurzeln(0.1, 9)
+	for i in 4:
+		_kugel([Vector3(0, 0.22, 0.32), Vector3(0.36, 0.08, 0.24), Vector3(-0.34, 0.02, 0.26), Vector3(0.05, -0.18, 0.3)][i], [0.42, 0.32, 0.34, 0.28][i], Color(0.38, 0.60, 0.27), 90 + i)
+	_hangtyp("9c_hangbusch", "Hangbusch", [_speichere("hangbusch", null, Vector3.ZERO)], 1.5, S.HANG_AUFRECHT, 0.0, 0.7, 1.3)
+
+	_beginne()
+	var wedel := func(teile: int) -> void:
+		for i in 9:
+			_hangwedel(lerpf(-1.35, 1.35, i / 8.0), 0.75 + 0.16 * (i % 3), 0.95 - 0.35 * (i % 2), Color(0.33, 0.58, 0.22).lightened(0.05 * (i % 3)), teile)
+	wedel.call(6)
+	_stufe(0.03, wedel.bind(3))
+	var farn := _speichere("hangfarn", null, Vector3.ZERO)
+	_hangtyp("9d_hangfarn", "Hangfarn", [farn], 1.0, S.HANG_AUFRECHT, 90.0, 0.7, 1.3)
+
+	_hangtyp("9e_efeu", "Efeu", [_efeu(1, 7, 0.85, 1.7), _efeu(2, 5, 0.6, 3.0)], 1.5, S.HANG_ANLIEGEND, 120.0, 0.8, 1.35)
+
+	var polster: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		var bunt: Color = [Color(0.93, 0.45, 0.68), Color(0.97, 0.94, 0.86)][v]
+		var kissen := func(fern: bool) -> void:
+			for i in 3:
+				_kugel([Vector3(0, 0, 0.0), Vector3(0.24, -0.14, 0.0), Vector3(-0.22, -0.18, 0.0)][i], [0.3, 0.22, 0.24][i], Color(0.36, 0.56, 0.27), 100 + v * 4 + i, Vector3(1.0, 0.85, 0.5), 5 if fern else 7, 8 if fern else 11)
+			var zufall := RandomNumberGenerator.new()
+			zufall.seed = 30 + v
+			for i in 26:
+				var w := zufall.randf() * TAU
+				var weit := sqrt(zufall.randf())
+				var ab := Vector2(cos(w) * weit, sin(w) * weit)
+				var n := Vector3(ab.x * 0.6, ab.y * 0.6 + 0.25, 1.0).normalized()
+				_rosette(Vector3(ab.x * 0.36, ab.y * 0.27 - 0.08, 0.17 - weit * weit * 0.09), n, 0.05 + zufall.randf() * 0.02, bunt.darkened(zufall.randf() * 0.15), fern)
+		kissen.call(false)
+		_stufe(0.03, kissen.bind(true))
+		polster.append(_speichere("hangblumen_%d" % (v + 1), null, Vector3.ZERO))
+	_hangtyp("9f_hangblumen", "Polsterblumen", polster, 0.9, S.HANG_ANLIEGEND, 70.0, 0.75, 1.4)
+
+
+func _hangtyp(datei: String, name_: String, szenen: Array[PackedScene], abstand: float, standort: TerrainObjektTyp.Standort, sicht: float, klein: float, gross: float) -> void:
+	var t := TerrainObjektTyp.new()
+	t.name = name_
+	t.art = TerrainObjektTyp.Art.EINZELN
+	t.szenen = szenen
+	t.abstand = abstand
+	t.standort = standort
+	t.sichtweite = sicht
+	t.auto_kollision = false # Baeume bringen ihre Form mit, Pflanzen halten niemanden auf.
+	t.skala_min = klein
+	t.skala_max = gross
+	ResourceSaver.save(t, TYPEN + datei + ".tres")
+
+
+## Speichert einen Baum mit einer Kapsel am Stamm, vom Austritt aus dem Fels bis zur Krone.
+func _speichere_hang(name_: String, stamm: Array[Vector3]) -> PackedScene:
+	var weg := stamm[-1] - stamm[1]
+	var form := CapsuleShape3D.new()
+	form.radius = 0.2
+	form.height = weg.length()
+	var szene := _speichere(name_, form, (stamm[-1] + stamm[1]) * 0.5)
+	var k := szene.instantiate()
+	(k.get_node("Form") as Node3D).quaternion = Quaternion(Vector3.UP, weg.normalized())
+	var neu := PackedScene.new()
+	neu.pack(k)
+	k.free()
+	neu.take_over_path(ZIEL + name_ + ".tscn")
+	ResourceSaver.save(neu, ZIEL + name_ + ".tscn")
+	return load(ZIEL + name_ + ".tscn")
+
+
+## Ein gebogenes Rohr entlang der Punkte, das duenner wird.
+func _rohr(punkte: Array[Vector3], dick: float, duenn: float, farbe: Color, teile := 6) -> void:
+	var ringe := []
+	for i in punkte.size():
+		var d := (punkte[mini(i + 1, punkte.size() - 1)] - punkte[maxi(i - 1, 0)]).normalized()
+		var u := d.cross(Vector3.RIGHT if absf(d.x) < 0.8 else Vector3.UP).normalized()
+		var v := u.cross(d)
+		var r := lerpf(dick, duenn, i / float(punkte.size() - 1))
+		var ring := []
+		for k in teile:
+			var aussen := u * cos(k * TAU / teile) + v * sin(k * TAU / teile)
+			ring.append([punkte[i] + aussen * r, aussen])
+		ringe.append(ring)
+	for i in ringe.size() - 1:
+		for k in teile:
+			var a: Array = ringe[i][k]
+			var b: Array = ringe[i][(k + 1) % teile]
+			var c: Array = ringe[i + 1][(k + 1) % teile]
+			var d: Array = ringe[i + 1][k]
+			_flaeche(a[0], c[0], d[0], [a[1], c[1], d[1]], [farbe, farbe, farbe])
+			_flaeche(a[0], b[0], c[0], [a[1], b[1], c[1]], [farbe, farbe, farbe])
+
+
+## Wurzeln, die sich am Fels festhalten.
+func _wurzeln(dick: float, saat: int) -> void:
+	for i in 4:
+		var w := i * TAU / 4.0 + 0.4 + saat * 0.7
+		var weit := 0.42 + 0.1 * ((i + saat) % 3)
+		var weg: Array[Vector3] = []
+		weg.assign([Vector3(0, 0.02, 0.12), Vector3(cos(w) * weit * 0.5, sin(w) * weit * 0.5, 0.05), Vector3(cos(w) * weit, sin(w) * weit, -0.1)])
+		_rohr(weg, dick * 0.55, dick * 0.12, HOLZ.darkened(0.1), 5)
+
+
+## Ein Farnwedel, der erst hinaus und dann hinab haengt, von beiden Seiten sichtbar.
+func _hangwedel(winkel: float, laenge: float, auf: float, farbe: Color, teile := 6) -> void:
+	var aussen := Vector3(sin(winkel), 0, cos(winkel) * 0.8 + 0.15).normalized()
+	var quer := aussen.cross(Vector3.UP).normalized()
+	var mitte := func(t: float) -> Vector3: return aussen * laenge * t + Vector3.UP * laenge * (auf * t - 1.25 * t * t)
+	for i in teile:
+		var t := 0.06 + i * 0.9 / teile
+		var a: Vector3 = mitte.call(t)
+		var b: Vector3 = mitte.call(t + 0.94 / teile + 0.033)
+		var breit := laenge * 0.25 * (1.0 - t * 0.8)
+		var n := quer.cross((b - a).normalized())
+		n *= signf(n.y) if absf(n.y) > 0.01 else 1.0
+		for s: float in [-1.0, 1.0]:
+			var ecken := [a, b + quer * s * breit, b]
+			var toene := [farbe.darkened(0.25), farbe.lightened(0.12), farbe]
+			_flaeche(ecken[0], ecken[1], ecken[2], [n, n, n], toene)
+			_flaeche(ecken[0], ecken[2], ecken[1], [n, n, n], [toene[0], toene[2], toene[1]])
+
+
+## Ranken, die an der Wand hinabwachsen. Der Ursprung liegt im oberen Drittel.
+func _efeu(saat: int, ranken: int, breit: float, lang: float) -> PackedScene:
+	# Der Zufall zieht die Ranken zur Seite. Erst messen, dann mittig bauen.
+	_beginne()
+	_ranken(saat, ranken, breit, lang, 0.0, false)
+	var mitte := _st.commit().get_aabb().get_center().x
+	_beginne()
+	_ranken(saat, ranken, breit, lang, -mitte, false)
+	_stufe(0.04, _ranken.bind(saat, ranken, breit, lang, -mitte, true))
+	return _speichere("efeu_%d" % saat, null, Vector3.ZERO)
+
+
+## "fern" behaelt nur jedes dritte Blattpaar und macht es groesser.
+func _ranken(saat: int, ranken: int, breit: float, lang: float, versatz: float, fern: bool) -> void:
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 50 + saat
+	var gruen := Color(0.20, 0.44, 0.19)
+	for r in ranken:
+		var x := lerpf(-breit, breit, (r + 0.5) / ranken) * 0.75
+		var meter := lang * zufall.randf_range(0.6, 1.0) * (1.0 - 0.35 * absf(x) / breit)
+		var ort := Vector3(x + versatz, lang * 0.3 - absf(x) * 0.3, 0.03)
+		var weg: Array[Vector3] = [ort]
+		for i in 5: # Ein Blattschopf verdeckt den Anfang des Stiels.
+			_blatt(ort + Vector3(0, -0.05, 0.06), Vector3(lerpf(-1.0, 1.0, i / 4.0), 0.6, 0), Vector3(0, 0.4, 1.0).normalized(), 0.2, gruen.lightened(0.05 * i))
+		var richtung := x * 0.25
+		var schritte := ceili(meter / 0.11)
+		for i in schritte:
+			richtung = clampf(richtung + zufall.randf_range(-0.35, 0.35), -0.8, 0.8)
+			ort += Vector3(richtung * 0.09, -0.105, 0)
+			if i % (8 if fern else 4) == 3 or i == schritte - 1:
+				weg.append(ort)
+			var klein := 1.0 - 0.45 * i / schritte
+			for seite: float in [-1.0, 1.0]:
+				var hin := Vector3(seite * zufall.randf_range(0.5, 1.2), -zufall.randf_range(0.3, 1.0), 0).normalized()
+				var n := Vector3(seite * 0.25 + zufall.randf_range(-0.25, 0.25), zufall.randf_range(0.0, 0.5), 1.0).normalized()
+				var fuss := ort + Vector3(seite * 0.02, zufall.randf_range(-0.04, 0.04), zufall.randf_range(0.03, 0.13))
+				var gross := zufall.randf_range(0.17, 0.25) * klein
+				var farbe := gruen.lightened(zufall.randf() * 0.22).lerp(Color(0.5, 0.62, 0.25), zufall.randf() * 0.25)
+				if not fern:
+					_blatt(fuss, hin, n, gross, farbe)
+				elif (schritte - 1 - i) % 3 == 0: # Das letzte Paar bleibt, sonst wird die Ranke kuerzer.
+					_blatt(fuss, hin, n, gross * 1.6, farbe)
+		_rohr(weg, 0.022, 0.01, HOLZ.darkened(0.2), 3)
+
+
+## Ein spitzes Blatt mit Mittelfalte. "n" zeigt zum Betrachter.
+func _blatt(fuss: Vector3, hin: Vector3, n: Vector3, gross: float, farbe: Color) -> void:
+	hin = (hin - n * hin.dot(n)).normalized()
+	var quer := hin.cross(n)
+	var spitze := fuss + hin * gross
+	var bauch := fuss + hin * gross * 0.35 + n * gross * 0.12
+	var dunkel := farbe.darkened(0.18)
+	_flaeche(fuss, bauch - quer * gross * 0.45, spitze, [n, n, n], [dunkel, farbe, farbe])
+	_flaeche(fuss, spitze, bauch + quer * gross * 0.45, [n, n, n], [dunkel, farbe, farbe])
+
+
+## Kleine Bluete mit fuenf Blaettern, die flach in Richtung "n" schaut.
+func _rosette(mitte: Vector3, n: Vector3, gross: float, farbe: Color, fern := false) -> void:
+	var u := n.cross(Vector3.RIGHT).normalized()
+	if fern:
+		_blatt(mitte - u * gross, u, n, gross * 2.0, farbe.lerp(Color(0.98, 0.80, 0.25), 0.1))
+		return
+	for i in 5:
+		var w := i * TAU / 5.0
+		_blatt(mitte, u.rotated(n, w), n, gross, farbe)
+	var gelb := Color(0.98, 0.80, 0.25)
+	var v := u.cross(n)
+	var hoch := mitte + n * gross * 0.25
+	_flaeche(hoch - v * gross * 0.25 - u * gross * 0.15, hoch + u * gross * 0.3, hoch + v * gross * 0.25 - u * gross * 0.15, [n, n, n], [gelb, gelb, gelb])
+
+#endregion
 
 func _baue_foliage() -> void:
 	var gruen := Color(0.45, 0.70, 0.29)

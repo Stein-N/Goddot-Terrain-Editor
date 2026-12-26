@@ -1,6 +1,6 @@
 # Goddot Terrain Editor
 
-Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Baumreihen, Blumenwiesen, hohes Gras, Sprungkanten und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
+Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Baumreihen, Blumenwiesen, hohes Gras, Sprungkanten, Städte und Routen mit eigener Musik und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
 
 ## Ausprobieren
 
@@ -34,18 +34,20 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Ebnen | Alles auf die Höhe des ersten Klicks bringen | |
 | Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
 | Rampe | Von unten nach oben ziehen | |
+| Abhang | Vorsprünge einzeichnen, Hänge ausbeulen, steiler machen, zerklüften oder ihre Textur ändern | Nische, eindrücken, weicher, Standardtextur |
 | Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies | zurück zu Wiese |
 | Straße | Weg ziehen, der Boden darunter wird geebnet | |
 | See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
 | Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines. Hecken, Zäune und Mauern biegen sich mit und schließen an vorhandene Enden an | |
-| Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie | gewählte entfernen |
+| Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie. Eigene Typen für Abhänge | gewählte entfernen |
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
 | Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
 | Sprungkante | Linie ziehen, die Pfeile zeigen die Sprungrichtung. Hinunter ja, hinauf nein | beim Ansetzen: andere Richtung |
 | Aufkleber | Moos, Risse, Laub, Pfützen, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle kleben | entfernen |
 | Tönung | Boden heller, dunkler oder bunt färben | zurück zur normalen Farbe |
+| Gebiet | Städte, Routen und Ereignisse markieren, zum Beispiel für Musik | gewähltes entfernen |
 | Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
 | Anschließen | Zwei Karten nahtlos verbinden | |
 | Linie ändern | Flüsse, Straßen und Sprungkanten nachträglich verschieben, umstellen oder löschen | |
@@ -57,6 +59,32 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
 - Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Abhänge formen und bepflanzen
+
+**Abhang** hat vier Formen und einen Pinsel für die Textur:
+
+- **Vorsprung** zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt, auch wenn die Maus beim Ziehen wandert. Mit **Umschalt** gräbst du stattdessen eine Nische hinein. Ringsum läuft sie weich in den Hang aus, *Übergang* stellt ein, wie breit. An hohen Wänden wird er von selbst bis zu doppelt so breit. *Unruhig* macht den Rand unregelmäßig wie gewachsenen Fels.
+- **Ausbeulen** schiebt den Hang nach außen, solange du drückst, mit **Umschalt** nach innen. Fuß und Oberkante bleiben gleich hoch. Ein Strich schiebt höchstens um gut die Hälfte des Pinselradius, für mehr noch einmal ansetzen.
+- **Steiler** macht aus einem sanften Hang eine Wand. Setz dafür in seiner Mitte an, der Pinsel sollte von oben bis unten reichen.
+- **Zerklüften** gibt glatten Wänden Rippen und Rinnen.
+- **Textur** malt, aus welchem Fels ein Abhang besteht, siehe unten.
+
+Auf ebenem Boden ändern die vier Formen nichts. Echte Überhänge, unter denen man hindurchgehen kann, sind mit diesem Terrain nicht möglich, siehe *Grenzen*.
+
+**Texturen für Abhänge:** Bergwand, Schichtfels, Schiefer, Moosfels, Kalkfels, Erdhang, Eiswand und Bruchstein sind dabei.
+
+- **Für alle Hänge:** Textur wählen und **Als Standard für alle Abhänge** anklicken. Das gilt für alle Karten mit demselben Aussehen.
+- **Nur stellenweise:** Textur wählen und malen. Mit **Umschalt** gilt dort wieder der Standard.
+- **Eigene:** **+ Eigene Textur …** macht aus einer kachelbaren Textur eine Felswand, mit Name, Kachelgröße und Relief. 24 sind möglich.
+- **Austauschen:** Auch jede mitgelieferte lässt sich unter **Textur** ersetzen. Schon Gemaltes ändert sich mit, der Papierkorb daneben holt das Original zurück.
+- **Relief:** Der Regler stellt bei jeder Textur Normal Map und Parallax ein, 0 ist glatt.
+
+Zu sehen ist sie, wo der Boden steil genug für Fels ist und wo du mit **Bemalen** *Fels* gemalt hast. Gemaltes bleibt gespeichert, auch wenn der Hang gerade flacher ist. Im Spiel liefert `terrain.fels_bei(ort)` den Namen, zum Beispiel für Schrittgeräusche. Die Bergwand ist zugleich der Boden *Fels*: Was du an einem von beiden änderst, gilt auch für den anderen.
+
+**Pflanzen für Abhänge** stehen bei **Streuen** unter *Für Abhänge*: Hangkiefer, krummer Laubbaum, Hangbusch, Hangfarn, Efeu und Polsterblumen. Sie wachsen ab etwa 37° Neigung aus der Wand heraus, alle anderen Typen nur auf flacherem Boden. Wählst du beides, bepflanzt ein Strich Wand und Wiese zugleich. Formst du den Hang später um, gehen sie mit. Einzelne setzt du mit **Reihen** und einem Klick.
+
+**+ Eigener Typ für Abhänge …** nimmt deine Modelle. Wie sie ausgerichtet sein müssen, steht im [Spec-Sheet](addons/terrain_editor/MODELLE.md).
 
 ## Linien nachträglich ändern
 
@@ -89,7 +117,7 @@ Gebäude setzt du als normale Szenen in Godot, so behalten sie Türen, Skripte u
 
 ## Eigene Straßen, Wege und Böden
 
-Bei **Straße** oder **Bemalen** einen Boden anklicken und unter **Textur** austauschen. **+ Eigener Typ …** legt aus einer Textur einen neuen Belag an, zum Beispiel Holzweg oder Schotter, mit Name, Kachelgröße, Rand und Randstein. Acht eigene Typen sind möglich.
+Bei **Straße** oder **Bemalen** einen Boden anklicken und unter **Textur** austauschen. **+ Eigener Typ …** legt aus einer Textur einen neuen Belag an, zum Beispiel Holzweg oder Schotter, mit Name, Kachelgröße, Rand und Randstein. 16 eigene Typen sind möglich, Straßen und Böden zusammen. Eine Karte lädt nur, was darauf gemalt ist. Mehr als vier eigene auf derselben Karte kosten spürbar Grafikleistung.
 
 **Relief:** Alle Böden haben eine Normal Map und in der Nähe einen Parallax-Effekt, der Steine und Fugen räumlich wirken lässt. Der Regler **Relief** stellt die Stärke je Boden ein, 0 ist glatt.
 
@@ -162,6 +190,37 @@ func _physics_process(delta: float) -> void:
 
 Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und läuft nicht aus. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
 
+## Gebiete: Städte, Routen, Musik und Ereignisse
+
+1. **Gebiet** wählen und auf **+ Stadt**, **+ Route** oder **+ Ereignis** klicken.
+2. Die Fläche auf die Karte malen. Im Spiel ist sie unsichtbar.
+3. Links Name, Farbe, Musik und Ereignis einstellen.
+
+Gebiete dürfen sich überlappen, ein Ereignis kann also mitten in einer Stadt liegen. Radieren und **Umschalt** entfernen nur das gewählte Gebiet. Auf eine Karte passen 31, benutzen kannst du dasselbe Gebiet auf mehreren Karten. Die Dateien liegen in `res://terrain_objekte/gebiete/`.
+
+**Musik** wechselt von selbst mit weicher Blende, sobald die Figur ein Gebiet betritt. Liegen mehrere übereinander, zählt der höchste *Rang*, bei Gleichstand das zuletzt betretene. Hat keines Musik, läuft die *Grundmusik* aus dem Inspektor (Gruppe **Gebiete**). Hat die nächste Szene dieselbe Musik, läuft sie beim Szenenwechsel weiter. Für Kämpfe blendet `terrain.gebiete_musik = false` sie aus.
+
+**Im Spiel** meldet das Terrain, was passiert. Als Spieler gilt derselbe Node wie bei den Spawn-Zonen:
+
+```gdscript
+func _ready() -> void:
+	terrain.gebiet_betreten.connect(_betreten)
+	terrain.gebiet_ereignis.connect(_ereignis)
+
+func _betreten(gebiet: TerrainGebiet) -> void:
+	if gebiet.art == TerrainGebiet.Art.STADT:
+		$Ortsname.text = gebiet.name
+
+func _ereignis(ereignis: StringName, _gebiet: TerrainGebiet) -> void:
+	if ereignis == &"wache_spricht":
+		$Dialog.starte("wache")
+```
+
+- **Mehrere Karten in einer Szene:** Verbinde die Signale jeder Karte. Eine Route über die Grenze hinweg wird trotzdem nur einmal gemeldet.
+- **Nur beim ersten Mal:** Was schon ausgelöst hat, steht in `TerrainWelt.erledigte_ereignisse`. Speichere die Liste mit dem Spielstand, setze sie beim Laden wieder und leere sie bei einem neuen Spiel.
+- **Weitere Angaben** wie Wetter oder Stufe trägst du im Inspektor unter *Eigenschaften* ein und liest sie mit `gebiet.eigenschaften`.
+- Es zählt nur der Ort auf der Karte, nicht die Höhe. Auf einer Brücke über dem Gebiet ist man also auch darin.
+
 ## Spawn-Zonen: sichtbare Monster in der offenen Welt
 
 1. **Spawn-Zone** wählen, **+ Neue Zone …** anklicken und die Szenen deiner Monster auswählen.
@@ -197,7 +256,7 @@ Für Kämpfe oder Zwischensequenzen: `terrain.monster_spawnen = false` hält all
 - **In einer Szene (offene Welt):** **Anschließen** wählen, Himmelsrichtung anklicken und **+ Neue Karte hier**. Die neue Karte liegt direkt daneben, Höhen, Wege und Flüsse laufen über die Grenze weiter.
 - **Getrennte Szenen (Stadt und Umland):** **An andere Szene angleichen …** und die `_karte.res` des Nachbarn wählen.
 
-Angeglichen wird immer nur der Rand der gerade gewählten Karte. Malst du später am Rand, einfach noch einmal angleichen. Bäume, Hecken und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
+Angeglichen wird immer nur der Rand der gerade gewählten Karte. Malst du später am Rand, einfach noch einmal angleichen. Bäume, Hecken, Gebiete und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
 
 ## Sprungkanten
 
@@ -224,12 +283,21 @@ Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes R
 
 - **Sicht Rand** lässt rund um das Blickfeld etwas stehen, damit Schatten von Bäumen und Hügeln daneben nicht verschwinden.
 - **Sicht Kamera** legt fest, welche Kamera entscheidet. Leer gilt die gerade aktive.
-- Raster hinter einem Hügel zählen als sichtbar, wenn sie im Blickfeld liegen.
+- Raster hinter einem Hügel zählen hier als sichtbar, wenn sie im Blickfeld liegen. Dafür gibt es *Huegel Verdecken*, siehe unten.
 - Bei geteiltem Bildschirm oder einer Minikarte besser aus lassen, sonst fehlen dort Raster.
 
 Ist nur eine Kamera im Spiel, bringt das kaum Tempo: Godot zeichnet Raster außerhalb des Bildes ohnehin nicht. Es lohnt sich, wenn eine weitere Kamera dasselbe Gelände zeigt und dort nur der Ausschnitt der Spielfigur zu sehen sein soll.
 
 In den Beispielszenen ist es an. **K** wechselt zur Übersichtskamera (`beispiel/uebersicht.gd`), die von oben zeigt, was gerade gezeichnet wird, **N** schaltet das Ausblenden aus und an. Im Code: `terrain.nur_sichtbares = true`, `terrain.sichtbare_raster()` liefert die Zahl der eingeblendeten und aller Raster.
+
+## Verdecktes hinter Hügeln weglassen
+
+Mit **Huegel Verdecken** im Inspektor unter **Leistung** zeichnet das Spiel nicht, was komplett hinter Hügeln und Klippen liegt: Gelände, Bäume, Wasser, aber auch Figuren und Gebäude (Occlusion Culling). Das Addon schaltet alles Nötige selbst ein, die Projekteinstellung brauchst du nicht.
+
+- Es lohnt sich in bergigen Karten, am meisten mit kleinen Rastern. Auf flachen Karten bringt es nichts und kostet nur etwas CPU, deshalb ist es ab Werk aus.
+- Für Höhlen und Keller unter dem Terrain aus lassen, der Boden würde sie verdecken.
+- Mauern und Häuser verdecken von selbst nichts. Für große Gebäude einen `OccluderInstance3D` mit einer Box hineinsetzen, etwas kleiner als das Haus.
+- Gräbt dein Spiel den Boden um, wird das Hindernis mit angepasst.
 
 ## Farben
 
@@ -254,11 +322,11 @@ func _versteckt(ort: Vector3) -> bool:
 	return terrain.ist_hohes_gras(ort) # Zum Anschleichen
 ```
 
-Außerdem: `hoehe_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
+Außerdem: `hoehe_bei(ort)`, `fels_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `gebiet_bei(ort)`, `gebiete_bei(ort)`, `gebiete_hier()`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `gebiet_betreten`, `gebiet_verlassen`, `gebiet_ereignis`, `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
 
 ## Grenzen
 
-- Keine Höhlen und Überhänge. Dafür eigene Modelle verwenden.
+- Keine Höhlen und Überhänge, auch ein *Vorsprung* reicht immer bis zum Boden hinab. Dafür eigene Modelle verwenden.
 - Eine Karte ist höchstens 256 × 256 m groß. Größere Welten bestehen aus mehreren angeschlossenen Karten.
 - Karten werden nicht automatisch nachgeladen, wenn der Spieler sich nähert.
 - Aufkleber zeigt nur Forward+ und Mobile, nicht der Compatibility-Renderer. Forward+ stellt ab Werk höchstens 512 Lichter und Aufkleber gleichzeitig dar. Mobile zeigt höchstens acht je Mesh, bei vielen fehlen dort einzelne.
@@ -273,13 +341,19 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd 
 godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
 godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
+godot --headless --path . --script res://tests/test_hang.gd                      # Abhang-Pinsel
+godot --headless --path . --script res://tests/test_hangtexturen.gd              # Texturen für Abhänge
+godot --headless --path . --script res://tests/test_viele_texturen.gd            # Ersetzte Hangtexturen, eigene Straßen und Böden ab dem neunten
+godot --headless --path . --script res://tests/test_hangpflanzen.gd              # Bäume und Pflanzen an Abhängen
+godot --headless --fixed-fps 60 --path . --script res://tests/test_gebiete.gd    # Städte, Routen, Ereignisse, Musik
 godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
-godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen
+godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen, mit "-- hang" nur die für Abhänge
 godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
+godot --headless --path . --script res://tools/haenge_bauen.gd     # Bergwand und andere Hangtexturen, nach boeden_bauen.gd starten
 godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
 godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)

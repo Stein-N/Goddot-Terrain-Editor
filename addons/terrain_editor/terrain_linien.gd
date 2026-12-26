@@ -70,10 +70,14 @@ static func merke(art: TerrainLinie.Art, pinsel: RefCounted, pfad: PackedVector2
 	if neu.boden_c:
 		_unterschiede(alt.boden_c, neu.boden_c, 4, bereich, n, stellen)
 		_unterschiede(alt.boden_d, neu.boden_d, 4, bereich, n, stellen)
+	if neu.boden_e:
+		_unterschiede(alt.boden_e, neu.boden_e, 4, bereich, n, stellen)
+		_unterschiede(alt.boden_f, neu.boden_f, 4, bereich, n, stellen)
+	var je_stelle := 24 if neu.boden_e else (16 if neu.boden_c else 8)
 	for i: int in stellen:
 		l.boden_orte.append(_zu_ort(i, n))
-		l.boden_vorher.append_array(_boden(alt, i, not neu.boden_c.is_empty()))
-		l.boden_nachher.append_array(_boden(neu, i, not neu.boden_c.is_empty()))
+		l.boden_vorher.append_array(_boden(alt, i, je_stelle))
+		l.boden_nachher.append_array(_boden(neu, i, je_stelle))
 	stellen.clear()
 	if neu.wasser and alt.wasser:
 		_unterschiede(alt.wasser, neu.wasser, 1, bereich, n, stellen)
@@ -94,10 +98,13 @@ static func merke(art: TerrainLinie.Art, pinsel: RefCounted, pfad: PackedVector2
 	return l
 
 
-static func _boden(d: TerrainDaten, i: int, mit_eigenen: bool) -> PackedByteArray:
+## Die Anteile aller Boeden an einer Stelle. "je" ist 8, mit eigenen 16 und ab dem neunten eigenen 24.
+static func _boden(d: TerrainDaten, i: int, je: int) -> PackedByteArray:
 	var aus := d.boden_a.slice(i * 4, i * 4 + 4) + d.boden_b.slice(i * 4, i * 4 + 4)
-	if mit_eigenen:
+	if je >= 16:
 		aus += (d.boden_c.slice(i * 4, i * 4 + 4) + d.boden_d.slice(i * 4, i * 4 + 4)) if d.boden_c else PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
+	if je >= 24:
+		aus += (d.boden_e.slice(i * 4, i * 4 + 4) + d.boden_f.slice(i * 4, i * 4 + 4)) if d.boden_e else PackedByteArray([0, 0, 0, 0, 0, 0, 0, 0])
 	return aus
 
 
@@ -265,15 +272,20 @@ static func _nimm_zurueck(d: TerrainDaten, l: TerrainLinie) -> Rect2i:
 		var i := _von_ort(l.boden_orte[k], n)
 		if i < 0:
 			continue
-		if je == 16:
+		if je >= 16:
 			d.stelle_eigene_boeden_bereit()
-		if _boden(d, i, je == 16) == l.boden_nachher.slice(k * je, k * je + je):
+		if je >= 24:
+			d.stelle_weitere_boeden_bereit()
+		if _boden(d, i, je) == l.boden_nachher.slice(k * je, k * je + je):
 			for c in 4:
 				d.boden_a[i * 4 + c] = l.boden_vorher[k * je + c]
 				d.boden_b[i * 4 + c] = l.boden_vorher[k * je + 4 + c]
-				if je == 16:
+				if je >= 16:
 					d.boden_c[i * 4 + c] = l.boden_vorher[k * je + 8 + c]
 					d.boden_d[i * 4 + c] = l.boden_vorher[k * je + 12 + c]
+				if je >= 24:
+					d.boden_e[i * 4 + c] = l.boden_vorher[k * je + 16 + c]
+					d.boden_f[i * 4 + c] = l.boden_vorher[k * je + 20 + c]
 		bereich = _erweitere(bereich, i, n)
 	if l.wasser_orte:
 		d.stelle_wasser_bereit()
@@ -327,7 +339,7 @@ static func _beruehren_sich(a: TerrainLinie, b: TerrainLinie, decken := false) -
 	return false
 
 
-const FELDER: Array[StringName] = [&"hoehen", &"boden_a", &"boden_b", &"boden_c", &"boden_d", &"wasser", &"wasser_soll", &"wasser_art", &"stroemung_x", &"stroemung_z", &"kanten", &"faelle", &"linien"]
+const FELDER: Array[StringName] = [&"hoehen", &"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"wasser", &"wasser_soll", &"wasser_art", &"stroemung_x", &"stroemung_z", &"kanten", &"faelle", &"linien"]
 
 static func _kopie(d: TerrainDaten) -> TerrainDaten:
 	var k := TerrainDaten.new()
