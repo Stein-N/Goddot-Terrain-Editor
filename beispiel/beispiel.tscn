@@ -1,10 +1,11 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://c2fi5g1fkefnd"]
 
-[ext_resource type="Script" path="res://beispiel/beispiel.gd" id="1_k6yxy"]
-[ext_resource type="Script" path="res://addons/terrain_editor/terrain_welt.gd" id="2_r1yqa"]
+[ext_resource type="Script" uid="uid://bpsdy5rfsvums" path="res://beispiel/beispiel.gd" id="1_k6yxy"]
+[ext_resource type="Script" uid="uid://c7kadbejh50p0" path="res://addons/terrain_editor/terrain_welt.gd" id="2_r1yqa"]
 [ext_resource type="Resource" path="res://beispiel/beispiel_karte.res" id="3_pjm1f"]
-[ext_resource type="Script" path="res://beispiel/spieler.gd" id="4_furcf"]
-[ext_resource type="Script" path="res://beispiel/uebersicht.gd" id="5_sicht"]
+[ext_resource type="Script" uid="uid://qb8yncqyledd" path="res://beispiel/spieler.gd" id="4_furcf"]
+[ext_resource type="Resource" uid="uid://cwo60p60keoh1" path="res://terrain_objekte/aussehen.tres" id="4_pjm1f"]
+[ext_resource type="Script" uid="uid://b4iv7eggjm2el" path="res://beispiel/uebersicht.gd" id="5_sicht"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_7au83"]
 sky_top_color = Color(0.3, 0.55, 0.88, 1)
@@ -59,9 +60,11 @@ environment = SubResource("Environment_xpus8")
 [node name="TerrainWelt" type="Node3D" parent="." unique_id=1357647670 node_paths=PackedStringArray("spieler", "sicht_kamera")]
 script = ExtResource("2_r1yqa")
 daten = ExtResource("3_pjm1f")
+aussehen = ExtResource("4_pjm1f")
 spieler = NodePath("../Spieler")
 nur_sichtbares = true
 sicht_kamera = NodePath("../Spieler/Arm/Kamera")
+huegel_verdecken = true
 
 [node name="Spieler" type="CharacterBody3D" parent="." unique_id=1094793689 groups=["spieler"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3, 0.5, 6)
@@ -94,7 +97,7 @@ spring_length = 7.0
 fov = 60.0
 
 [node name="Uebersicht" type="Camera3D" parent="." unique_id=795425564 node_paths=PackedStringArray("spielkamera")]
-transform = Transform3D(1, 0, 0, 0, 0.37139067, 0.92847669, 0, -0.92847669, 0.37139067, 0, 120, 48)
+transform = Transform3D(1, 0, 0, 0, 0.37139067, 0.9284767, 0, -0.9284767, 0.37139067, 0, 120, 48)
 fov = 60.0
 script = ExtResource("5_sicht")
 spielkamera = NodePath("../Spieler/Arm/Kamera")
@@ -106,9 +109,9 @@ offset_left = 16.0
 offset_top = 12.0
 offset_right = 16.0
 offset_bottom = 12.0
-theme_override_font_sizes/font_size = 18
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
 text = "WASD laufen · Umschalt rennen · Leertaste springen · K Übersicht · N Ausblenden aus/an · Esc Maus freigeben"
 
 [node name="Boden" type="Label" parent="Oberflaeche" unique_id=1190943617]
@@ -116,9 +119,9 @@ offset_left = 16.0
 offset_top = 40.0
 offset_right = 16.0
 offset_bottom = 40.0
-theme_override_font_sizes/font_size = 18
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 18
 text = "Boden: Wiese"
 
 [node name="Meldung" type="Label" parent="Oberflaeche" unique_id=1654823429]
@@ -128,7 +131,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 offset_top = -110.0
 offset_bottom = -50.0
-theme_override_font_sizes/font_size = 34
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 34
 horizontal_alignment = 1

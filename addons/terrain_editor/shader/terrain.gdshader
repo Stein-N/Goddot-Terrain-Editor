@@ -4,6 +4,8 @@ shader_type spatial;
 // terrain_welt.gd setzt hier ein, was die Karte wirklich braucht. Jeder Platz mehr kostet auf der ganzen Karte Zeit.
 #define PLAETZE 24
 #define HANGKARTE 1
+// 1: Alle Bodentexturen liegen in "hangtexturen". Browser und manche Tablets erlauben nur 16 Texturen je Shader.
+#define STAPEL 0
 
 const float RAND = 0.14; // Haerte der Uebergaenge zwischen zwei Boeden.
 const float RAND_FELS = 0.6; // Dasselbe zwischen Fels und dem Boden darunter und darueber.
@@ -11,13 +13,17 @@ const float RAND_FELS = 0.6; // Dasselbe zwischen Fels und dem Boden darunter un
 uniform sampler2D hoehenkarte : filter_nearest, repeat_disable;
 uniform sampler2D boden_a : filter_linear, repeat_disable;
 uniform sampler2D boden_b : filter_linear, repeat_disable;
+#if PLAETZE > 8
 uniform sampler2D boden_c : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D boden_d : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2DArray boden_mehr : filter_linear, repeat_disable, hint_default_transparent; // Anteile von 16 bis 23.
 uniform bool mit_boden_mehr = false;
+#endif
 uniform sampler2D toenung : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D rauschen : filter_linear_mipmap_anisotropic, repeat_enable;
+#if STAPEL == 0
 uniform sampler2D texturen[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+#endif
 uniform vec3 farben[24] : source_color; // Mittlere Farbe je Boden.
 uniform vec3 faktoren[24]; // Zieht die mitgelieferten Texturen auf die eingestellte Farbe.
 // Relief: Rot und Gruen sind die Neigung, Blau die Hoehe. Lage -1 heisst glatt.
@@ -27,11 +33,13 @@ uniform float relief_tiefen[24]; // In Metern.
 uniform float relief_staerken[24];
 uniform float parallax_weite = 0.0; // 0 schaltet den Parallax-Effekt aus.
 // Texturen fuer Abhaenge. Die Karte nennt je Punkt eine Nummer, 0 ist der Standard.
+#if HANGKARTE == 1
 uniform sampler2D hangkarte : filter_nearest, repeat_disable, hint_default_black;
+#endif
 uniform sampler2DArray hangtexturen : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 // Welcher eigene Boden auf den Plaetzen ab 8 sitzt. Leere Plaetze gibt es nicht, darum weichen die Nummern ab.
 uniform int quellen[24];
-uniform int boden_lagen[24]; // Boeden auf Plaetzen ab 16 liegen ebenfalls in "hangtexturen".
+uniform int boden_lagen[24]; // Boeden auf Plaetzen ab 16 liegen ebenfalls in "hangtexturen", mit STAPEL alle.
 uniform int hang_lagen[33]; // -1 ist der Boden "Fels" aus "texturen", -2 nur Farbe.
 uniform vec3 hang_farben[33] : source_color;
 uniform float hang_kacheln[33];
@@ -143,6 +151,9 @@ void vertex() {
 }
 
 vec4 lies_textur(int i, vec2 uv, vec2 dx, vec2 dy) {
+#if STAPEL == 1
+	return textureGrad(hangtexturen, vec3(uv, float(max(boden_lagen[i], 0))), dx, dy);
+#else
 	// Texturfelder duerfen nur mit festem Index gelesen werden.
 	switch (i) {
 		case 0: return textureGrad(texturen[0], uv, dx, dy);
@@ -163,6 +174,7 @@ vec4 lies_textur(int i, vec2 uv, vec2 dx, vec2 dy) {
 		case 15: return textureGrad(texturen[15], uv, dx, dy);
 		default: return textureGrad(hangtexturen, vec3(uv, float(max(boden_lagen[i], 0))), dx, dy);
 	}
+#endif
 }
 
 // Sucht entlang des Blicks die Stelle, an der er auf das Relief trifft. "weg" ist der Versatz bei voller Tiefe.
@@ -189,7 +201,7 @@ vec3 lies_fels(int art, vec2 uv, vec2 dx, vec2 dy) {
 	if (lage == -2) {
 		return hang_farben[art];
 	}
-	return lage < 0 ? textureGrad(texturen[3], uv, dx, dy).rgb * faktoren[3] : textureGrad(hangtexturen, vec3(uv, float(lage)), dx, dy).rgb;
+	return lage < 0 ? lies_textur(3, uv, dx, dy).rgb * faktoren[3] : textureGrad(hangtexturen, vec3(uv, float(lage)), dx, dy).rgb;
 }
 
 // Traegt eine Hangtextur aus drei Richtungen auf, damit sie an Klippen nicht verzerrt.
@@ -244,6 +256,7 @@ vec3 male_fels(int art, vec2 weltort, float hoch, vec3 seiten, vec3 ddx, vec3 dd
 	return f / (seiten.x * step(0.01, seiten.x) + seiten.y * step(0.01, seiten.y) + seiten.z * step(0.01, seiten.z));
 }
 
+#if HANGKARTE == 1
 // Die zwei wichtigsten Hangtexturen rund um eine Stelle und wie stark die zweite durchkommt.
 void waehle_fels(vec2 p, float unruhe, out int erste, out int zweite, out float anteil) {
 	ivec2 e = ivec2(floor(p));
@@ -277,6 +290,7 @@ void waehle_fels(vec2 p, float unruhe, out int erste, out int zweite, out float 
 	// Die Grenze franst aus. Das Vorzeichen haengt an den Nummern, sonst spraenge es dort, wo beide die Rollen tauschen.
 	anteil = zweite == erste ? 0.0 : smoothstep(0.38, 0.62, b / max(a + b, 0.001) + unruhe * (erste < zweite ? 1.0 : -1.0));
 }
+#endif
 
 void fragment() {
 	vec2 uv = (ort / zelle + 0.5) / float(punkte);

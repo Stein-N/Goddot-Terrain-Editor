@@ -98,6 +98,103 @@ static func merke(art: TerrainLinie.Art, pinsel: RefCounted, pfad: PackedVector2
 	return l
 
 
+## Schlaegt geglaettete Ufer dem Fluss zu, an dem sie liegen. Dann verschwinden sie mit ihm, wenn er verschoben oder geloescht
+## wird, statt als Pfuetzen zurueckzubleiben. Liefert die Liste der Linien, unveraendert, wenn keine betroffen ist.
+static func ergaenze(neu: TerrainDaten, alt: TerrainDaten, bereich: Rect2i) -> Array[TerrainLinie]:
+	var linien: Array[TerrainLinie] = neu.linien.duplicate()
+	var n := neu.punkte()
+	bereich = bereich.intersection(neu.alles())
+	var halb := neu.groesse * 0.5
+	var flaeche := Rect2(Vector2(bereich.position) * Daten.ZELLE - Vector2.ONE * halb, Vector2(bereich.size) * Daten.ZELLE)
+	var nah: Array[int] = []
+	for k in linien.size():
+		var umriss := Rect2(linien[k].punkte[0], Vector2.ZERO)
+		for p in linien[k].verlauf():
+			umriss = umriss.expand(p)
+		if umriss.grow(_reicht(linien[k])).intersects(flaeche) and lebt(alt, linien[k]):
+			nah.append(k)
+	if not nah.any(func(k: int) -> bool: return linien[k].art == TerrainLinie.Art.FLUSS):
+		return neu.linien
+	# Merkt sich zu jeder Stelle, welche Linie sie zuletzt veraendert hat.
+	var besitzer: Array[Dictionary] = [{}, {}, {}]
+	for k in nah:
+		linien[k] = linien[k].duplicate()
+		var orte: Array[PackedInt32Array] = [linien[k].hoehen_orte, linien[k].boden_orte, linien[k].wasser_orte]
+		for feld in 3:
+			for s in orte[feld].size():
+				besitzer[feld][orte[feld][s]] = Vector2i(k, s)
+	var felder: Array[Dictionary] = [{}, {}, {}]
+	_unterschiede(alt.hoehen, neu.hoehen, 1, bereich, n, felder[0])
+	for was: Array in [[alt.boden_a, neu.boden_a], [alt.boden_b, neu.boden_b], [alt.boden_c, neu.boden_c], [alt.boden_d, neu.boden_d], [alt.boden_e, neu.boden_e], [alt.boden_f, neu.boden_f]]:
+		if was[1]:
+			_unterschiede(was[0], was[1], 4, bereich, n, felder[1])
+	for was: Array in [[alt.wasser, neu.wasser], [alt.wasser_soll, neu.wasser_soll], [alt.wasser_art, neu.wasser_art], [alt.stroemung_x, neu.stroemung_x], [alt.stroemung_z, neu.stroemung_z]]:
+		if was[1]:
+			_unterschiede(was[0], was[1], 1, bereich, n, felder[2])
+	for feld in 3:
+		for i: int in felder[feld]:
+			var ort := _zu_ort(i, n)
+			var wem: Vector2i = besitzer[feld].get(ort, Vector2i(-1, -1))
+			if wem.x < 0:
+				wem.x = _naechster_fluss(linien, nah, Vector2(i % n, i / n) * Daten.ZELLE - Vector2.ONE * halb)
+				if wem.x < 0:
+					continue
+			var l := linien[wem.x]
+			var s := wem.y
+			match feld:
+				0:
+					if s < 0:
+						l.hoehen_orte.append(ort)
+						l.hoehen_vorher.append(alt.hoehen[i])
+						l.hoehen_nachher.append(neu.hoehen[i])
+					else:
+						l.hoehen_nachher[s] += neu.hoehen[i] - alt.hoehen[i]
+				1:
+					var je := l.boden_vorher.size() / maxi(l.boden_orte.size(), 1)
+					if je == 0:
+						je = 24 if neu.boden_e else (16 if neu.boden_c else 8)
+					if s < 0:
+						l.boden_orte.append(ort)
+						l.boden_vorher.append_array(_boden(alt, i, je))
+						l.boden_nachher.append_array(_boden(neu, i, je))
+					elif l.boden_nachher.slice(s * je, s * je + je) == _boden(alt, i, je):
+						var jetzt := _boden(neu, i, je)
+						for c in je:
+							l.boden_nachher[s * je + c] = jetzt[c]
+				2:
+					var werte := PackedFloat32Array([neu.wasser[i], neu.wasser_soll[i]])
+					var fluss := PackedByteArray([neu.wasser_art[i], neu.stroemung_x[i] if neu.stroemung_x else 0, neu.stroemung_z[i] if neu.stroemung_z else 0])
+					if s < 0:
+						l.wasser_orte.append(ort)
+						l.wasser_vorher.append_array(PackedFloat32Array([alt.wasser[i], alt.wasser_soll[i]]))
+						l.fluss_vorher.append_array(PackedByteArray([alt.wasser_art[i], alt.stroemung_x[i] if alt.stroemung_x else 0, alt.stroemung_z[i] if alt.stroemung_z else 0]))
+						l.wasser_nachher.append_array(werte)
+						l.fluss_nachher.append_array(fluss)
+					elif absf(alt.wasser[i] - l.wasser_nachher[s * 2]) < 0.002 and alt.wasser_art[i] == l.fluss_nachher[s * 3]:
+						for c in 2:
+							l.wasser_nachher[s * 2 + c] = werte[c]
+						for c in 3:
+							l.fluss_nachher[s * 3 + c] = fluss[c]
+	return linien
+
+
+## Der Fluss, dessen Ufer hier noch dazugehoert, oder -1.
+static func _naechster_fluss(linien: Array[TerrainLinie], nah: Array[int], p: Vector2) -> int:
+	var aus := -1
+	var naechste := INF
+	for k in nah:
+		var l := linien[k]
+		if l.art != TerrainLinie.Art.FLUSS:
+			continue
+		var pfad := l.punkte
+		for s in maxi(pfad.size() - 1, 1):
+			var weg := p.distance_to(Geometry2D.get_closest_point_to_segment(p, pfad[s], pfad[mini(s + 1, pfad.size() - 1)])) - _reicht(l)
+			if weg < minf(naechste, 0.0):
+				naechste = weg
+				aus = k
+	return aus
+
+
 ## Die Anteile aller Boeden an einer Stelle. "je" ist 8, mit eigenen 16 und ab dem neunten eigenen 24.
 static func _boden(d: TerrainDaten, i: int, je: int) -> PackedByteArray:
 	var aus := d.boden_a.slice(i * 4, i * 4 + 4) + d.boden_b.slice(i * 4, i * 4 + 4)
@@ -226,11 +323,14 @@ static func aendere(d: TerrainDaten, stelle: int, neu: TerrainLinie) -> Dictiona
 	return { vorher = davor.lies(bereich, EBENEN), nachher = d.lies(bereich, EBENEN), bereich = bereich, ebenen = EBENEN, stelle = ergebnis.find(fertig.get(stelle)) }
 
 
-## Eine Linie mit anderem Verlauf oder anderen Einstellungen.
-static func geaendert(l: TerrainLinie, punkte: PackedVector2Array, einstellungen: Dictionary) -> TerrainLinie:
+## Eine Linie mit anderem Verlauf oder anderen Einstellungen. Ohne "hub" behaelt jeder Punkt seine Hoehe ueber dem Boden.
+static func geaendert(l: TerrainLinie, punkte: PackedVector2Array, einstellungen: Dictionary, hub := PackedFloat32Array()) -> TerrainLinie:
 	var neu := TerrainLinie.new()
 	neu.art = l.art
 	neu.punkte = punkte.duplicate()
+	neu.hub = hub.duplicate() if hub else l.hub.duplicate()
+	if neu.hub.size() != punkte.size():
+		neu.hub = PackedFloat32Array()
 	neu.gezogen = l.gezogen.duplicate() if punkte == l.punkte else PackedVector2Array()
 	neu.einstellungen = l.einstellungen.merged(einstellungen, true)
 	return neu
@@ -243,6 +343,8 @@ static func _zeichne(d: TerrainDaten, l: TerrainLinie) -> Dictionary:
 		pinsel.set(was, l.einstellungen[was])
 	var pfad := l.verlauf()
 	var zahl := d.linien.size()
+	pinsel.hub_punkte = l.punkte
+	pinsel.hub = l.hub.duplicate()
 	pinsel.beginne(d, pfad[0])
 	pinsel.linie(pfad)
 	if pinsel.beende().is_empty() or d.linien.size() == zahl:
@@ -252,6 +354,7 @@ static func _zeichne(d: TerrainDaten, l: TerrainLinie) -> Dictionary:
 	# Die Punkte bleiben, wie sie gesetzt wurden.
 	neu.punkte = l.punkte
 	neu.gezogen = l.gezogen
+	neu.hub = pinsel.hub
 	return { linie = neu, bereich = pinsel.bereich }
 
 
@@ -323,7 +426,10 @@ static func _vereine(a: Rect2i, b: Rect2i) -> Rect2i:
 
 ## So weit neben ihrem Verlauf veraendert eine Linie den Boden.
 static func _reicht(l: TerrainLinie) -> float:
-	return l.einstellungen.get(&"kanten_hoehe", 0.8) * 4.0 + 5.0 if l.art == TerrainLinie.Art.KANTE else l.radius() + 5.0
+	match l.art:
+		TerrainLinie.Art.KANTE: return l.einstellungen.get(&"kanten_hoehe", 0.8) * 4.0 + 5.0
+		TerrainLinie.Art.FLUSS: return l.radius() + 8.0
+	return l.radius() + (5.0 if l.hub.count(0.0) == l.hub.size() else 10.0)
 
 
 ## Mit "decken" muessen sie sich wirklich ueberlagern, sonst genuegt es, dass sich die Boeschungen treffen.

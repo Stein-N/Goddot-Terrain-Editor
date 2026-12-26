@@ -11,6 +11,7 @@ func _laufe() -> void:
 	_pruefe_stempel()
 	_pruefe_drehung()
 	_pruefe_neigung()
+	_pruefe_kleinen_pinsel()
 	_pruefe_anzeige()
 	_miss_tempo()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -166,6 +167,40 @@ func _pruefe_neigung() -> void:
 	var vorher := d.hoehe_bei(Vector2.ZERO)
 	_male(p, d, [Vector2.ZERO])
 	_pruefe(d.hoehe_bei(Vector2.ZERO) > vorher, "Andere Werkzeuge kuemmert der Filter nicht")
+
+
+## Zwischen den Rasterpunkten liegen 50 cm. Ein Pinsel von 10 cm muss ueberall etwas bewirken, auch mitten in einer Zelle.
+func _pruefe_kleinen_pinsel() -> void:
+	print("Kleiner Pinsel")
+	var W := Pinsel.Werkzeug
+	var namen := { W.HOEHER: "Hoeher", W.EBNEN: "Ebnen", W.PLATEAU: "Plateau", W.BODEN: "Bemalen", W.GRAS: "Hohes Gras", W.TOENUNG: "Toenung" }
+	for w: int in namen:
+		var gut := 0
+		var orte := [Vector2(3.25, 4.25), Vector2(3.1, 4.4), Vector2(3.0, 4.0), Vector2(-7.74, 1.26)]
+		for ort: Vector2 in orte:
+			var d := TerrainDaten.neu(64)
+			var p := Pinsel.new()
+			p.werkzeug = w
+			p.radius = 0.05
+			p.staerke = 1.0
+			p.feste_hoehe = 3.0
+			p.beginne(d, ort)
+			p.tupfe(ort, 0.1)
+			var strich := p.beende()
+			if strich and strich.vorher != strich.nachher:
+				gut += 1
+		_pruefe(gut == orte.size(), "%s mit 10 cm wirkt an %d von %d Stellen" % [namen[w], gut, orte.size()])
+	var d := TerrainDaten.neu(64)
+	var p := Pinsel.new()
+	p.werkzeug = W.HOEHER
+	p.radius = 0.05
+	p.beginne(d, Vector2(3.2, 4.2))
+	p.tupfe(Vector2(3.2, 4.2), 0.1)
+	p.beende()
+	var punkte := 0
+	for h in d.hoehen:
+		punkte += int(h > 0.0)
+	_pruefe(punkte == 1, "Er hebt genau einen Rasterpunkt an (%d)" % punkte)
 
 
 func _pruefe_anzeige() -> void:

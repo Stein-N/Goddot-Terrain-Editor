@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="TerrainAussehen" format=3 uid="uid://cwo60p60keoh1"]
+
+[ext_resource type="Script" uid="uid://bvhjm12w63pxj" path="res://addons/terrain_editor/terrain_boden_typ.gd" id="1_32arv"]
+[ext_resource type="Script" uid="uid://cg1cqj3111njw" path="res://addons/terrain_editor/terrain_aussehen.gd" id="2_0vpjl"]
+
+[resource]
+script = ExtResource("2_0vpjl")
+textur_groessen = PackedFloat32Array(2, 2, 2, 2, 2, 2, 2, 2)
+reliefs = PackedFloat32Array(1, 1, 1, 1, 1, 1, 0, 1)

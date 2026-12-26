@@ -320,17 +320,14 @@ func _pruefe_musik() -> void:
 	var t := _neue_welt(d, figur)
 	t.grundmusik = _klang()
 	root.add_child(t)
-	for i in 180:
-		await process_frame
+	await create_timer(3.0).timeout
 	var k: Node = root.get_node("TerrainGebiete")
 	_pruefe(_laeuft(k) == { t.grundmusik: 1.0 }, "Draussen laeuft die Grundmusik")
 	await _geh(figur, 0.0)
-	for i in 12:
-		await process_frame
+	await create_timer(0.2).timeout
 	var mitten := _laeuft(k)
 	_pruefe(mitten.size() == 2 and mitten[stadt.musik] > 0.2 and mitten[stadt.musik] < 0.8 and absf(mitten[stadt.musik] + mitten[t.grundmusik] - 1.0) < 0.05, "In der Stadt blendet beides ineinander")
-	for i in 40:
-		await process_frame
+	await create_timer(0.7).timeout
 	_pruefe(_laeuft(k) == { stadt.musik: 1.0 }, "Danach laeuft nur noch die Stadt")
 	var spieler: AudioStreamPlayer = k._spieler[stadt.musik][0]
 	await _geh(figur, -8.0)

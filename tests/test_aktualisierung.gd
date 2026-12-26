@@ -34,6 +34,7 @@ func _laufe() -> void:
 	_pruefe_pakete()
 	await _pruefe_abfragen()
 	await _pruefe_download()
+	await _pruefe_webseite()
 	_pruefe_installation()
 	_a.queue_free()
 	await process_frame
@@ -203,6 +204,31 @@ func _pruefe_download() -> void:
 	_antworten.erase("/download/godot_terrain_editor.zip")
 	l = await _a.lade(await _a.frage_ab())
 	_pruefe(l.fehler.contains("404"), "Paket nicht da: " + l.fehler)
+
+
+## Die Seite fuer das Tablet muss zur installierten Version passen, nicht zur neuesten.
+func _pruefe_webseite() -> void:
+	print("Seite fuer das Tablet")
+	_lege_alte_version_an()
+	_a.webseite = RAUM + "/webseite"
+	_a.entwicklung = RAUM + "/gibt_es_nicht"
+	var bytes := FileAccess.get_file_as_bytes(_zip({ "index.html": "<h1>Seite</h1>" }))
+	var asset := { name = Aktualisierung.WEBPAKET, browser_download_url = _basis + "/download/" + Aktualisierung.WEBPAKET, size = bytes.size(), digest = "sha256:" + FileAccess.get_sha256(RAUM + "/test.zip") }
+	var l := await _a.lade_webseite()
+	_pruefe(l.fehler != "", "Kein Release zu dieser Version: " + l.fehler)
+	_antworten["/tags/v1.5.0"] = [200, [], JSON.stringify({ tag_name = "v1.5.0", assets = [{ name = Aktualisierung.PAKET }, asset] }).to_utf8_buffer()]
+	_antworten["/download/" + Aktualisierung.WEBPAKET] = [200, [], "kaputt".to_utf8_buffer()]
+	l = await _a.lade_webseite()
+	_pruefe(l.fehler != "" and not FileAccess.file_exists(_a.webseite + "/1.5.0.zip"), "Kaputter Download bleibt nicht liegen: " + l.fehler)
+	_antworten["/download/" + Aktualisierung.WEBPAKET] = [200, [], bytes]
+	_a._schreibe(_a.webseite + "/1.4.0.zip", "alt".to_utf8_buffer())
+	l = await _a.lade_webseite()
+	_pruefe(l.fehler == "" and FileAccess.get_file_as_bytes(l.pfad) == bytes, "Laedt die Seite zur installierten Version %s" % l.fehler)
+	_pruefe(not FileAccess.file_exists(_a.webseite + "/1.4.0.zip"), "Seiten aelterer Versionen sind weg")
+	_antworten.erase("/tags/v1.5.0")
+	l = await _a.lade_webseite()
+	_pruefe(l.fehler == "", "Beim zweiten Mal geht es ohne Netz")
+	_antworten.clear()
 
 
 func _lege_alte_version_an() -> void:

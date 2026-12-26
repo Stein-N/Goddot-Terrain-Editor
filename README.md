@@ -15,7 +15,7 @@ Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.ts
 
 ## Aktualisieren
 
-Ganz unten in der Werkzeugleiste steht **Version … · Update suchen**. Erst ein Klick darauf fragt bei GitHub nach, von selbst geht das Addon nie ins Netz.
+Ganz unten in der Werkzeugleiste steht **Version … · Update suchen**. Erst ein Klick darauf fragt bei GitHub nach, von selbst geht das Addon nie ins Netz. Ins Internet geht es sonst nur einmal je Version, wenn du [das Tablet](#auf-dem-tablet-zeichnen) benutzt.
 
 Gibt es eine neue Version, siehst du zuerst, was sich geändert hat, und entscheidest dann. Das Paket wird vollständig geprüft, bevor etwas geschrieben wird. Danach werden offene Szenen gespeichert und Godot startet neu.
 
@@ -40,6 +40,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
+| Ufer glätten | Harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer runden, zum Beispiel an einer Mündung. Geht auch mit **Strg** bei See und Meer | |
 | Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines. Hecken, Zäune und Mauern biegen sich mit und schließen an vorhandene Enden an | |
 | Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie. Eigene Typen für Abhänge | gewählte entfernen |
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
@@ -110,9 +111,13 @@ Mit **Linie ändern** zeigt die 3D-Ansicht alle Flüsse, Straßen und Sprungkant
 
 - **Anklicken** markiert eine Linie. Links stehen dann ihre Einstellungen, zum Beispiel Breite, Tiefe, Belag oder Höhe.
 - **Punkt ziehen** verschiebt sie. **Auf der Linie ziehen** setzt einen neuen Punkt.
+- **Punkt anklicken** zeigt drei Achsen für genaues Verschieben. **X** (rot) und **Z** (blau) schieben ihn nur in diese Richtung, **Y** (grün) hebt oder senkt ihn. Neben dem Punkt steht, wo er gerade liegt. Mit **Strg** rastet er in Schritten von 0,5 m ein.
 - **Entf** löscht den markierten Punkt, ohne markierten Punkt die ganze Linie. **Esc** hebt die Markierung auf.
+- **An Gelände anpassen** zieht einen Fluss oder eine Straße auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast. Flüsse aus älteren Versionen bekommen so die neuen Wasserfälle.
 
-Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Das geht mit allen Linien, die mit dieser Version gezogen wurden, ältere kennt die Karte nur als fertigen Boden.
+Die Höhe eines Punkts zählt ab dem Boden unter ihm, dazwischen läuft die Linie weich von einem zum nächsten. Jeder Punkt bewegt sich für sich, die anderen bleiben, wo sie sind. Straßen bekommen so einen Damm oder Einschnitt, Flüsse liegen höher oder tiefer. Bergauf fließt ein Fluss dabei nie: Von einem gehobenen Punkt läuft das Wasser nach beiden Seiten hinunter, in einen gesenkten von beiden Seiten hinein. Liegt ein Punkt in einem See oder einem anderen Fluss, gibt dessen Wasser die Höhe vor. Sprungkanten und Straßen, die den Boden nicht ebnen, haben keine Y-Achse.
+
+Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Mit *Ufer glätten* gerundete Stellen verschwinden mit dem alten Lauf, am neuen fährst du bei Bedarf noch einmal darüber. Das geht mit allen Linien, die mit dieser Version gezogen wurden, ältere kennt die Karte nur als fertigen Boden.
 
 ## Eigene Modelle
 
@@ -190,7 +195,7 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 ## Wasser und Brücken
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, ab 45° und 0,7 m Höhe wird daraus ein Wasserfall. An langen Steilhängen entstehen mehrere hintereinander mit kleinen Becken dazwischen. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. An Kante, Seiten und Fuß liegen von selbst **Felsen**, die Lücken zur Klippe verdecken. Jeder Wasserfall würfelt sie selbst, nach dem Laden liegen sie wieder genauso. Im Inspektor unter **Wasserfall** lassen sie sich abschalten, vergrößern oder mit *Felsen Zufall* neu würfeln. Unter *Eigene Felsen* kannst du deine eigenen Modelle eintragen. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß spült der Fall ein breiteres Becken aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, zum Steilen hin wird er zur Stromschnelle. Ab etwa 27° und 0,7 m Höhe stürzt er als Wasserfall. An langen Berghängen gräbt er sich ein und fällt in mehreren Stufen mit Becken dazwischen: je steiler, desto weniger und höher. Dort ist das Ufer aus Fels statt aus Sand. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. An Kante, Seiten und Fuß liegen von selbst **Felsen**, die Lücken zur Klippe verdecken. Jeder Wasserfall würfelt sie selbst, nach dem Laden liegen sie wieder genauso. Im Inspektor unter **Wasserfall** lassen sie sich abschalten, vergrößern oder mit *Felsen Zufall* neu würfeln. Unter *Eigene Felsen* kannst du deine eigenen Modelle eintragen. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß breiter Flüsse spült der Fall das Bett tiefer aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
 Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
 
@@ -270,6 +275,21 @@ func _nach_dem_kampf(monster: Node3D) -> void:
 ```
 
 Für Kämpfe oder Zwischensequenzen: `terrain.monster_spawnen = false` hält alles an, `terrain.entferne_monster()` räumt auf.
+
+## Auf dem Tablet zeichnen
+
+Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem Stift auf dem iPad. Der Stift malt, Finger drehen und verschieben die Ansicht.
+
+1. Szene speichern, **TerrainWelt** markieren und über der 3D-Ansicht auf **Auf dem Tablet bearbeiten** klicken. Beim ersten Mal lädt das Addon die Seite dafür von GitHub, etwa 13 MB.
+2. Den QR-Code mit der Kamera des Tablets scannen. Tablet und Computer müssen im selben WLAN sein. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke.
+3. Zeichnen und oben auf **An Godot senden** tippen. Die Änderungen stehen sofort in der Szene, **Strg + Z** nimmt sie zurück. Gespeichert wird wie immer mit der Szene.
+
+- **Eigene Texturen** für Böden, Straßen, Hänge, Aufkleber, Foliage und Pinselformen kommen mit. Eigene Modelle erscheinen auf dem Tablet als Box in ihrer Größe, in Godot bleiben sie, was sie sind.
+- **Gebiete und Spawn-Zonen** fehlen auf dem Tablet und bleiben in Godot unverändert.
+- Hat sich die Karte in Godot geändert, seit das Tablet sie geladen hat, fragt Godot nach, bevor es etwas ersetzt. *Karte → Neu aus Godot holen* bringt den neuesten Stand auf das Tablet.
+- Nicht gesendete Änderungen merkt sich der Browser. Nach dem Neuladen geht es damit weiter.
+- Der Server läuft nur, bis du ihn im selben Dialog beendest oder Godot schließt. Die Karte bekommt nur, wer den Code kennt. Die Verbindung ist nicht verschlüsselt, nutze sie also nur in Netzen, denen du vertraust.
+- Ins fertige Spiel kommt davon nichts.
 
 ## Karten verbinden
 
@@ -363,14 +383,18 @@ godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      
 godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
 godot --headless --path . --script res://tests/test_hang.gd                      # Abhang-Pinsel
 godot --headless --path . --script res://tests/test_formen.gd                    # Pinselformen, Stempel, Neigungsfilter
+godot --headless --path . --script res://tests/test_bergfluss.gd                 # Flüsse und Wasserfälle an gestempelten Bergen
 godot --headless --path . --script res://tests/test_hangtexturen.gd              # Texturen für Abhänge
 godot --headless --path . --script res://tests/test_viele_texturen.gd            # Ersetzte Hangtexturen, eigene Straßen und Böden ab dem neunten
 godot --headless --path . --script res://tests/test_hangpflanzen.gd              # Bäume und Pflanzen an Abhängen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_gebiete.gd    # Städte, Routen, Ereignisse, Musik
 godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
+godot --headless --path . --script res://tests/test_ufer.gd                      # Ufer glätten
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
+godot --headless --fixed-fps 60 --path . --script res://tests/test_tablet.gd    # Austausch mit dem Tablet: Paket, QR-Code, Server
+godot --headless --path . --script res://tools/web_bauen.gd        # release/godot_terrain_editor_web.zip erzeugen, die Seite für das Tablet
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
 godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen, mit "-- hang" nur die für Abhänge
 godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
@@ -381,7 +405,9 @@ godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene
 godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
 ```
 
-Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.0.0`) anlegen. Die Datei `release/godot_terrain_editor.zip` muss unter genau diesem Namen angehängt sein.
+Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.0.0`) anlegen. Die Dateien `release/godot_terrain_editor.zip` und `release/godot_terrain_editor_web.zip` müssen unter genau diesen Namen angehängt sein.
+
+Die Seite für das Tablet steht in `web/`. Ihr Export braucht `web_nothreads_release.zip` aus Godots Exportvorlagen in `release/web_vorlage/`. Ändert sich der Aufbau der Pakete in `terrain_paket.gd`, muss dort `PROTOKOLL` steigen.
 
 ## Lizenz
 

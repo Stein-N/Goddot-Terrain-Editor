@@ -411,10 +411,9 @@ func _drehe_im_see(neu: Dictionary) -> void:
 ## Gefaelle des Wasserspiegels in diese Richtung.
 func _faellt(i: int, v: Vector2) -> float:
 	var weg := v.normalized() * 1.5
-	var vorn := _d.wasser_bei(_ort(i) + weg)
-	var hinten := _d.wasser_bei(_ort(i) - weg)
-	if absf(vorn - _d.wasser[i]) > STUFE:
-		vorn = _d.wasser[i]
-	if absf(hinten - _d.wasser[i]) > STUFE:
-		hinten = _d.wasser[i]
-	return (hinten - vorn) / 3.0
+	var vorn := _d.wasser_bei(_ort(i) + weg) - _d.wasser[i]
+	var hinten := _d.wasser_bei(_ort(i) - weg) - _d.wasser[i]
+	# Springt der Spiegel auf beiden Seiten, ist es kein Wasserfall, sondern ein steiler Lauf.
+	if absf(vorn) > STUFE and absf(hinten) > STUFE and absf(vorn) < 10.0 and absf(hinten) < 10.0 and vorn * hinten < 0.0:
+		return (hinten - vorn) / 3.0
+	return ((hinten if absf(hinten) <= STUFE else 0.0) - (vorn if absf(vorn) <= STUFE else 0.0)) / 3.0

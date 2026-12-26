@@ -1,8 +1,8 @@
-[gd_resource type="Resource" script_class="TerrainSpawnZone" format=3]
+[gd_resource type="Resource" script_class="TerrainSpawnZone" format=3 uid="uid://cfpsbvsm1dabi"]
 
-[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_eintrag.gd" id="1_kbrdj"]
+[ext_resource type="Script" uid="uid://v4qnfj8mes5p" path="res://addons/terrain_editor/terrain_spawn_eintrag.gd" id="1_kbrdj"]
 [ext_resource type="PackedScene" path="res://beispiel/monster_plitsch.tscn" id="2_m54ld"]
-[ext_resource type="Script" path="res://addons/terrain_editor/terrain_spawn_zone.gd" id="3_vb4kl"]
+[ext_resource type="Script" uid="uid://bg05jn62hmi3r" path="res://addons/terrain_editor/terrain_spawn_zone.gd" id="3_vb4kl"]
 
 [sub_resource type="Resource" id="Resource_ll2lc"]
 script = ExtResource("1_kbrdj")

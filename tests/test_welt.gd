@@ -349,8 +349,30 @@ func _pruefe_wasserfall() -> void:
 		for i in range(-20, 21):
 			punkte += int(d.wasser_bei(Vector2(x, i * 0.5)) > TerrainDaten.KEIN_WASSER)
 		return punkte
-	_pruefe(breite.call(-3.5) > breite.call(12.0) + 2, "Am Fuss liegt ein breiteres Becken (%d statt %d Punkte)" % [breite.call(-3.5), breite.call(12.0)])
-	_pruefe(d.hoehe_bei(Vector2(-3.5, 0)) < d.hoehe_bei(Vector2(12, 0)) - 0.2, "und es ist tiefer")
+	_pruefe(range(-5, 6).all(func(x: int) -> bool: return breite.call(x) == breite.call(12.0)), "Am Fuss ist der Fluss so breit wie ueberall (%d und %d Punkte)" % [breite.call(-3.5), breite.call(12.0)])
+	var breit := TerrainDaten.neu(64)
+	_male(p, breit, [Vector2(-15, 0)])
+	_ziehe(_pinsel(W.FLUSS, 5.0), breit, Vector2(-20, 0), Vector2(20, 0))
+	_pruefe(breit.hoehe_bei(Vector2(-2.5, 0)) < breit.hoehe_bei(Vector2(12, 0)) - 0.2, "Ein breiter ist dort tiefer")
+	# Schraeg zur Klippe: Der Fall landet auf ganzer Breite im Wasser, danach ist der Fluss gleich wieder so breit wie sonst.
+	var quer := TerrainDaten.neu(64)
+	for z: float in [-14, 0, 14]:
+		_male(p, quer, [Vector2(-15, z)])
+	var von := Vector2(-20, -9)
+	var bis := Vector2(20, 11)
+	_ziehe(_pinsel(W.FLUSS, 2.5), quer, von, bis)
+	var a := Vector2(quer.faelle[0], quer.faelle[1])
+	var b := Vector2(quer.faelle[2], quer.faelle[3])
+	var trocken := 0
+	for i in range(1, 10):
+		for weg: float in [0.8, 1.3, 1.8]:
+			trocken += int(quer.wasser_bei(a.lerp(b, i * 0.1) + TerrainDaten.sprungrichtung(a, b) * weg) == TerrainDaten.KEIN_WASSER)
+	var daneben := 0
+	var lauf := (bis - von).normalized()
+	for i in range(8, 30):
+		for seite: float in [-3.2, 3.2]:
+			daneben += int(quer.wasser_bei((a + b) * 0.5 + lauf * i * 0.5 + lauf.orthogonal() * seite) > TerrainDaten.KEIN_WASSER)
+	_pruefe(trocken == 0 and daneben == 0, "Schraeg zur Klippe faellt nichts auf die Wiese (%d trocken, %d zu breit)" % [trocken, daneben])
 	_pruefe(d.hoehe_bei(Vector2(-10, 5)) == 5.0, "Die Klippe daneben bleibt stehen")
 	# Runde Klippe: davor duerfen keine einzelnen Felsspitzen entstehen.
 	var rund := TerrainDaten.neu(64)

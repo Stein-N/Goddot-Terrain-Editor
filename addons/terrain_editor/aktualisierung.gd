@@ -11,6 +11,7 @@ signal _entschieden(ja: bool)
 
 const REPO := "Stein-N/Goddot-Terrain-Editor"
 const PAKET := "godot_terrain_editor.zip"
+const WEBPAKET := "godot_terrain_editor_web.zip" ## Die Seite fuer das Tablet. Mit 13 MB ist sie zu gross, um im Addon zu stecken.
 const ORDNER := "addons/terrain_editor/"
 const KENNUNG := "User-Agent: goddot-terrain-editor-updater"
 const MAX_PAKET := 64 * 1024 * 1024
@@ -21,6 +22,8 @@ var api := "https://api.github.com/repos/%s/releases/latest" % REPO
 var paket_quelle := "https://github.com/%s/releases/download/" % REPO ## Nur von hier werden Pakete geladen.
 var ziel := "res://addons/terrain_editor"
 var arbeit := "res://.godot/terrain_editor_update" ## Fuer Paket und Sicherung. Godot beachtet .godot nicht.
+var webseite := "res://.godot/terrain_editor_web" ## Hier liegt die geladene Seite fuer das Tablet.
+var webseite_gebaut := "res://release/" + WEBPAKET ## Im Entwicklungsprojekt baut sie tools/web_bauen.gd.
 var entwicklung := "res://tools/release_bauen.gd" ## Gibt es diese Datei, ist es das Entwicklungsprojekt.
 
 var _laeuft := false
@@ -78,6 +81,37 @@ func _ablauf() -> void:
 		return
 	EditorInterface.save_all_scenes()
 	EditorInterface.restart_editor(true)
+
+
+## Liefert die Seite fuer das Tablet passend zur Version des Addons: { fehler, pfad }.
+func lade_webseite() -> Dictionary:
+	if ist_entwicklungsprojekt():
+		var ordner := DirAccess.open(ziel.get_base_dir())
+		if ordner and ordner.is_link(ziel): # Das Addon ist nur verknuepft, die Seite liegt beim Original.
+			webseite_gebaut = ordner.read_link(ziel).get_base_dir().get_base_dir().path_join("release/" + WEBPAKET)
+		return { fehler = "" if FileAccess.file_exists(webseite_gebaut) else "Die Seite für das Tablet ist noch nicht gebaut, siehe tools/web_bauen.gd.", pfad = webseite_gebaut }
+	var pfad := webseite.path_join("%s.zip" % version())
+	if FileAccess.file_exists(pfad):
+		return { fehler = "", pfad = pfad }
+	if _laeuft:
+		return { fehler = "Es läuft gerade schon ein Download." }
+	_laeuft = true
+	zustand.emit("Lade die Seite für das Tablet …", true)
+	var info := await frage_ab(api.trim_suffix("latest") + "tags/v" + version(), WEBPAKET)
+	var geladen: Dictionary = info if info.fehler else await lade(info, WEBPAKET)
+	_laeuft = false
+	zustand.emit(knopf_text(), false)
+	if geladen.fehler:
+		return { fehler = geladen.fehler }
+	var zip := ZIPReader.new()
+	if zip.open(geladen.pfad) != OK or not zip.file_exists("index.html"):
+		return { fehler = "Die heruntergeladene Seite für das Tablet ist beschädigt. Versuche es noch einmal." }
+	zip.close()
+	_leere(webseite) # Seiten aelterer Versionen passen nicht mehr.
+	DirAccess.make_dir_recursive_absolute(webseite)
+	if DirAccess.rename_absolute(geladen.pfad, pfad) != OK:
+		return { fehler = "Die Seite für das Tablet konnte nicht gespeichert werden." }
+	return { fehler = "", pfad = pfad }
 
 
 func ist_entwicklungsprojekt() -> bool:
@@ -141,9 +175,9 @@ func _oeffne(d: AcceptDialog) -> bool:
 
 #region Netz
 
-## Fragt das neueste Release ab: { fehler, version, notizen, url, groesse, sha256 }.
-func frage_ab() -> Dictionary:
-	var antwort := await _hole(api, "", 1024 * 1024)
+## Fragt das neueste Release ab, auf Wunsch ein bestimmtes: { fehler, version, notizen, url, groesse, sha256 }.
+func frage_ab(adresse := api, paket := PAKET) -> Dictionary:
+	var antwort := await _hole(adresse, "", 1024 * 1024)
 	if antwort.fehler:
 		return { fehler = antwort.fehler }
 	match antwort.code:
@@ -165,7 +199,7 @@ func frage_ab() -> Dictionary:
 	var dateien: Variant = daten.get("assets")
 	if dateien is Array:
 		for datei: Variant in dateien:
-			if not datei is Dictionary or datei.get("name") != PAKET:
+			if not datei is Dictionary or datei.get("name") != paket:
 				continue
 			var url := str(datei.get("browser_download_url", ""))
 			if not url.begins_with(paket_quelle) or url.contains(".."):
@@ -176,13 +210,13 @@ func frage_ab() -> Dictionary:
 				groesse = int(datei.get("size", 0)),
 				sha256 = pruefsumme.trim_prefix("sha256:") if pruefsumme.begins_with("sha256:") else "",
 			}
-	return { fehler = "Version %s enthält kein Paket %s." % [neu, PAKET] }
+	return { fehler = "Version %s enthält kein Paket %s." % [neu, paket] }
 
 
 ## Laedt das Paket in den Arbeitsordner: { fehler, pfad }.
-func lade(info: Dictionary) -> Dictionary:
+func lade(info: Dictionary, paket := PAKET) -> Dictionary:
 	DirAccess.make_dir_recursive_absolute(arbeit)
-	var pfad := arbeit.path_join(PAKET)
+	var pfad := arbeit.path_join(paket)
 	if FileAccess.file_exists(pfad):
 		DirAccess.remove_absolute(pfad)
 	var antwort := await _hole(info.url, pfad, MAX_PAKET)

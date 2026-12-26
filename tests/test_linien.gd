@@ -3,6 +3,7 @@ extends "res://tests/test_terrain.gd"
 ## Aufruf: godot --headless --path . --script res://tests/test_linien.gd
 
 const Linien := preload("res://addons/terrain_editor/terrain_linien.gd")
+const Achsen := preload("res://addons/terrain_editor/terrain_achsen.gd")
 const FELDER: Array[StringName] = [&"hoehen", &"boden_a", &"boden_b", &"wasser_art", &"kanten", &"faelle"]
 
 
@@ -12,6 +13,8 @@ func _laufe() -> void:
 	_pruefe_ueberschneidung()
 	_pruefe_spaetere_arbeit()
 	_pruefe_karte()
+	_pruefe_achsen()
+	_pruefe_hub()
 	_miss()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -208,6 +211,145 @@ func _pruefe_spaetere_arbeit() -> void:
 	weg.umkehren = true
 	_male(weg, d, [Vector2(10, 20)])
 	_pruefe(da == [true, true] and d.linien.map(func(l: TerrainLinie) -> bool: return Linien.lebt(d, l)) == [false, false], "Wegradierte Linien gelten nicht mehr")
+
+
+func _pruefe_achsen() -> void:
+	print("Achsen an einem Punkt")
+	var kamera := Camera3D.new()
+	root.add_child(kamera)
+	var schlecht := 0
+	var daneben := 0.0
+	var laengen := []
+	for lage: Transform3D in [Transform3D.IDENTITY, Transform3D(Basis(Vector3.UP, 0.7), Vector3(40, 3, -9)), Transform3D(Basis.from_scale(Vector3.ONE * 2.0), Vector3.ZERO)]:
+		for weit: float in [6.0, 60.0]:
+			var ort := Vector3(4, 2, -3)
+			kamera.look_at_from_position(lage * ort + Vector3(0.6, 0.8, 0.5) * weit, lage * ort)
+			var mitte := kamera.unproject_position(lage * ort)
+			var enden := Achsen.spitzen(kamera, lage, ort, true)
+			for achse in 3:
+				laengen.append(mitte.distance_to(enden[achse]))
+				if Achsen.treffer(mitte, enden, mitte.lerp(enden[achse], 0.6)) != achse:
+					schlecht += 1
+				# Greifen, 1,5 m weiter ziehen: Der Punkt muss genau dort ankommen.
+				var von := mitte.lerp(enden[achse], 0.5)
+				var griff := Achsen.weg(kamera, lage, ort, achse, von)
+				var ziel := kamera.unproject_position(lage * (ort + Achsen.RICHTUNGEN[achse] * (griff + 1.5)))
+				daneben = maxf(daneben, absf(Achsen.weg(kamera, lage, ort, achse, ziel) - griff - 1.5))
+			if Achsen.treffer(mitte, enden, mitte) != -1:
+				schlecht += 1
+	_pruefe(schlecht == 0 and laengen.min() > 30.0 and laengen.max() < 110.0, "Nah und fern gleich gross und richtig getroffen, auch auf gedrehten Karten (%.0f bis %.0f Pixel)" % [laengen.min(), laengen.max()])
+	_pruefe(daneben < 0.01, "Der Punkt folgt der Maus auf der Achse (%.4f m daneben)" % daneben)
+	kamera.look_at_from_position(Vector3(4, 30, -3), Vector3(4, 2, -3), Vector3.FORWARD)
+	var oben := Achsen.spitzen(kamera, Transform3D.IDENTITY, Vector3(4, 2, -3), true)
+	_pruefe(oben[1] == Vector2.INF and oben[0] != Vector2.INF and is_nan(Achsen.weg(kamera, Transform3D.IDENTITY, Vector3(4, 2, -3), 1, kamera.unproject_position(Vector3(4, 2, -3)))), "Genau von oben gibt es keine Y-Achse")
+	_pruefe(Achsen.spitzen(kamera, Transform3D.IDENTITY, Vector3(4, 2, 5), false)[1] == Vector2.INF, "Sprungkanten haben keine")
+	kamera.free()
+
+
+func _pruefe_hub() -> void:
+	print("Punkte heben und senken")
+	var d := TerrainDaten.neu(64)
+	var leer := _kopie(d)
+	_linie(d, W.STRASSE, [Vector2(-24, 0), Vector2(24, 0)])
+	var punkte := PackedVector2Array([Vector2(-24, 0), Vector2(0, 0), Vector2(24, 0)])
+	var e := Linien.aendere(d, 0, Linien.geaendert(d.linien[0], punkte, {}, PackedFloat32Array([0, 3, 0])))
+	_pruefe(absf(d.hoehe_bei(Vector2.ZERO) - 3.0) < 0.35 and absf(d.hoehe_bei(Vector2(-12, 0)) - 1.5) < 0.2 and absf(d.hoehe_bei(Vector2(-24, 0))) < 0.05, "Eine Strasse steigt gleichmaessig zum Punkt an (%.2f, %.2f m)" % [d.hoehe_bei(Vector2(-12, 0)), d.hoehe_bei(Vector2.ZERO)])
+	var gehoben := _kopie(d)
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], punkte, {}))
+	_pruefe(_anders(d, gehoben) == "" and d.linien[0].hub == PackedFloat32Array([0, 3, 0]), "Noch einmal gezeichnet haeuft sich nichts auf %s" % _anders(d, gehoben))
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], PackedVector2Array([Vector2(-24, 0), Vector2(0, 6), Vector2(24, 0)]), {}))
+	_pruefe(d.hoehe_bei(Vector2(0, 6)) > 2.6 and absf(d.hoehe_bei(Vector2(0, -4))) < 0.01, "Zur Seite verschoben behaelt er seine Hoehe")
+	var pfad := "user://hub_test.res"
+	ResourceSaver.save(d, pfad)
+	_pruefe((ResourceLoader.load(pfad, "", ResourceLoader.CACHE_MODE_IGNORE) as TerrainDaten).linien[0].hub == d.linien[0].hub, "Speichern und laden")
+	DirAccess.remove_absolute(pfad)
+	Linien.aendere(d, 0, null)
+	_pruefe(_anders(d, leer) == "", "Geloescht verschwindet auch der Damm %s" % _anders(d, leer))
+	d.schreibe(e.vorher)
+	_pruefe(absf(d.hoehe_bei(Vector2.ZERO)) < 0.01 and d.linien[0].hub.is_empty(), "Rueckgaengig")
+
+	# Fluss: Der gehobene Anfang wird zur Quelle, auch gegen die Richtung, in der gezogen wurde.
+	d = _kopie(leer)
+	_linie(d, W.FLUSS, [Vector2(-24, 0), Vector2(24, 0)])
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], punkte, {}, PackedFloat32Array([0, 0, 4])))
+	_pruefe(d.wasser_bei(Vector2(22, 0)) > 3.0 and absf(d.wasser_bei(Vector2(-20, 0)) + 0.2) < 0.05 and d.stroemung_bei(Vector2(-10, 0)).x < -0.3, "Ein gehobenes Ende wird zur Quelle, das Wasser fliesst von dort weg")
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], punkte, {}, PackedFloat32Array([0, -1.5, 0])))
+	_pruefe(d.wasser_bei(Vector2.ZERO) < -1.2, "Gesenkt liegt der Fluss tiefer (%.2f m)" % d.wasser_bei(Vector2.ZERO))
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], punkte, {}, PackedFloat32Array([2, 5, 0])))
+	_pruefe(absf(d.wasser_bei(Vector2.ZERO) - 4.8) < 0.05 and absf(d.wasser_bei(Vector2(-24, 0)) - 1.8) < 0.05 and absf(d.wasser_bei(Vector2(24, 0)) + 0.2) < 0.05
+			and d.stroemung_bei(Vector2(-12, 0)).x < -0.3 and d.stroemung_bei(Vector2(12, 0)).x > 0.3, "Ein gehobener Punkt wird zur Quelle, das Wasser fliesst nach beiden Seiten")
+	_pruefe_unabhaengig()
+	_pruefe_senke()
+	# In einen See gesenkt bleibt dessen Spiegel stehen.
+	d = _kopie(leer)
+	_male(_pinsel(W.SEE, 8.0), d, [Vector2(20, 0)])
+	_linie(d, W.FLUSS, [Vector2(-24, 0), Vector2(20, 0)])
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], d.linien[0].punkte, {}, PackedFloat32Array([0, -3])))
+	_pruefe(absf(d.wasser_bei(Vector2(20, 4)) + 0.2) < 0.01 and absf(d.wasser_bei(Vector2(8, 0)) + 0.2) < 0.05 and d.linien[0].hub == PackedFloat32Array([0, 0]), "Im See gibt dessen Wasser die Hoehe vor")
+	var drei := PackedVector2Array([Vector2(-24, 0), Vector2(-4, 0), Vector2(20, 0)])
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], drei, {}, PackedFloat32Array([0, -2, 0])))
+	_pruefe(absf(d.wasser_bei(Vector2(20, 4)) + 0.2) < 0.01 and absf(d.wasser_bei(Vector2(-4, 0)) + 2.2) < 0.05, "Daneben laesst er sich trotzdem senken (%.2f m)" % d.wasser_bei(Vector2(-4, 0)))
+
+
+## Jeder Punkt laesst sich heben und senken, ohne dass sich ein anderer mitbewegt.
+func _pruefe_unabhaengig() -> void:
+	var orte := PackedVector2Array([Vector2(-28, 0), Vector2(-14, 5), Vector2(0, 0), Vector2(9, -4), Vector2(28, 0)])
+	for w: int in [W.STRASSE, W.FLUSS]:
+		var huegel := TerrainDaten.neu(64)
+		for i in huegel.hoehen.size():
+			huegel.hoehen[i] = 4.0 - (i % huegel.punkte()) * 0.02 + sin((i % huegel.punkte()) * 0.15) * 0.4
+		_linie(huegel, w, Array(orte))
+		Linien.aendere(huegel, 0, Linien.geaendert(huegel.linien[0], orte, {}))
+		var hoehe := func(d: TerrainDaten, ort: Vector2) -> float: return d.wasser_bei(ort) if w == W.FLUSS else d.hoehe_bei(ort)
+		var andere := 0.0
+		var eigener := 0.0
+		for weit: float in [-5.0, -1.0, 3.0]:
+			for k in orte.size():
+				var d := _kopie(huegel)
+				var hub := PackedFloat32Array([0, 1, 0, 0, 0]) if k != 1 else PackedFloat32Array([0, 0, 0, 1, 0])
+				Linien.aendere(d, 0, Linien.geaendert(d.linien[0], orte, {}, hub))
+				var davor := Array(orte).map(func(o: Vector2) -> float: return hoehe.call(d, o))
+				hub[k] = weit
+				Linien.aendere(d, 0, Linien.geaendert(d.linien[0], orte, {}, hub))
+				for j in orte.size():
+					var weg: float = hoehe.call(d, orte[j]) - davor[j]
+					if j == k:
+						eigener = maxf(eigener, absf(weg - weit))
+					else:
+						andere = maxf(andere, absf(weg))
+		_pruefe(andere < 0.1 and eigener < 0.1, "%s: Jeder Punkt bewegt sich fuer sich (andere hoechstens %.2f m, er selbst auf %.2f m genau)" % ["Fluss" if w == W.FLUSS else "Strasse", andere, eigener])
+
+
+## In eine tiefe Senke stuerzt der Fluss von beiden Seiten, auch gegen die Richtung, in der er gezogen wurde.
+func _pruefe_senke() -> void:
+	var orte := PackedVector2Array([Vector2(-28, 0), Vector2(-9, 0), Vector2(0, 0), Vector2(9, 0), Vector2(28, 0)])
+	var d := TerrainDaten.neu(64)
+	_linie(d, W.FLUSS, Array(orte))
+	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], orte, {}, PackedFloat32Array([0, 0, -7, 0, 0])))
+	var hinein := 0
+	var falsch := 0
+	for i in range(0, d.faelle.size(), 4):
+		var a := Vector2(d.faelle[i], d.faelle[i + 1])
+		var b := Vector2(d.faelle[i + 2], d.faelle[i + 3])
+		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var mitte := (a + b) * 0.5
+		if d.wasser_bei(mitte - vorn) - d.wasser_bei(mitte + vorn) > 0.5 and vorn.x * mitte.x < 0.0:
+			hinein += 1
+		else:
+			falsch += 1
+	var trocken := 0
+	var bergauf := 0.0
+	for x in range(-27, 27):
+		trocken += int(d.wasser_bei(Vector2(x, 0)) <= d.hoehe_bei(Vector2(x, 0)))
+		var steigt := d.wasser_bei(Vector2(x + 1, 0)) - d.wasser_bei(Vector2(x, 0))
+		bergauf = maxf(bergauf, steigt if x < 0 else -steigt)
+	_pruefe(hinein >= 2 and falsch == 0 and trocken == 0 and bergauf < 0.01, "In eine Senke fallen von beiden Seiten Wasserfaelle (%d richtig, %d falsch, %d trocken, bergauf %.2f)" % [hinein, falsch, trocken, bergauf])
+	_pruefe(d.stroemung_bei(Vector2(-14, 0)).x > 0.3 and d.stroemung_bei(Vector2(14, 0)).x < -0.3, "Und das Wasser fliesst von beiden Seiten hinein (%.2f, %.2f)" % [d.stroemung_bei(Vector2(-14, 0)).x, d.stroemung_bei(Vector2(14, 0)).x])
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	_pruefe(t._fall_liste.size() == hinein and t._faelle.mesh != null, "Alle sind zu sehen (%d von %d)" % [t._fall_liste.size(), hinein])
+	t.free()
 
 
 func _pruefe_karte() -> void:

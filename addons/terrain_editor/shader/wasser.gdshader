@@ -37,6 +37,22 @@ float bewegt(vec2 p, vec2 stroemung) {
 	return mix(wellen(p, stroemung * (a - 0.5) * 5.0), wellen(p + 7.3, stroemung * (b - 0.5) * 5.0), abs(a * 2.0 - 1.0));
 }
 
+// Stromschnellen: Das Rauschen wird in Fliessrichtung verwischt, so entstehen Straehnen, die auch Kurven folgen.
+// Der Weg je Durchgang bleibt kurz: Die Richtung ist grob gespeichert, auf langen Wegen franst das Muster aus.
+float schnellen(vec2 p, vec2 richtung, float tempo, float stufe) {
+	float summe = 0.0;
+	for (int phase = 0; phase < 2; phase++) {
+		float t = fract(TIME * 1.3 + float(phase) * 0.5);
+		vec2 q = p - richtung * tempo * (t - 0.5) / 1.3 + vec2(7.3, 3.1) * float(phase);
+		float hier = 0.0;
+		for (int k = 0; k < 9; k++) { // Dicht genug, sonst sieht man statt Straehnen einzelne Punkte.
+			hier += textureLod(rauschen, (q + richtung * (float(k) - 4.0) * 0.22) * 0.19, stufe).r;
+		}
+		summe += hier / 9.0 * (1.0 - abs(t * 2.0 - 1.0));
+	}
+	return (summe - 0.5) * 2.6 + 0.5;
+}
+
 // Summe aller Ringe: xy Neigung, z Hoehe. Sie laufen nach aussen, werden breiter und flacher.
 vec3 ringwellen(vec2 p) {
 	vec3 summe = vec3(0.0);
@@ -78,13 +94,23 @@ void fragment() {
 
 	vec3 farbe = wasserfarbe(tiefe);
 	farbe = mix(farbe, farbe_flach, nah * 0.45);
+	// Je steiler der Fluss, desto mehr schiesst er in Straehnen dahin.
+	float wild = smoothstep(0.08, 0.45, gefaelle) * (1.0 - nah);
+	float rennt = 0.5;
+	float stufe = log2(max(max(length(dFdx(ort)), length(dFdy(ort))) * 0.19 * float(textureSize(rauschen, 0).x), 3.0));
+	if (wild > 0.0) {
+		vec2 richtung = dot(fluss, fluss) > 0.0004 ? normalize(fluss) : UV2 / gefaelle;
+		rennt = schnellen(ort, richtung, 1.4 + gefaelle * 3.0, stufe);
+		muster = mix(muster, (rennt - 0.5) * 1.8, wild);
+		farbe = mix(farbe, farbe_flach, wild * smoothstep(0.42, 0.62, rennt) * 0.5);
+	}
 	farbe *= 1.0 + muster * 0.22;
-	float glanz = smoothstep(0.36, 0.44, w) * 0.22 * (1.0 - zug) * (1.0 - nah);
+	float glanz = smoothstep(0.36, 0.44, w) * 0.22 * (1.0 - zug) * (1.0 - nah) * (1.0 - wild);
 
 	// Schaumsaum, der langsam ans Ufer schwappt, und Gischt an steilen Stellen.
 	float saum = 0.13 + 0.05 * sin(TIME * 1.1 + ort.x * 0.4 + ort.y * 0.5) + w * 0.12;
 	float schaum = 1.0 - smoothstep(saum - 0.03, saum + 0.03, tiefe);
-	schaum = max(schaum, smoothstep(0.35, 0.9, gefaelle + w * 0.5) * 0.85);
+	schaum = max(schaum, schaumfetzen(rennt, wild * 0.5) * 0.85);
 	schaum = clamp(schaum + glanz, 0.0, 1.0);
 	schaum = max(schaum, schaumfetzen(schlieren, davor.w) * 0.8);
 	schaum = max(schaum, schaumfetzen(wallen * 0.7 + (w * 0.5 + 0.5) * 0.3, pow(nah, 2.4) * 0.9));
@@ -96,7 +122,7 @@ void fragment() {
 	ALBEDO = mix(farbe, mix(schaumfarbe(0.6), schaumfarbe(wallen), nah), schaum);
 	ALPHA = mix(max(mix(0.55, 0.93, tief), smoothstep(1.0, 4.0, tiefe)), 0.97, max(schaum, max(zug, nah) * tief)) * smoothstep(-0.02, 0.03, tiefe);
 	vec3 n = normalize(vec3((w - wx) * 0.6, 1.0, (w - wz) * 0.6));
-	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), max(zug, nah) * 0.7));
+	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), max(max(zug, nah), wild) * 0.7));
 	n = normalize(n - vec3(ringe_hier.x, 0.0, ringe_hier.y) * 0.22);
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(n, 0.0)).xyz, 1.0 - smoothstep(0.1, 0.5, gefaelle)));
 	ROUGHNESS = mix(0.12, 0.8, max(schaum, max(zug, nah) * 0.5));

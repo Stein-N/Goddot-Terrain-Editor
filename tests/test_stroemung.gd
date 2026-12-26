@@ -310,9 +310,10 @@ func _pruefe_wellen() -> void:
 	# Wer nur treibt, macht kein Kielwasser.
 	t.wellen = true
 	var ort := Vector3(-20, 3.8, 0)
-	for i in 60:
+	var beginn := Wellen.zeit
+	while Wellen.zeit - beginn < 1.0: # Eine Sekunde lang, egal wie viele Bilder das sind.
+		ort.x = -20.0 + Wellen.zeit - beginn
 		Wellen.spur(7, ort, 3.0, Vector2(1, 0))
-		ort.x += 1.0 / 60.0
 		await process_frame
 	_pruefe(Wellen._ringe.size() <= 1, "Mit der Stroemung treiben macht kein Kielwasser")
 	k.free()

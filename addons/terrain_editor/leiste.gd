@@ -45,24 +45,25 @@ const INFO := {
 	W.REIHE: ["Reihen", "reihe", "Setzt Hecken, Zäune, Mauern und Bäume. Linie oder Kurve ziehen und loslassen, ein Klick setzt ein einzelnes Objekt.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 0, 0],
 	W.GRAS: ["Hohes Gras", "gras", "Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht. Dein Spiel kann abfragen, ob jemand darin steht.\nUmschalt: entfernen.", 4, 0],
 	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und die Sperre von Sprungkanten.", 4, 0],
-	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.", 10, 0],
+	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 10, 0],
 	W.FLUSS: ["Fluss", "fluss", "Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende. An steilen Abbrüchen entsteht ein Wasserfall.\nStrg: gerade Linie.", 5, 0],
 	W.KANTE: ["Sprungkante", "kante", "Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann. Hinauf geht es nicht.\nUmschalt beim Ansetzen: andere Richtung.\nStrg: gerade Linie.", 0, 0],
 	W.FOLIAGE: ["Foliage", "foliage", "Malt dichten Bewuchs wie Blumenwiesen, kurzes Gras oder Farn. Mehrere anklicken mischt sie.\nUmschalt: gewählte entfernen.", 8, 60],
-	W.MEER: ["Meer", "meer", "Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Den Kartenrand übermalen, dann geht es dort offen weiter.\nUmschalt: zuschütten.", 30, 0],
+	W.MEER: ["Meer", "meer", "Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Den Kartenrand übermalen, dann geht es dort offen weiter.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 30, 0],
+	W.UFER: ["Ufer glätten", "ufer", "Rundet harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer, zum Beispiel wo ein Fluss mündet. Ein großer Pinsel rundet weiter, noch einmal darüberfahren macht es weicher.", 8, 100],
 	W.AUFKLEBER: ["Aufkleber", "aufkleber", "Klebt Moos, Risse, Laub, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle. Klicken setzt einen, Ziehen eine Spur.\nUmschalt: entfernen.", 1.2, 0],
 	W.TOENUNG: ["Tönung", "toenung", "Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.\nUmschalt: zurück zur normalen Farbe.", 8, 50],
 	W.STREUEN: ["Streuen", "streuen", "Verteilt einzelne größere Dinge wie Steine und Büsche locker auf der Fläche. Mehrere auswählen mischt sie. Typen für Abhänge wachsen nur dort, wo es steil ist.\nUmschalt: gewählte entfernen.", 8, 50],
 	W.ZONE: ["Spawn-Zone", "zone", "Male, wo Monster sichtbar umherlaufen. Im Spiel ist die Zone unsichtbar.\nUmschalt: entfernen.", 12, 0],
 	W.GEBIET: ["Gebiet", "gebiet", "Markiert Städte, Routen und Stellen für Ereignisse. Dein Spiel erfährt, wenn die Figur hinein- oder hinausgeht, und auf Wunsch wechselt die Musik. Gebiete dürfen sich überlappen.\nUmschalt: gewähltes entfernen.", 16, 0],
-	W.LINIE: ["Linie ändern", "linie", "Fluss, Straße oder Sprungkante anklicken und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt.\nEntf: Punkt löschen, ohne Punkt die ganze Linie.", 0, 0],
+	W.LINIE: ["Linie ändern", "linie", "Fluss, Straße oder Sprungkante anklicken und Punkte ziehen. Ein markierter Punkt bekommt Achsen: X und Z verschieben, Y hebt und senkt. Strg rastet ein.\nAuf die Linie ziehen setzt einen neuen Punkt. Entf: Punkt löschen, ohne Punkt die ganze Linie.", 0, 0],
 	W.ANSCHLUSS: ["Anschließen", "anschluss", "Verbindet zwei Karten nahtlos. Höhen, Wege und Wasser werden am Rand angeglichen.", 0, 0],
 }
 const GRUPPEN := {
 	"": [W.AUSWAHL, W.RADIERER, W.LINIE],
 	"Gelände": [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.RAMPE, W.HANG],
 	"Boden": [W.BODEN, W.STRASSE],
-	"Wasser": [W.FLUSS, W.SEE, W.MEER],
+	"Wasser": [W.FLUSS, W.SEE, W.MEER, W.UFER],
 	"Pflanzen & Kanten": [W.REIHE, W.STREUEN, W.FOLIAGE, W.GRAS, W.KANTE],
 	"Details": [W.AUFKLEBER, W.TOENUNG],
 	"Welt": [W.GEBIET, W.ZONE, W.ANSCHLUSS],
@@ -312,7 +313,7 @@ func radius() -> float:
 
 ## Uebertraegt alle Einstellungen auf den Pinsel. Mit "glaetten" glaettet er, in Groesse und Form des gewaehlten Werkzeugs.
 func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
-	p.werkzeug = W.GLAETTEN if glaetten else werkzeug
+	p.werkzeug = (W.UFER if werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else werkzeug
 	p.radius = radius()
 	p.staerke = staerken[p.werkzeug] / 100.0
 	p.eckig = eckig and hat_ecken()
@@ -362,9 +363,10 @@ func radiert() -> bool:
 	return werkzeug in [W.ZONE, W.GEBIET] and zonen_radieren
 
 
-## Glaettet dieses Werkzeug, solange Strg gedrueckt ist? Das gilt fuer alle, die Hoehen aendern, ausser See und Linien.
+## Glaettet dieses Werkzeug, solange Strg gedrueckt ist? Das gilt fuer alle, die Hoehen aendern, ausser Linien. See und Meer
+## glaetten das Ufer.
 func kann_glaetten() -> bool:
-	return werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU] or (werkzeug == W.HANG and hang != Pinsel.Hang.TEXTUR)
+	return werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.SEE, W.MEER] or (werkzeug == W.HANG and hang != Pinsel.Hang.TEXTUR)
 
 
 func hat_ecken() -> bool:
@@ -867,6 +869,16 @@ func nimm_hoehenform(pfad: String) -> void:
 		return
 	_eigene_formen[pfad] = form
 	waehle_form(pfad)
+
+
+## Alle selbst gewaehlten Pinselformen fuer das Tablet: Name -> Bild.
+func eigene_formen() -> Dictionary:
+	return _eigene_formen
+
+
+## Die Seite fuer das Tablet: { fehler, pfad }. Beim ersten Mal kommt sie von GitHub.
+func lade_webseite() -> Dictionary:
+	return await _update.lade_webseite()
 
 
 func _lies_hoehenform(schluessel: String) -> Image:
@@ -1922,7 +1934,7 @@ func _zeige_linie() -> void:
 				_regler("Tiefe", Pinsel.MIN_TIEFE, hoechstens, 0.5, e[&"tiefe"], "m", func(w: float) -> void: _aendere_linie(&"tiefe", w))
 			_regler("Strömung", 0.0, 4.0, 0.1, e[&"stroemung"], "m/s", func(w: float) -> void: _aendere_linie(&"stroemung", w))
 			_haken("Ufer bleibt begehbar", "An: flacher als 45°. Aus: steiles Ufer, auch schmal sehr tief.", e[&"ufer_begehbar"], func(w: bool) -> void: _aendere_linie(&"ufer_begehbar", w))
-			_haken("Sandufer", "Ein Streifen Sand rund um das Wasser.", e[&"sandufer"], func(w: bool) -> void: _aendere_linie(&"sandufer", w))
+			_haken("Sandufer", "Ein Streifen Sand rund um das Wasser. An Steilhängen wird daraus Fels.", e[&"sandufer"], func(w: bool) -> void: _aendere_linie(&"sandufer", w))
 		TerrainLinie.Art.STRASSE:
 			var namen := BELAEGE.duplicate()
 			namen.merge(_eigene_boeden())
@@ -1934,6 +1946,13 @@ func _zeige_linie() -> void:
 			drehen.text = "Richtung umdrehen"
 			drehen.pressed.connect(func() -> void: _aendere_linie(&"umkehren", not linie.einstellungen[&"umkehren"]))
 			_optionen.add_child(drehen)
+	if linie.art != TerrainLinie.Art.KANTE:
+		var neu := Button.new()
+		neu.text = "An Gelände anpassen"
+		neu.icon = get_theme_icon(&"Reload", &"EditorIcons")
+		neu.tooltip_text = "Zieht die Linie auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast."
+		neu.pressed.connect(func() -> void: linie_gewuenscht.emit({}))
+		_optionen.add_child(neu)
 	var weg := Button.new()
 	weg.text = "Linie löschen"
 	weg.icon = get_theme_icon(&"Remove", &"EditorIcons")

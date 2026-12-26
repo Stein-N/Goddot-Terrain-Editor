@@ -2,8 +2,9 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
-## Nächste Version
+## 1.5.0
 
+- Karten auf dem Tablet zeichnen: *Auf dem Tablet bearbeiten* öffnet die Karte per QR-Code im Browser, etwa auf dem iPad mit Stift. *An Godot senden* bringt die Änderungen zurück, mit Strg + Z rücknehmbar. Eigene Texturen kommen mit, eigene Modelle erscheinen dort als Box
 - Neues Werkzeug *Abhang*: Vorsprünge und Nischen einzeichnen, Hänge ausbeulen, steiler machen oder zerklüften
 - Abhänge sehen jetzt wie eine Bergwand aus. Acht Texturen zur Wahl, für alle Hänge oder stellenweise gemalt, alle austauschbar, dazu bis zu 24 eigene. Die bisherige heißt *Bruchstein*
 - Bis zu 16 eigene Straßen und Böden statt acht
@@ -18,6 +19,13 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 - *Höher* und *Tiefer* mit 16 Formen für Berge, Hügel und Grate, als Stempel mit Vorschau oder wachsend, drehbar, auch mit eigenen Bildern
 - *Bemalen* und *Tönung* nur auf flachem oder nur auf steilem Boden
 - Höhe und Neigung unter der Maus in der 3D-Ansicht, dazu Höhenlinien auf dem Boden
+- Flüsse an Bergen überarbeitet: Sie graben sich in den Hang und fallen in Stufen mit Becken, statt als schräge weiße Fläche hinunterzulaufen. Mäßig steile Stücke werden zu Stromschnellen, das Ufer an Steilhängen ist aus Fels
+- Neuer Pinsel *Ufer glätten* rundet Ecken, Spitzen und Kerben an Flüssen, Seen und Meer. Mit **Strg** geht das auch direkt bei *See* und *Meer*
+- Unter einem Wasserfall ist der Fluss so breit wie überall, das runde Becken am Fuß ist weg
+- *Linie ändern* zeigt am markierten Punkt Achsen: X und Z verschieben ihn genau, Y hebt oder senkt ihn, Strg rastet ein. Jeder Punkt behält seine Höhe, wenn du andere bewegst
+- *Linie ändern* passt Flüsse und Straßen mit einem Klick an verändertes Gelände an
+- Behoben: *Entf* bei *Linie ändern* fragte zusätzlich, ob das ganze Terrain gelöscht werden soll
+- Behoben: Neben Wasserfällen am Berg hing Wasser in der Luft, und schräge Flüsse stießen mit harter Kante an den Fall
 - Behoben: *Glätten* ließ mit großen Pinseln manche kurzen Wellen einfach stehen
 
 ## 1.0.0

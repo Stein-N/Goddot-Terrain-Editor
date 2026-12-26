@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Terrain Editor</title>
+<style>
+:root { --flaeche: rgba(28, 32, 36, .94); --linie: rgba(255, 255, 255, .12); --text: #eef1f3; --leise: #a9b3ba; --an: #7ac74f; --rand: 10px; --unten: 60px;
+	--l: calc(var(--rand) + env(safe-area-inset-left)); --r: calc(var(--rand) + env(safe-area-inset-right)); --o: calc(var(--rand) + env(safe-area-inset-top)); --u: calc(var(--rand) + env(safe-area-inset-bottom)); }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2024; color: var(--text); font: 15px/1.35 -apple-system, "Segoe UI", system-ui, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+#canvas { display: block; touch-action: none; outline: none; }
+[hidden] { display: none !important; }
+button, select, input { font: inherit; color: inherit; touch-action: manipulation; }
+button { min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; white-space: nowrap; }
+button:disabled { opacity: .35; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--an); outline-offset: 2px; }
+@media (hover: hover) { button:not(:disabled):hover { background-color: rgba(255, 255, 255, .08); } }
+[aria-pressed="true"] { background-color: rgba(122, 199, 79, .22) !important; border-color: var(--an); }
+.tafel { position: fixed; background: var(--flaeche); border: 1px solid var(--linie); border-radius: 14px; }
+
+#leiste { left: var(--l); top: var(--o); max-height: calc(100dvh - var(--o) - var(--u) - var(--unten) - 10px); display: flex; overflow: hidden; }
+#gruppen, #werkzeuge { display: flex; flex-direction: column; gap: 3px; padding: 5px; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; }
+#gruppen { background: rgba(255, 255, 255, .05); border-right: 1px solid var(--linie); }
+#gruppen button, #werkzeuge button { flex: none; width: 70px; height: 56px; padding: 3px 1px; font-size: 11.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+#leiste img { width: 25px; height: 25px; pointer-events: none; }
+#gruppen button[aria-pressed="true"] { background-color: rgba(255, 255, 255, .14) !important; border-color: transparent; }
+
+#stand { top: var(--o); left: calc(var(--l) + 166px); padding: 7px 12px; font-size: 13px; color: var(--leise); pointer-events: none; font-variant-numeric: tabular-nums; }
+#stand b { color: var(--text); font-weight: 500; }
+#oben { top: var(--o); right: var(--r); display: flex; padding: 3px; gap: 2px; }
+#senden.neu { background: var(--an); color: #15210e; font-weight: 600; }
+#oben svg, .zu svg { width: 22px; height: 22px; display: block; }
+.menue { top: calc(var(--o) + 60px); right: var(--r); width: 272px; padding: 8px; z-index: 3; max-height: calc(100dvh - var(--o) - 70px); overflow-y: auto; }
+.menue > button:not(.schalter) { display: block; width: 100%; text-align: left; }
+.menue > .schalter { padding: 0 6px; }
+#bedienung:has(.menue:not([hidden])) #optionen { visibility: hidden; }
+
+#optionen { right: var(--r); top: calc(var(--o) + 60px); width: 272px; max-height: calc(100dvh - var(--o) - var(--u) - var(--unten) - 70px); display: flex; flex-direction: column; }
+#o_kopf { display: flex; align-items: center; justify-content: space-between; width: 100%; font-weight: 600; font-size: 16px; padding: 0 14px; flex: none; }
+#o_kopf svg { width: 18px; height: 18px; transition: transform .15s; }
+#optionen.zu #o_kopf svg { transform: rotate(180deg); }
+#optionen.zu #o_rumpf { display: none; }
+#o_rumpf { overflow-y: auto; padding: 0 14px 12px; touch-action: pan-y; scrollbar-width: thin; }
+.hilfe { margin: 0 0 8px; font-size: 13px; color: var(--leise); }
+.hinweis { margin: 4px 0; font-size: 13px; color: var(--leise); }
+.hinweis.warnt { color: #ffcf70; }
+h3 { margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--leise); }
+
+#unten { left: 50%; transform: translateX(-50%); bottom: var(--u); height: var(--unten); max-width: calc(100vw - 2 * var(--rand)); padding: 0 8px 0 16px; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+#unten button { flex: none; border-color: var(--linie); }
+#unten button[aria-pressed="true"] { border-color: var(--an); }
+#unten .regler { flex: none; display: flex; align-items: center; gap: 10px; margin-right: 10px; }
+#unten .regler input { width: clamp(110px, 17vw, 230px); }
+#unten output { min-width: 52px; font-variant-numeric: tabular-nums; }
+
+.regler span, .zeile span { flex: none; }
+#o_rumpf .regler, .menue .regler { display: grid; grid-template-columns: 1fr auto; font-size: 14px; margin-top: 6px; }
+#o_rumpf .regler input, .menue .regler input { grid-column: 1 / -1; width: 100%; height: 34px; }
+.regler output { color: var(--leise); font-variant-numeric: tabular-nums; }
+input[type=range] { -webkit-appearance: none; appearance: none; height: 44px; margin: 0; background: transparent; touch-action: none; --voll: 0%; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--an) var(--voll), rgba(255, 255, 255, .22) var(--voll)); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--an) var(--voll), rgba(255, 255, 255, .22) var(--voll)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: #fff; }
+
+.schalter { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0; text-align: left; white-space: normal; font-size: 14px; background: none !important; border: 0; }
+.schalter::after { content: ''; flex: none; width: 42px; height: 26px; border-radius: 13px; background: radial-gradient(circle at 13px 50%, #fff 9.5px, transparent 10.5px) rgba(255, 255, 255, .22); }
+.schalter[aria-pressed="true"]::after { background: radial-gradient(circle at 29px 50%, #fff 9.5px, transparent 10.5px) var(--an); }
+.kacheln { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 4px 0; }
+.kacheln button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 8px; font-size: 13px; line-height: 1.2; text-align: left; white-space: normal; border-color: var(--linie); }
+.kacheln i { flex: none; width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .3); }
+.kacheln img { flex: none; width: 30px; height: 30px; border-radius: 5px; }
+.kacheln.bilder { grid-template-columns: repeat(5, 1fr); }
+.kacheln.bilder button { padding: 2px; justify-content: center; }
+.kacheln.bilder img { width: 38px; height: 38px; }
+.breit { width: 100%; margin-top: 6px; border-color: var(--linie); }
+.zeile { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 14px; }
+input[type=color] { width: 84px; height: 36px; padding: 2px; border: 1px solid var(--linie); border-radius: 8px; background: none; }
+
+dialog { border: 1px solid var(--linie); border-radius: 16px; background: #24292e; color: var(--text); padding: 22px; width: min(430px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog h2 { margin: 0 0 8px; font-size: 19px; }
+dialog p { margin: 0 0 14px; color: var(--leise); }
+dialog .knoepfe { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog button, dialog a { border: 1px solid var(--linie); }
+.haupt { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--an) !important; color: #15210e; font-weight: 600; text-decoration: none; }
+#start { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: #1c2024; text-align: center; padding: 24px; z-index: 9; }
+#start progress { width: min(300px, 70vw); accent-color: var(--an); }
+@media (max-width: 900px) { #stand { left: auto; right: calc(var(--r) + 288px); top: calc(var(--o) + 60px); } #stand b:empty + span { display: inline; } }
+@media (max-width: 760px) { #stand { display: none; } #gruppen button, #werkzeuge button { width: 58px; height: 52px; font-size: 10.5px; } #optionen, .menue { width: 220px; } .kacheln.bilder { grid-template-columns: repeat(4, 1fr); } }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas" tabindex="0">Dieser Browser kann die Karte nicht zeichnen.</canvas>
+
+<div id="bedienung" hidden>
+	<nav id="leiste" class="tafel" aria-label="Werkzeuge"><div id="gruppen"></div><div id="werkzeuge"></div></nav>
+	<div id="stand" class="tafel"><b id="s_text"></b><span id="s_bilder"></span></div>
+	<div id="oben" class="tafel">
+		<button id="senden" hidden>An Godot senden</button>
+		<button id="zurueck" aria-label="Rückgängig" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+		<button id="vor" aria-label="Wiederholen" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+		<button data-menue="m_ansicht" aria-expanded="false">Ansicht</button>
+		<button data-menue="m_karte" aria-expanded="false">Karte</button>
+	</div>
+	<div id="m_ansicht" class="tafel menue" hidden></div>
+	<div id="m_karte" class="tafel menue" hidden>
+		<h3 id="k_name" hidden></h3>
+		<button id="holen" hidden>Neu aus Godot holen …</button>
+		<button id="export">Exportieren …</button>
+		<button id="oeffnen">Öffnen …</button>
+		<button id="neu">Neue Karte …</button>
+		<h3>Größe der Karte</h3>
+		<div id="groessen" class="kacheln"></div>
+		<p class="hinweis">Beim Verkleinern fällt der Rand weg. Rückgängig holt ihn zurück.</p>
+	</div>
+	<aside id="optionen" class="tafel" aria-label="Einstellungen">
+		<button id="o_kopf" aria-expanded="true"><span id="o_titel"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+		<div id="o_rumpf"></div>
+	</aside>
+	<div id="unten" class="tafel"></div>
+</div>
+
+<input id="datei" type="file" hidden>
+<dialog id="d_export"><h2>Karte ist fertig</h2><p id="e_text"></p><div class="knoepfe"><a class="haupt" id="e_link" download="terrain_karte.res">Herunterladen</a><button data-zu>Schließen</button></div></dialog>
+<dialog id="d_oeffnen"><h2>Karte öffnen</h2><p>Wähle eine Kartendatei mit der Endung .res. Die jetzige Karte wird dabei ersetzt.</p><div class="knoepfe"><button class="haupt" id="oe_los">Datei wählen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_neu"><h2>Neue Karte</h2><p>Die jetzige Karte wird dabei ersetzt. Exportiere sie vorher, wenn du sie behalten willst.</p><div class="knoepfe"><button data-neu="64">64 m</button><button data-neu="128">128 m</button><button data-neu="192">192 m</button><button data-neu="256">256 m</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_nachbar"><h2>Nachbarkarte beginnen</h2><p>Du bekommst eine leere Karte, deren Rand zu dieser passt. Die jetzige Karte wird dabei ersetzt, exportiere sie also vorher.</p><div class="knoepfe"><button class="haupt" id="na_los">Beginnen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst die Karte so, wie sie jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_fassung"><h2>Nicht gesendete Änderungen</h2><p>Auf diesem Gerät liegt noch eine Fassung dieser Karte, die nie in Godot angekommen ist. Die Karte dort sieht anders aus. Mit welcher willst du weitermachen?</p><div class="knoepfe"><button class="haupt" data-zu>Die aus Godot</button><button id="fa_alt">Die von diesem Gerät</button></div></dialog>
+<dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
+<dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
+
+<div id="start"><div id="start_text">Der Editor lädt …</div><progress id="start_balken"></progress></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const canvas = $('canvas');
+const post = [];
+const sende = (...teile) => post.push(teile.join('|'));
+let dateiInhalt = '';
+let exportUrl = '';
+
+// Kommt die Seite aus Godot, steht der Schluessel hinter dem # in der Adresse. Dieser Teil geht nie von selbst ins Netz.
+const schluessel = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+let paketInhalt = '';
+const KEIN_GODOT = 'Godot ist nicht zu erreichen. Läuft es noch, ist der Server dort an und bist du im selben WLAN? Deine Änderungen bleiben auf diesem Gerät gespeichert.';
+// Godot antwortet nur, wenn es gerade Zeit hat. Beim Laden einer Szene kann das dauern.
+async function frageGodot(inhalt) {
+	let antwort;
+	try {
+		antwort = await fetch('godot/karte', { method: inhalt ? 'POST' : 'GET', headers: { 'X-Schluessel': schluessel }, body: inhalt, cache: 'no-store', signal: AbortSignal.timeout(60000) });
+	} catch (_) { throw new Error(KEIN_GODOT); }
+	if (antwort.status === 403) throw new Error('Dieser Link gilt nicht mehr. Scanne den QR-Code in Godot noch einmal.');
+	if (!antwort.ok) throw new Error((await antwort.json().catch(() => ({}))).text || 'Godot hat die Anfrage abgelehnt (' + antwort.status + ').');
+	return antwort;
+}
+async function holePaket() {
+	const blob = await (await frageGodot()).blob();
+	paketInhalt = await new Promise((gut, schlecht) => { const l = new FileReader(); l.onload = () => gut(String(l.result).split(',')[1] || ''); l.onerror = () => schlecht(l.error); l.readAsDataURL(blob); });
+}
+function zuBytes(base64) {
+	const roh = atob(base64);
+	const bytes = new Uint8Array(roh.length);
+	for (let i = 0; i < roh.length; i++) bytes[i] = roh.charCodeAt(i);
+	return bytes;
+}
+
+// Fehler landen beim lokalen Server, denn auf dem Tablet gibt es keine Konsole.
+let gemeldet = 0;
+function melde(text) {
+	if (gemeldet++ < 40) fetch('meldung', { method: 'POST', headers: schluessel ? { 'X-Schluessel': schluessel } : {}, body: String(text).slice(0, 1500) }).catch(() => {});
+}
+window.addEventListener('error', (e) => melde('Fehler: ' + e.message));
+window.addEventListener('unhandledrejection', (e) => melde('Fehler: ' + (e.reason && e.reason.message || e.reason)));
+
+// Wird von web_editor.gd aufgerufen.
+let K = null; // Katalog aller Typen, siehe web_katalog.gd.
+let linie = { zahl: 0, punkt: -1, art: -1 };
+window.terrainWeb = {
+	nimm() { return post.length ? post.splice(0).join('\n') : ''; },
+	paket() { const i = paketInhalt; paketInhalt = ''; return i; },
+	bereit(katalog, name) {
+		K = JSON.parse(katalog);
+		// Nummern aus einem frueheren Katalog koennen jetzt etwas anderes meinen.
+		Object.assign(G, { typ: 0, aufkleber: 0, form: '', foliage: K.foliage[0] ? [K.foliage[0].nr] : [] });
+		T.boden.w.boden = T.strasse.w.boden = 1;
+		$('senden').hidden = $('holen').hidden = $('k_name').hidden = !name;
+		$('k_name').textContent = name;
+		G.streuen = K.objekte.filter((o) => ['7_blumen.tres', '8_steine.tres'].includes(o.datei)).map((o) => o.nr);
+		if (K.objekte[0]) G.abstand = K.objekte[0].abstand;
+		if (K.aufkleber[0]) T.aufkleber.w.groesse = K.aufkleber[0].groesse;
+		G.hang_textur = K.hang_standard;
+		$('start').hidden = true;
+		$('bedienung').hidden = false;
+		baueMenues();
+		waehle('hoeher');
+		melde('Editor läuft');
+	},
+	zustand(zurueck, vor, groesse) {
+		$('zurueck').disabled = !zurueck;
+		$('vor').disabled = !vor;
+		document.querySelectorAll('#groessen button').forEach((k) => k.setAttribute('aria-pressed', Number(k.dataset.groesse) === groesse));
+	},
+	stand(bilder, text) { $('s_text').textContent = text; $('s_bilder').textContent = (text ? ' · ' : '') + Math.round(bilder) + ' Bilder/s'; terrainWeb.bilder = bilder; },
+	ungesendet(da) { $('senden').classList.toggle('neu', da); $('senden').disabled = !da; },
+	frage_fassung() { $('d_fassung').showModal(); },
+	async an_godot(base64) {
+		$('senden').disabled = true;
+		$('senden').textContent = 'Sende …';
+		try {
+			const a = await (await frageGodot(zuBytes(base64))).json();
+			sende('b', 'gesendet', a.stand);
+			$('g_text').textContent = a.text;
+			$('d_gesendet').showModal();
+		} catch (e) {
+			$('senden').disabled = false;
+			terrainWeb.hinweis(e.message);
+		}
+		$('senden').textContent = 'An Godot senden';
+	},
+	hinweis(text) { $('h_text').textContent = text; $('d_hinweis').showModal(); melde('Hinweis: ' + text); },
+	geoeffnet() { const i = dateiInhalt; dateiInhalt = ''; return i; },
+	exportiert(base64) {
+		const bytes = zuBytes(base64);
+		if (exportUrl) URL.revokeObjectURL(exportUrl);
+		exportUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+		$('e_link').href = exportUrl;
+		$('e_text').textContent = 'terrain_karte.res, ' + Math.max(1, Math.round(bytes.length / 1024)) + ' KB. Lege die Datei in dein Godot-Projekt und ziehe sie beim Node TerrainWelt auf das Feld „Daten“.';
+		$('d_export').showModal();
+	},
+	wert(was, wert) { G[was] = wert; zeigeOptionen(); },
+	hoehe_genommen(wert) { G.nimmt_hoehe = false; G.hoehe_fest = true; G.feste_hoehe = wert; zeigeOptionen(); },
+	tiefe(text, warnt) { const h = $('tiefenhinweis'); if (h) { h.textContent = text; h.classList.toggle('warnt', warnt); } },
+	form(json) { const f = JSON.parse(json); K.formen.push(f); setze('form', f.nr); zeigeAlles(); },
+	toenungsform(da) { eigeneToenungsform = da; zeigeOptionen(); },
+	linie(json) {
+		const alt = linie;
+		linie = JSON.parse(json);
+		if (werkzeug !== 'linie') return;
+		zeigeUnten();
+		// Waehrend man an einem Regler zieht, darf er nicht verschwinden.
+		if (!(zieht && alt.art === linie.art)) zeigeOptionen();
+	},
+};
+
+// Zeiger. Nur hier ist zu erkennen, ob ein Stift oder ein Finger das Bild beruehrt.
+const gemeldeteArt = {};
+function zeiger(vorgang, e) {
+	const r = canvas.getBoundingClientRect();
+	const x = ((e.clientX - r.left) / r.width).toFixed(5);
+	const y = ((e.clientY - r.top) / r.height).toFixed(5);
+	sende('z', vorgang, e.pointerId, e.pointerType || 'mouse', x, y, e.pressure.toFixed(3), e.button, e.shiftKey ? 1 : 0, e.ctrlKey || e.metaKey ? 1 : 0);
+	if (vorgang === 'ab' && !gemeldeteArt[e.pointerType]) {
+		gemeldeteArt[e.pointerType] = true;
+		melde('Erste Eingabe mit: ' + e.pointerType + ', Druck ' + e.pressure);
+	}
+}
+canvas.addEventListener('pointerdown', (e) => {
+	e.preventDefault();
+	schliesseMenues();
+	try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* Schon wieder losgelassen. */ }
+	zeiger('ab', e);
+});
+canvas.addEventListener('pointermove', (e) => {
+	// Der Stift liefert mehr Punkte als Bilder, damit werden schnelle Striche rund.
+	const alle = e.pointerType === 'pen' && e.buttons && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+	if (alle.length > 1) alle.forEach((p) => zeiger('zieht', p)); else zeiger('zieht', e);
+});
+canvas.addEventListener('pointerup', (e) => zeiger('auf', e));
+canvas.addEventListener('pointercancel', (e) => zeiger('weg', e));
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); sende('r', e.deltaMode ? e.deltaY * 30 : e.deltaY); }, { passive: false });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+for (const was of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(was, (e) => e.preventDefault(), { passive: false });
+
+// Einstellungen. G gilt fuer alle Werkzeuge gemeinsam, T[...].w nur fuer eines. Namen wie _e in web_editor.gd.
+const G = {
+	eckig: false, umkehren: false, glaetten: false, gerade: false, winkel: false, glattstaerke: 50,
+	stufe: 2, begrenzt: false, form: '', stempelt: true, stempel_hoehe: 6, form_drehung: 0, form_wuerfelt: false,
+	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
+	hang: 0, hang_textur: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, auch_boden: false, sandufer: true,
+	foliage: [0], streuen: [], nur_passend: true, typ: 0, abstand: 3, reihen: 1, aufkleber: 0, streuung: 0,
+	farbe: '#b89e4d', kanten_hoehe: 0.8, seite: 0, uebergang: 10, finger: false, druck: true, linien: 0, rasten: false,
+};
+const wasser = (tiefe, von, bis, modus) => ({ tiefe_modus: modus, tiefe, tiefe_von: von, tiefe_bis: bis, schwankung: 25, begehbar: true, stroemung: 1 });
+const HAENGE = [
+	['Vorsprung', 'Zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt.', 'Nische'],
+	['Ausbeulen', 'Schiebt den Hang nach außen, solange du hältst. Fuß und Oberkante bleiben gleich hoch.', 'Eindrücken'],
+	['Steiler', 'Macht aus einem sanften Hang eine steile Wand. Setz in der Mitte des Hangs an.', 'Weicher'],
+	['Zerklüften', 'Gibt glatten Wänden Rippen und Rinnen. Ebener Boden bleibt, wie er ist.', 'Weicher'],
+	['Textur', 'Malt, aus welchem Fels ein Abhang besteht. Zu sehen ist das, wo es steil ist oder wo du Fels gemalt hast.', 'Standard'],
+];
+// n: Name, h: Hilfe, w: eigene Werte, um: was Umkehren tut, min und max: Groesse in Metern.
+const T = {
+	hoeher: { n: 'Höher', h: 'Hebt den Boden an, solange du hältst.', um: 'Absenken', w: { groesse: 8, staerke: 40 }, o: optionenHeben },
+	tiefer: { n: 'Tiefer', h: 'Senkt den Boden ab, solange du hältst.', um: 'Anheben', w: { groesse: 8, staerke: 40 }, o: optionenHeben },
+	glaetten: { n: 'Glätten', h: 'Macht Hügel und Kanten weicher.', w: { groesse: 8, staerke: 50 } },
+	ebnen: { n: 'Ebnen', h: 'Zieht alles auf die Höhe, an der du ansetzt, oder auf eine feste Höhe. Gut für Bauplätze.', w: { groesse: 8, staerke: 100 }, o: optionenEbnen },
+	plateau: { n: 'Plateau', h: 'Hebt den Boden genau eine Stufe an, mit steiler Kante.', um: 'Stufe hinab', w: { groesse: 8 }, o: () => [regler('stufe', 'Stufe', 0.5, 6, 0.5, meter)] },
+	rampe: { n: 'Rampe', h: 'Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.', w: { groesse: 4 }, breite: true, min: 0.5 },
+	hang: { n: 'Abhang', h: () => HAENGE[G.hang][1], um: () => HAENGE[G.hang][2], w: { groesse: 6, staerke: 50 }, o: optionenHang },
+	boden: { n: 'Bemalen', h: 'Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.', um: 'Zu Wiese', w: { groesse: 5, staerke: 100, boden: 1 }, o: () => [boeden(K.boeden), ...neigung()] },
+	strasse: { n: 'Straße', h: 'Weg ziehen und loslassen.', w: { groesse: 3, boden: 1 }, linie: true, breite: true, o: optionenStrasse },
+	toenung: { n: 'Tönung', h: 'Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, o: optionenToenung },
+	aufkleber: { n: 'Aufkleber', h: 'Klebt Moos, Risse, Laub und Spuren auf Boden, Felsen, Mauern und Bäume. Tippen setzt einen, Ziehen eine Spur.', um: 'Entfernen', w: { groesse: 1.2 }, max: 10, schritt: 0.05, o: optionenAufkleber },
+	fluss: { n: 'Fluss', h: 'Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende, an steilen Abbrüchen entsteht ein Wasserfall.', w: { groesse: 5, ...wasser(1.5, 1, 3, 0) }, linie: true, breite: true, min: 1, tief: 5, o: optionenWasser },
+	see: { n: 'See', h: 'Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.', um: 'Zuschütten', w: { groesse: 10, ...wasser(3, 1, 8, 0) }, min: 1, tief: 15, o: optionenWasser },
+	meer: { n: 'Meer', h: 'Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Über den Kartenrand gemalt geht es dort offen weiter.', um: 'Zuschütten', w: { groesse: 30, ...wasser(12, 4, 20, 2) }, min: 1, max: 60, tief: 30, o: optionenWasser },
+	ufer: { n: 'Ufer glätten', h: 'Rundet harte Ecken und Kerben am Ufer. Ein großer Pinsel rundet weiter, noch einmal darüberfahren macht es weicher.', w: { groesse: 8, staerke: 100 }, min: 1 },
+	reihe: { n: 'Reihen', h: 'Setzt Hecken, Zäune, Mauern und Bäume. Linie ziehen und loslassen, Tippen setzt ein einzelnes Objekt.', w: { groesse: 0 }, linie: true, o: optionenReihe },
+	streuen: { n: 'Streuen', h: 'Verteilt einzelne größere Dinge locker auf der Fläche. Mehrere auswählen mischt sie.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, dichte: true, o: optionenStreuen },
+	foliage: { n: 'Foliage', h: 'Malt dichten Bewuchs. Mehrere antippen mischt sie.', um: 'Entfernen', w: { groesse: 8, staerke: 60 }, dichte: true, o: () => [mehrfach('foliage', K.foliage)] },
+	gras: { n: 'Hohes Gras', h: 'Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht.', um: 'Entfernen', w: { groesse: 4 } },
+	kante: { n: 'Sprungkante', h: 'Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann.', um: 'Andere Seite', w: { groesse: 0 }, linie: true, o: () => [regler('kanten_hoehe', 'Höhe', 0.5, 2, 0.1, meter)] },
+	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und Sprungkanten.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
+	linie: { n: 'Linie ändern', h: 'Fluss, Straße oder Sprungkante antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
+	anschluss: { n: 'Anschließen', h: 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
+};
+const GRUPPEN = [
+	['Gelände', 'terrain', ['hoeher', 'tiefer', 'glaetten', 'ebnen', 'plateau', 'rampe', 'hang']],
+	['Boden', 'boden', ['boden', 'strasse', 'toenung', 'aufkleber']],
+	['Wasser', 'see', ['fluss', 'see', 'meer', 'ufer']],
+	['Natur', 'reihe', ['reihe', 'streuen', 'foliage', 'gras', 'kante']],
+	['Ändern', 'linie', ['radierer', 'linie', 'anschluss']],
+];
+const ICONS = { boden: 'boden', reihe: 'kette' };
+const letztes = GRUPPEN.map((g) => g[2][0]); // Jede Gruppe merkt sich ihr Werkzeug.
+const MIT_ECKEN = ['hoeher', 'tiefer', 'ebnen', 'plateau', 'boden', 'gras', 'radierer', 'see', 'meer', 'foliage', 'toenung'];
+const MIT_GLAETTEN = ['hoeher', 'tiefer', 'ebnen', 'plateau', 'see', 'meer', 'hang'];
+let werkzeug = 'hoeher';
+let eigeneToenungsform = false;
+let zieht = false; // Wird gerade an einem Regler gezogen?
+
+const lies = (was) => was in T[werkzeug].w ? T[werkzeug].w[was] : G[was];
+const alsText = (v) => v === true ? 1 : v === false ? 0 : Array.isArray(v) ? v.join(',') : v;
+function setze(was, wert) {
+	(was in T[werkzeug].w ? T[werkzeug].w : G)[was] = wert;
+	sende('e', was, alsText(wert));
+	sende('e', 'fertig', 1);
+}
+const formAn = () => G.form !== '' && (werkzeug === 'hoeher' || werkzeug === 'tiefer');
+const stempelt = () => formAn() && G.stempelt;
+const groesstes = () => stempelt() ? 100 : T[werkzeug].max || 40;
+
+function waehle(name) {
+	werkzeug = name;
+	// Was fuer das eine Werkzeug umgekehrt war, waere beim naechsten eine Ueberraschung.
+	Object.assign(G, { umkehren: false, glaetten: false, gerade: false, winkel: false, nimmt_hoehe: false });
+	linie = { zahl: 0, punkt: -1, art: -1 };
+	sende('e', 'werkzeug', name);
+	for (const [was, wert] of Object.entries({ ...G, ...T[name].w })) sende('e', was, alsText(wert));
+	sende('e', 'fertig', 1);
+	zeigeAlles();
+}
+function zeigeAlles() {
+	const g = GRUPPEN.findIndex((x) => x[2].includes(werkzeug));
+	letztes[g] = werkzeug;
+	$('gruppen').replaceChildren(...GRUPPEN.map(([name, bild], i) => bildknopf(name, bild, i === g, () => waehle(letztes[i]))));
+	$('werkzeuge').replaceChildren(...GRUPPEN[g][2].map((w) => bildknopf(T[w].n, ICONS[w] || w, w === werkzeug, () => waehle(w))));
+	zeigeOptionen();
+	zeigeUnten();
+}
+
+// Bausteine
+function el(art, eigenschaften, ...kinder) {
+	const e = Object.assign(document.createElement(art), eigenschaften);
+	e.append(...kinder);
+	return e;
+}
+function knopf(text, tu, klasse) {
+	return el('button', { onclick: tu, className: klasse || '' }, text);
+}
+function druckknopf(text, an, tu, klasse) {
+	const k = knopf(text, tu, klasse);
+	k.setAttribute('aria-pressed', an);
+	return k;
+}
+function bildknopf(name, bild, an, tu) {
+	const k = druckknopf('', an, tu);
+	k.append(el('img', { src: 'icons/' + bild + '.svg', alt: '' }), name);
+	return k;
+}
+const zahl = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
+const meter = (v) => v > 0 && v < 1 ? Math.round(v * 100) + ' cm' : zahl(v) + ' m';
+const prozent = (v) => v + ' %';
+const grad = (v) => v + '°';
+const text = (inhalt, klasse) => el('p', { className: klasse || 'hinweis' }, inhalt);
+const titel = (inhalt) => el('h3', {}, inhalt);
+// Mit "log" gehoert die halbe Strecke den kleinen Werten, sonst traefe man 10 cm neben 40 m nie.
+function regler(was, name, von, bis, schritt, zeige, mehr = {}) {
+	const { log = false, nimm = (v) => setze(was, v), start = lies(was) } = mehr;
+	const r = el('input', { type: 'range', ariaLabel: name });
+	const o = el('output', {});
+	const runde = (v) => Math.round(Math.round(v / schritt) * schritt * 1000) / 1000;
+	const ausLog = (t) => { const v = von * Math.pow(bis / von, t); const s = v < 2 ? Math.min(schritt, 0.1) : v < 10 ? 0.5 : 1; return Math.min(bis, Math.max(von, Math.round(Math.round(v / s) * s * 1000) / 1000)); };
+	r.min = log ? 0 : von;
+	r.max = log ? 1 : bis;
+	r.step = log ? 0.001 : schritt;
+	const male = (v) => { o.textContent = zeige(v); r.style.setProperty('--voll', (r.value - r.min) / (r.max - r.min) * 100 + '%'); };
+	r.value = log ? Math.log(start / von) / Math.log(bis / von) : start;
+	male(start);
+	r.addEventListener('input', () => { zieht = true; const v = log ? ausLog(+r.value) : runde(+r.value); male(v); nimm(v); });
+	r.addEventListener('change', () => { zieht = false; });
+	r.addEventListener('pointerup', () => { zieht = false; });
+	return el('label', { className: 'regler' }, el('span', {}, name), ...(mehr.unten ? [r, o] : [o, r]));
+}
+function schalter(was, name, neu) {
+	const k = druckknopf(name, lies(was), () => { setze(was, !lies(was)); k.setAttribute('aria-pressed', lies(was)); if (neu) neu(); }, 'schalter');
+	return k;
+}
+function kacheln(was, liste, neu, klasse) {
+	const e = el('div', { className: 'kacheln ' + (klasse || '') });
+	for (const x of liste) {
+		const k = druckknopf('', x.nr === lies(was), () => { setze(was, x.nr); e.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === k)); if (neu) neu(x); });
+		if (x.farbe && !x.bild) k.append(el('i', { style: 'background:' + x.farbe }));
+		if (x.bild) k.append(el('img', { src: x.bild, alt: '' }));
+		if (klasse === 'bilder') { k.ariaLabel = x.name; k.title = x.name; } else k.append(x.name);
+		e.append(k);
+	}
+	return e;
+}
+function mehrfach(was, liste) {
+	const e = el('div', { className: 'kacheln' });
+	for (const x of liste) {
+		const k = druckknopf(x.name, G[was].includes(x.nr), () => {
+			setze(was, G[was].includes(x.nr) ? G[was].filter((n) => n !== x.nr) : [...G[was], x.nr]);
+			k.setAttribute('aria-pressed', G[was].includes(x.nr));
+		});
+		e.append(k);
+	}
+	return e;
+}
+const boeden = (liste) => kacheln('boden', liste);
+
+// Optionen je Werkzeug
+function optionenHeben() {
+	const aus = [kacheln('form', [{ nr: '', name: 'Rund oder eckig', bild: RUND }, ...K.formen], zeigeAlles, 'bilder'),
+		knopf('Eigenes Bild …', () => waehleBild('formbild'), 'breit')];
+	if (formAn()) {
+		aus.push(schalter('stempelt', 'Als Stempel', zeigeAlles));
+		if (G.stempelt) aus.push(text('Aufsetzen zeigt die Vorschau, Loslassen setzt sie.'), regler('stempel_hoehe', werkzeug === 'hoeher' ? 'Höhe' : 'Tiefe', 0.5, 40, 0.1, meter, { log: true }));
+		aus.push(regler('form_drehung', 'Drehung', 0, 360, 1, grad), schalter('form_wuerfelt', 'Jedes Mal anders drehen'));
+	}
+	aus.push(schalter('begrenzt', werkzeug === 'hoeher' ? 'Nur Senken füllen' : 'Nur Kuppen abtragen'));
+	return aus;
+}
+function optionenEbnen() {
+	const aus = [schalter('hoehe_fest', 'Feste Höhe', zeigeOptionen)];
+	if (G.hoehe_fest) aus.push(regler('feste_hoehe', 'Höhe', Math.min(-30, G.feste_hoehe), Math.max(60, G.feste_hoehe), 0.05, (v) => zahl(v) + ' m'));
+	aus.push(druckknopf(G.nimmt_hoehe ? 'Jetzt ins Gelände tippen …' : 'Höhe aufnehmen', G.nimmt_hoehe, () => { setze('nimmt_hoehe', !G.nimmt_hoehe); zeigeOptionen(); }, 'breit'));
+	return aus;
+}
+function optionenHang() {
+	const aus = [kacheln('hang', HAENGE.map(([name], nr) => ({ nr, name })), zeigeAlles)];
+	if (G.hang === 4) aus.push(titel('Fels'), kacheln('hang_textur', K.haenge));
+	if (G.hang === 0) aus.push(regler('hang_uebergang', 'Übergang', 0.5, 6, 0.5, meter), regler('unruhe', 'Unruhig', 0, 100, 5, prozent));
+	return aus;
+}
+function neigung() {
+	const aus = [schalter('neigung', 'Nur bestimmte Neigung', zeigeOptionen)];
+	if (G.neigung) aus.push(
+		regler('neigung_von', 'Ab', 0, 90, 1, grad, { nimm: (v) => { setze('neigung_von', v); if (G.neigung_bis < v) { setze('neigung_bis', v); } } }),
+		regler('neigung_bis', 'Bis', 0, 90, 1, grad, { nimm: (v) => { setze('neigung_bis', v); if (G.neigung_von > v) { setze('neigung_von', v); } } }));
+	return aus;
+}
+const strassen = () => [[1, 'Feldweg'], [5, 'Pflaster'], [6, 'Asphalt'], [7, 'Kies'], [2, 'Sand']].map(([nr, name]) => ({ ...K.boeden[nr], name })).concat(K.boeden.filter((b) => b.nr >= 8));
+function optionenStrasse() { return [boeden(strassen()), schalter('strasse_ebnen', 'Boden darunter ebnen')]; }
+function optionenToenung() {
+	const TOENE = [['Hell', '#ccd69e'], ['Dunkel', '#21331a'], ['Trocken', '#b89e4d'], ['Herbst', '#b36629'], ['Moos', '#476b24'], ['Schnee', '#edf5ff']];
+	const wahl = el('input', { type: 'color', value: G.farbe, oninput: () => setze('farbe', wahl.value) });
+	const aus = [kacheln('farbe', TOENE.map(([name, farbe]) => ({ nr: farbe, name, farbe })), zeigeOptionen), el('label', { className: 'zeile' }, 'Eigene Farbe', wahl)];
+	aus.push(eigeneToenungsform ? knopf('Zurück zum weichen Kreis', () => sende('b', 'toenungsform_weg', ''), 'breit') : knopf('Bild als Pinselform …', () => waehleBild('toenungsform'), 'breit'));
+	return [...aus, ...neigung()];
+}
+function optionenAufkleber() {
+	return [kacheln('aufkleber', K.aufkleber, (x) => { setze('groesse', x.groesse); zeigeUnten(); }), regler('streuung', 'Streuung', 0, 5, 0.1, meter)];
+}
+function optionenWasser() {
+	const t = T[werkzeug];
+	const aus = [kacheln('tiefe_modus', [{ nr: 0, name: 'Feste Tiefe' }, { nr: 1, name: 'Von – bis' }, { nr: 2, name: 'Natürlich' }], zeigeOptionen)];
+	if (lies('tiefe_modus') === 1) aus.push(regler('tiefe_von', 'Tiefe von', 1, t.tief, 0.5, meter), regler('tiefe_bis', 'Tiefe bis', 1, t.tief, 0.5, meter));
+	else aus.push(regler('tiefe', 'Tiefe', 1, t.tief, 0.5, meter));
+	if (lies('tiefe_modus') === 2) aus.push(regler('schwankung', 'Schwankt', 10, 50, 5, prozent));
+	if (werkzeug === 'fluss') aus.push(regler('stroemung', 'Strömung', 0, 4, 0.1, (v) => zahl(v) + ' m/s'));
+	aus.push(schalter('begehbar', 'Ufer bleibt begehbar'), schalter('sandufer', 'Sandufer'), el('p', { id: 'tiefenhinweis', className: 'hinweis' }));
+	sende('e', 'fertig', 1); // Der Hinweis zur Breite kommt als Antwort.
+	return aus;
+}
+function optionenReihe() {
+	const aus = [kacheln('typ', K.objekte, (x) => { setze('abstand', x.abstand); zeigeOptionen(); })];
+	const o = K.objekte[G.typ];
+	if (o && !o.kette) aus.push(regler('abstand', 'Abstand', 0.5, 15, 0.1, meter), regler('reihen', 'Reihen', 1, 5, 1, (v) => v + ' ×'));
+	return aus;
+}
+function optionenStreuen() {
+	const einzeln = K.objekte.filter((o) => !o.kette);
+	return [mehrfach('streuen', einzeln.filter((o) => !o.hang)), titel('Für Abhänge'), mehrfach('streuen', einzeln.filter((o) => o.hang)), schalter('nur_passend', 'Nur wo es passt')];
+}
+let linieNeu = {};
+let linieUhr = 0;
+// Sammelt kurz, damit nicht jeder Zwischenwert eines Reglers den ganzen Fluss neu zeichnet.
+function aendereLinie(was, wert) {
+	linieNeu[was] = wert;
+	linie[was] = wert;
+	clearTimeout(linieUhr);
+	linieUhr = setTimeout(() => { sende('b', 'linie', JSON.stringify(linieNeu)); linieNeu = {}; }, 350);
+}
+function optionenLinie() {
+	if (linie.art < 0) return [text(linie.zahl ? 'Tippe eine der farbigen Linien an.' : 'Auf dieser Karte gibt es noch keine Fluss-, Straßen- oder Kantenlinie.')];
+	const r = (was, name, von, bis, s, zeige) => regler(was, name, von, bis, s, zeige, { start: linie[was], nimm: (v) => aendereLinie(was, v) });
+	const s = (was, name) => { const k = druckknopf(name, linie[was], () => { aendereLinie(was, !linie[was]); k.setAttribute('aria-pressed', linie[was]); }, 'schalter'); return k; };
+	const aus = [titel(['Fluss', 'Straße', 'Sprungkante'][linie.art])];
+	if (linie.art < 2) aus.push(regler('radius', 'Breite', linie.art ? 0.1 : 1, 40, 0.5, meter, { log: true, start: linie.radius * 2, nimm: (v) => aendereLinie('radius', v / 2) }));
+	if (linie.art === 0) {
+		if (linie.tiefe_modus === 1) aus.push(r('tiefe_von', 'Tiefe von', 1, 5, 0.5, meter), r('tiefe_bis', 'Tiefe bis', 1, 5, 0.5, meter));
+		else aus.push(r('tiefe', 'Tiefe', 1, 5, 0.5, meter));
+		aus.push(r('stroemung', 'Strömung', 0, 4, 0.1, (v) => zahl(v) + ' m/s'), s('ufer_begehbar', 'Ufer bleibt begehbar'), s('sandufer', 'Sandufer'));
+	} else if (linie.art === 1) {
+		const e = el('div', { className: 'kacheln' });
+		for (const b of strassen()) {
+			const k = druckknopf('', b.nr === linie.boden, () => { aendereLinie('boden', b.nr); e.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === k)); });
+			k.append(el('i', { style: 'background:' + b.farbe }), b.name);
+			e.append(k);
+		}
+		aus.push(e, s('strasse_ebnen', 'Boden darunter ebnen'));
+	} else aus.push(r('kanten_hoehe', 'Höhe', 0.5, 2, 0.1, meter), knopf('Richtung umdrehen', () => aendereLinie('umkehren', !linie.umkehren), 'breit'));
+	if (linie.art < 2) aus.push(knopf('An Gelände anpassen', () => sende('b', 'linie_neu', ''), 'breit'));
+	return aus;
+}
+function optionenAnschluss() {
+	return [titel('Wo liegt die andere Karte?'), kacheln('seite', ['Norden (−Z)', 'Osten (+X)', 'Süden (+Z)', 'Westen (−X)'].map((name, nr) => ({ nr, name }))),
+		regler('uebergang', 'Übergang', 2, 30, 1, meter),
+		knopf('Karte des Nachbarn wählen …', () => waehleDatei('', (datei) => liesDatei(datei, 'anschliessen')), 'breit'),
+		knopf('Neue Karte dort beginnen …', () => $('d_nachbar').showModal(), 'breit')];
+}
+const RUND = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><radialGradient id="a"><stop offset=".2" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><circle cx="20" cy="20" r="18" fill="url(#a)"/></svg>');
+
+function zeigeOptionen() {
+	const t = T[werkzeug];
+	$('o_titel').textContent = t.n;
+	const h = $('o_rumpf').scrollTop;
+	const aus = [text(typeof t.h === 'function' ? t.h() : t.h, 'hilfe'), ...(t.o ? t.o() : [])];
+	if (MIT_ECKEN.includes(werkzeug) && !formAn()) aus.push(schalter('eckig', 'Eckiger Pinsel'));
+	$('o_rumpf').replaceChildren(...aus);
+	$('o_rumpf').scrollTop = h;
+}
+// Unten steht nur, was man staendig braucht, immer in einer Zeile.
+function zeigeUnten() {
+	const t = T[werkzeug];
+	const aus = [];
+	if (t.w.groesse) {
+		t.w.groesse = Math.min(t.w.groesse, groesstes());
+		aus.push(regler('groesse', t.breite ? 'Breite' : 'Größe', t.min || 0.1, groesstes(), t.schritt || 0.5, meter, { log: true, unten: true }));
+	}
+	const ohne = stempelt() || (werkzeug === 'hang' && (G.hang === 0 || G.hang === 4));
+	if (t.w.staerke && !ohne) aus.push(regler('staerke', t.dichte ? 'Dichte' : 'Stärke', 5, 100, 5, prozent, { unten: true }));
+	const taste = (was, name, sonst) => { aus.push(druckknopf(name, G[was], () => { const an = !G[was]; if (sonst && an) setze(sonst, false); setze(was, an); zeigeUnten(); })); };
+	if (t.um) taste('umkehren', typeof t.um === 'function' ? t.um() : t.um, 'glaetten');
+	if (MIT_GLAETTEN.includes(werkzeug) && !(werkzeug === 'hang' && G.hang === 4)) taste('glaetten', werkzeug === 'see' || werkzeug === 'meer' ? 'Ufer glätten' : 'Glätten', 'umkehren');
+	if (t.linie) { taste('gerade', 'Gerade', 'winkel'); taste('winkel', '45°-Schritte', 'gerade'); }
+	if (werkzeug === 'linie' && linie.art >= 0) {
+		const punkt = knopf('Punkt löschen', () => sende('b', 'punkt_weg', ''));
+		punkt.disabled = linie.punkt < 0;
+		aus.push(punkt, knopf('Linie löschen', () => sende('b', 'linie_weg', '')));
+		taste('rasten', 'Einrasten (50 cm)');
+	}
+	$('unten').hidden = !aus.length;
+	$('unten').replaceChildren(...aus);
+}
+
+// Menues oben rechts
+function baueMenues() {
+	$('m_ansicht').replaceChildren(
+		schalter('finger', 'Finger malt'), schalter('druck', 'Stiftdruck steuert die Stärke'),
+		titel('Höhenlinien'), kacheln('linien', [{ nr: 0, name: 'Aus' }, ...[0.5, 1, 2, 5].map((nr) => ({ nr, name: 'alle ' + meter(nr) }))]),
+		knopf('Ganze Karte zeigen', () => { sende('b', 'kamera', ''); schliesseMenues(); }, 'breit'),
+		text('Ein Finger dreht die Ansicht, zwei Finger verschieben und zoomen.'));
+	$('groessen').replaceChildren(...K.groessen.map((g) => { const k = druckknopf(g + ' × ' + g + ' m', false, () => { sende('b', 'groesse', g); schliesseMenues(); }); k.dataset.groesse = g; return k; }));
+}
+function schliesseMenues() {
+	document.querySelectorAll('.menue').forEach((m) => { m.hidden = true; });
+	document.querySelectorAll('[data-menue]').forEach((k) => { k.setAttribute('aria-expanded', false); k.style.backgroundColor = ''; });
+}
+document.querySelectorAll('[data-menue]').forEach((k) => k.addEventListener('click', () => {
+	const m = $(k.dataset.menue);
+	const auf = m.hidden;
+	schliesseMenues();
+	m.hidden = !auf;
+	k.setAttribute('aria-expanded', auf);
+	if (auf) k.style.backgroundColor = 'rgba(255, 255, 255, .14)';
+}));
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menue, [data-menue]')) schliesseMenues(); });
+$('o_kopf').addEventListener('click', () => $('o_kopf').setAttribute('aria-expanded', !$('optionen').classList.toggle('zu')));
+
+// Dateien
+let nachWahl = null;
+function waehleDatei(arten, tu) { nachWahl = tu; $('datei').accept = arten; $('datei').value = ''; $('datei').click(); }
+$('datei').addEventListener('change', () => { if ($('datei').files[0] && nachWahl) nachWahl($('datei').files[0]); });
+function liesDatei(datei, befehl) {
+	const leser = new FileReader();
+	leser.onload = () => { dateiInhalt = String(leser.result).split(',')[1] || ''; sende('b', befehl, ''); };
+	leser.readAsDataURL(datei);
+}
+// Der Browser liest jedes Bildformat, das er kennt, und gibt es als kleines PNG weiter.
+function waehleBild(befehl) {
+	waehleDatei('image/*', async (datei) => {
+		try {
+			const b = await createImageBitmap(datei);
+			const f = Math.min(1, 512 / Math.max(b.width, b.height));
+			const c = el('canvas', { width: Math.max(1, Math.round(b.width * f)), height: Math.max(1, Math.round(b.height * f)) });
+			c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+			dateiInhalt = c.toDataURL('image/png').split(',')[1];
+			sende('b', befehl, '');
+		} catch (_) { terrainWeb.hinweis('Dieses Bild lässt sich nicht lesen.'); }
+	});
+}
+['zurueck', 'vor'].forEach((id) => $(id).addEventListener('click', () => sende('b', id, '')));
+$('export').addEventListener('click', () => { schliesseMenues(); sende('b', 'export', ''); });
+$('senden').addEventListener('click', () => { schliesseMenues(); sende('b', 'senden', ''); });
+$('holen').addEventListener('click', () => { schliesseMenues(); $('d_holen').showModal(); });
+$('ho_los').addEventListener('click', async () => {
+	$('d_holen').close();
+	try { await holePaket(); sende('b', 'geholt', ''); } catch (e) { terrainWeb.hinweis(e.message); }
+});
+$('fa_alt').addEventListener('click', () => { $('d_fassung').close(); sende('b', 'alte_fassung', ''); });
+$('neu').addEventListener('click', () => { schliesseMenues(); $('d_neu').showModal(); });
+$('oeffnen').addEventListener('click', () => { schliesseMenues(); $('d_oeffnen').showModal(); });
+$('oe_los').addEventListener('click', () => { $('d_oeffnen').close(); waehleDatei('', (datei) => liesDatei(datei, 'oeffnen')); });
+$('na_los').addEventListener('click', () => { $('d_nachbar').close(); sende('b', 'nachbar', ''); });
+document.querySelectorAll('[data-zu]').forEach((k) => k.addEventListener('click', () => k.closest('dialog').close()));
+document.querySelectorAll('[data-neu]').forEach((k) => k.addEventListener('click', () => { sende('b', 'neu', k.dataset.neu); $('d_neu').close(); }));
+window.addEventListener('keydown', (e) => {
+	if (document.querySelector('dialog[open]')) return;
+	const t = e.key.toLowerCase();
+	if ((e.ctrlKey || e.metaKey) && (t === 'z' || t === 'y')) { e.preventDefault(); sende('b', t === 'y' || e.shiftKey ? 'vor' : 'zurueck', ''); }
+	if (werkzeug === 'linie' && linie.art >= 0 && (t === 'delete' || t === 'backspace')) { e.preventDefault(); sende('b', linie.punkt >= 0 ? 'punkt_weg' : 'linie_weg', ''); }
+});
+</script>
+<script src="$GODOT_URL"></script>
+<script>
+(function () {
+	const gl = document.createElement('canvas').getContext('webgl2');
+	melde('Gerät: ' + navigator.userAgent + ' | Dichte ' + devicePixelRatio + ' | Bild ' + innerWidth + 'x' + innerHeight + (gl ? ' | Texturen je Shader ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) + ' | Texturgröße ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) : ' | kein WebGL2'));
+	const fehler = (text) => { $('start').hidden = false; $('start_text').textContent = 'Der Editor startet hier nicht: ' + text; $('start_balken').hidden = true; melde('Start: ' + text); };
+	const GODOT_CONFIG = $GODOT_CONFIG;
+	// Im lokalen Netz laeuft die Seite ohne HTTPS. Godot verlangt es, braucht es ohne Threads aber nur fuer den Ton.
+	const fehlt = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED }).filter((f) => !f.startsWith('Secure Context'));
+	if (fehlt.length) { fehler(fehlt.join(', ')); return; }
+	GODOT_CONFIG.onPrintError = (...t) => { console.error(...t); melde('Godot: ' + t.join(' ')); };
+	(schluessel ? holePaket() : Promise.resolve()).then(() => new Engine(GODOT_CONFIG).startGame({
+		onProgress(da, alles) { if (da > 0 && alles > 0) { $('start_balken').max = alles; $('start_balken').value = da; } },
+	})).catch((e) => fehler(e && e.message || e));
+}());
+</script>
+</body>
+</html>

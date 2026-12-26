@@ -16,8 +16,11 @@ permissions:
 
 env:
   PAKET: godot_terrain_editor.zip
+  WEBPAKET: godot_terrain_editor_web.zip # Die Seite fuer das Tablet, das Addon laedt sie bei Bedarf nach.
   GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_linux.x86_64.zip
   GODOT_SHA256: df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893
+  VORLAGEN: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+  VORLAGEN_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
 
 jobs:
   bauen:
@@ -68,10 +71,22 @@ jobs:
           godot --headless --path . --script res://tools/release_bauen.gd
           test -s "release/$PAKET"
 
+      - name: Seite fuer das Tablet bauen
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vorlagen.tpz" "$VORLAGEN"
+          echo "$VORLAGEN_SHA256  $RUNNER_TEMP/vorlagen.tpz" | sha256sum --check
+          mkdir -p release/web_vorlage
+          unzip -q -j "$RUNNER_TEMP/vorlagen.tpz" templates/web_nothreads_release.zip -d release/web_vorlage
+          rm "$RUNNER_TEMP/vorlagen.tpz"
+          godot --headless --path . --script res://tools/web_bauen.gd
+          test -s "release/$WEBPAKET"
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: addon
-          path: release/${{ env.PAKET }}
+          path: |
+            release/${{ env.PAKET }}
+            release/${{ env.WEBPAKET }}
           if-no-files-found: error
 
   release:
@@ -96,4 +111,4 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           awk -v kopf="## ${TAG#v}" '$0 == kopf { an = 1; next } /^## / { an = 0 } an' CHANGELOG.md > notizen.md
-          gh release create "$TAG" "paket/$PAKET" --verify-tag --title "Goddot Terrain Editor ${TAG#v}" --notes-file notizen.md
+          gh release create "$TAG" "paket/$PAKET" "paket/$WEBPAKET" --verify-tag --title "Goddot Terrain Editor ${TAG#v}" --notes-file notizen.md

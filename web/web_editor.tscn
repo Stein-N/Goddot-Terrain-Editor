@@ -1,0 +1,45 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://web/web_editor.gd" id="1"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_welt.gd" id="2"]
+
+[sub_resource type="ProceduralSkyMaterial" id="himmel"]
+sky_top_color = Color(0.32, 0.55, 0.85, 1)
+sky_horizon_color = Color(0.74, 0.84, 0.92, 1)
+ground_bottom_color = Color(0.35, 0.4, 0.45, 1)
+ground_horizon_color = Color(0.74, 0.84, 0.92, 1)
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("himmel")
+
+[sub_resource type="Environment" id="umgebung"]
+background_mode = 2
+sky = SubResource("sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.78, 0.86, 1, 1)
+ambient_light_energy = 0.37
+tonemap_mode = 2
+
+[node name="WebEditor" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Sonne" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.81915206, 0.4262504, -0.38379753, 0, 0.66913056, 0.74314487, 0.57357645, -0.6087487, 0.54811966, 0, 0, 0)
+light_color = Color(1, 0.96, 0.88, 1)
+light_energy = 0.085
+shadow_enabled = true
+directional_shadow_max_distance = 140.0
+
+[node name="Umgebung" type="WorldEnvironment" parent="."]
+environment = SubResource("umgebung")
+
+[node name="Kamera" type="Camera3D" parent="."]
+fov = 55.0
+far = 1200.0
+
+[node name="TerrainWelt" type="Node3D" parent="."]
+script = ExtResource("2")
+monster_spawnen = false
+gebiete_musik = false
+parallax = false
+wasser_sperrt = false

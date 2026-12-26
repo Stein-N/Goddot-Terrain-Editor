@@ -7,6 +7,11 @@ const Leiste := preload("leiste.gd")
 const Pinselform := preload("terrain_pinselform.gd")
 const Bauplatz := preload("terrain_bauplatz.gd")
 const Linien := preload("terrain_linien.gd")
+const Achsen := preload("terrain_achsen.gd")
+const Tablet := preload("terrain_tablet.gd")
+const TabletDialog := preload("terrain_tablet_dialog.gd")
+const HUB_MAX := 30.0 ## So weit laesst sich ein Punkt hoechstens ueber oder unter den Boden ziehen.
+const RASTE := 0.5 ## Mit Strg springt ein Punkt an den Achsen in Schritten von so vielen Metern.
 const OHNE_PINSEL := [Pinsel.Werkzeug.AUSWAHL, Pinsel.Werkzeug.ANSCHLUSS, Pinsel.Werkzeug.LINIE]
 const LINIEN_FARBEN: Array[Color] = [Color(0.45, 0.8, 1.0), Color(1.0, 0.85, 0.55), Color(1.0, 0.55, 0.35)] ## Fluss, Strasse, Kante.
 const FARBE := Color(1.0, 0.95, 0.4)
@@ -15,6 +20,9 @@ const FARBE_GLATT := Color(0.45, 0.8, 1.0)
 
 var _leiste: Leiste
 var _bauplatz: Button ## In der Leiste ueber der 3D-Ansicht, sichtbar, sobald ein Gebaeude markiert ist.
+var _tablet: Tablet ## Schickt Karten an den Web-Editor auf dem Tablet und nimmt sie zurueck.
+var _tablet_dialog: TabletDialog
+var _tablet_knopf: Button
 var _terrain: TerrainWelt
 var _pinsel := Pinsel.new()
 var _malt := false
@@ -32,7 +40,9 @@ var _linien := PackedInt32Array() ## Nummern aller Linien, die es auf der Karte 
 var _linie_nr := -1 ## Nummer der markierten Linie.
 var _punkt := -1 ## Nummer des markierten Punkts.
 var _entwurf := PackedVector2Array() ## Verlauf, waehrend ein Punkt gezogen wird.
-var _griff := {} ## Seit dem Druecken: { maus, versatz, neu }.
+var _entwurf_hub := PackedFloat32Array() ## Dazu, wie weit jeder Punkt ueber dem Boden liegt.
+var _griff := {} ## Seit dem Druecken: { maus, versatz, neu }, an einer Achse { maus, neu, achse, ort, beginn, weg }.
+var _achse_unter_maus := -1
 var _linie_unter_maus := -1
 var _kamera_lage := Transform3D()
 var _regelt := false
@@ -77,6 +87,7 @@ func _enter_tree() -> void:
 	_bauplatz.visible = false
 	_bauplatz.pressed.connect(_passe_boden_an)
 	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, _bauplatz)
+	_baue_tablet()
 	EditorInterface.get_selection().selection_changed.connect(_zeige_bauplatz)
 	scene_changed.connect(func(_szene: Node) -> void: _zeige_bauplatz())
 	scene_saved.connect(func(_datei: String) -> void: _raeume_zonen_auf())
@@ -92,6 +103,11 @@ func _exit_tree() -> void:
 	EditorInterface.get_selection().selection_changed.disconnect(_zeige_bauplatz)
 	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, _bauplatz)
 	_bauplatz.queue_free()
+	_tablet.zustand_geaendert.disconnect(_zeige_tablet_knopf)
+	_tablet.beende()
+	remove_control_from_container(CONTAINER_SPATIAL_EDITOR_MENU, _tablet_knopf)
+	_tablet_knopf.queue_free()
+	_tablet_dialog.queue_free()
 
 
 func _handles(object: Object) -> bool:
@@ -113,6 +129,7 @@ func _edit(object: Object) -> void:
 
 func _make_visible(sichtbar: bool) -> void:
 	_leiste.visible = sichtbar
+	_zeige_tablet_knopf()
 	if sichtbar and is_instance_valid(_terrain):
 		_terrain.zeige_hoehenlinien(_leiste.hoehenlinien)
 		_zeige_zonen()
@@ -151,6 +168,7 @@ func _werkzeug_gewechselt() -> void:
 	_zeige_pinsel()
 	_linie_nr = -1
 	_griff = {}
+	_achse_unter_maus = -1
 	_entwurf.clear()
 	_lies_linien()
 	if is_instance_valid(_terrain):
@@ -871,21 +889,11 @@ func _zeige_linie_in_leiste() -> void:
 
 func _bearbeite_linien(kamera: Camera3D, event: InputEvent) -> int:
 	var taste := event as InputEventKey
-	if taste and taste.pressed and _linie_nr >= 0:
-		if taste.keycode in [KEY_DELETE, KEY_BACKSPACE]:
-			var punkte := _terrain.daten.linien[_linie_nr].punkte.duplicate()
-			if _punkt >= 0 and punkte.size() > 2:
-				punkte.remove_at(_punkt)
-				_punkt = -1
-				_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}))
-			elif _punkt < 0:
-				_setze_linie(null)
-			else:
-				_leiste._melde("Zwei Punkte braucht eine Linie. Zum Löschen der ganzen Linie erst Esc, dann neu anklicken und Entf.")
-			return AFTER_GUI_INPUT_STOP
-		if taste.keycode == KEY_ESCAPE:
-			_waehle_linie(-1, -1)
-			return AFTER_GUI_INPUT_STOP
+	if taste and _nimm_entf(taste):
+		return AFTER_GUI_INPUT_STOP
+	if taste and taste.pressed and _linie_nr >= 0 and taste.keycode == KEY_ESCAPE:
+		_waehle_linie(-1, -1)
+		return AFTER_GUI_INPUT_STOP
 	var maus := event as InputEventMouse
 	if maus == null:
 		return AFTER_GUI_INPUT_PASS
@@ -898,13 +906,54 @@ func _bearbeite_linien(kamera: Camera3D, event: InputEvent) -> int:
 		return AFTER_GUI_INPUT_STOP
 	if event is InputEventMouseMotion:
 		if _griff:
-			_ziehe_punkt(kamera, maus.position)
+			_ziehe_punkt(kamera, maus.position, maus.ctrl_pressed)
 			return AFTER_GUI_INPUT_STOP
-		var unter: int = _linie_bei(kamera, maus.position)[0]
-		if unter != _linie_unter_maus:
+		var achse := _achse_bei(kamera, maus.position)
+		var unter: int = _linie_bei(kamera, maus.position)[0] if achse < 0 else -1
+		if unter != _linie_unter_maus or achse != _achse_unter_maus:
 			_linie_unter_maus = unter
+			_achse_unter_maus = achse
 			update_overlays()
 	return AFTER_GUI_INPUT_PASS
+
+
+## Nach einem Klick in die Leiste geht Entf nicht an die 3D-Ansicht. Auch dann gehoert es der Linie.
+func _shortcut_input(event: InputEvent) -> void:
+	var taste := event as InputEventKey
+	if taste == null or not _bearbeitet_linien() or not _leiste.is_visible_in_tree():
+		return
+	var fokus := get_viewport().gui_get_focus_owner()
+	if fokus == null or fokus == _leiste or _leiste.is_ancestor_of(fokus):
+		_nimm_entf(taste)
+
+
+## Entf loescht den markierten Punkt oder die Linie. Danach gilt die Taste als verbraucht: Sonst faende sie der Szenenbaum
+## und fragte, ob das ganze Terrain weg soll. Darum auch, wenn nichts markiert ist oder die Taste gehalten wird.
+func _nimm_entf(taste: InputEventKey) -> bool:
+	if not taste.pressed or not taste.keycode in [KEY_DELETE, KEY_BACKSPACE]:
+		return false
+	get_viewport().set_input_as_handled()
+	if taste.echo:
+		return true
+	if _linie_nr < 0:
+		_leiste._melde("Klicke erst eine Linie an, dann löscht Entf sie. Das ganze Terrain löschst du im Szenenbaum.")
+		return true
+	var punkte := _terrain.daten.linien[_linie_nr].punkte.duplicate()
+	var hub := _hub_je_punkt()
+	if _punkt >= 0 and punkte.size() > 2:
+		punkte.remove_at(_punkt)
+		hub.remove_at(_punkt)
+		_punkt = -1
+		_griff = {}
+		_entwurf.clear()
+		_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}, hub))
+	elif _punkt < 0:
+		_griff = {}
+		_entwurf.clear()
+		_setze_linie(null)
+	else:
+		_leiste._melde("Zwei Punkte braucht eine Linie. Zum Löschen der ganzen Linie erst Esc, dann neu anklicken und Entf.")
+	return true
 
 
 func _greife(kamera: Camera3D, maus: Vector2) -> void:
@@ -918,6 +967,14 @@ func _greife(kamera: Camera3D, maus: Vector2) -> void:
 			if ort.distance_to(maus) < naechste:
 				naechste = ort.distance_to(maus)
 				gewaehlt = i
+		var achse := _achse_bei(kamera, maus)
+		if achse >= 0 and (gewaehlt < 0 or gewaehlt == _punkt):
+			var ort := _punkt_im_raum(_punkt)
+			var beginn := Achsen.weg(kamera, _terrain.global_transform, ort, achse, maus)
+			if not is_nan(beginn):
+				_griff = { maus = maus, neu = -1, achse = achse, ort = ort, beginn = beginn, weg = 0.0 }
+				update_overlays()
+				return
 		if gewaehlt >= 0:
 			_punkt = gewaehlt
 			_griff = { maus = maus, versatz = punkte[gewaehlt] - _boden_unter(kamera, maus), neu = -1 }
@@ -942,14 +999,20 @@ func _waehle_linie(nr: int, punkt: int) -> void:
 	update_overlays()
 
 
-func _ziehe_punkt(kamera: Camera3D, maus: Vector2) -> void:
+func _ziehe_punkt(kamera: Camera3D, maus: Vector2, rasten := false) -> void:
 	if _entwurf.is_empty():
 		if maus.distance_to(_griff.maus) < 5.0:
 			return # Nur ein Klick, kein Ziehen.
 		_entwurf = _terrain.daten.linien[_linie_nr].punkte.duplicate()
+		_entwurf_hub = _hub_je_punkt()
 		if _griff.neu >= 0:
-			_entwurf.insert(_griff.neu, Vector2.ZERO)
 			_punkt = _griff.neu
+			# Er setzt auf halber Hoehe zwischen seinen Nachbarn an.
+			_entwurf_hub.insert(_punkt, (_entwurf_hub[_punkt - 1] + _entwurf_hub[_punkt]) * 0.5)
+			_entwurf.insert(_punkt, Vector2.ZERO)
+	if _griff.has("achse"):
+		_ziehe_an_achse(kamera, maus, rasten)
+		return
 	var ort := _boden_unter(kamera, maus)
 	if ort != Vector2.INF:
 		var halb := _terrain.daten.groesse * 0.5
@@ -957,13 +1020,72 @@ func _ziehe_punkt(kamera: Camera3D, maus: Vector2) -> void:
 	update_overlays()
 
 
+func _ziehe_an_achse(kamera: Camera3D, maus: Vector2, rasten: bool) -> void:
+	var weg := Achsen.weg(kamera, _terrain.global_transform, _griff.ort, _griff.achse, maus)
+	if is_nan(weg):
+		return
+	weg -= _griff.beginn
+	if rasten:
+		weg = snappedf(weg, RASTE)
+	var l := _terrain.daten.linien[_linie_nr]
+	var halb := _terrain.daten.groesse * 0.5
+	var neu := l.punkte[_punkt]
+	match _griff.achse:
+		0:
+			neu.x = clampf(neu.x + weg, -halb, halb)
+			weg = neu.x - l.punkte[_punkt].x
+		1:
+			_entwurf_hub[_punkt] = clampf(l.hub_von(_punkt) + weg, -HUB_MAX, HUB_MAX)
+			weg = _entwurf_hub[_punkt] - l.hub_von(_punkt)
+		2:
+			neu.y = clampf(neu.y + weg, -halb, halb)
+			weg = neu.y - l.punkte[_punkt].y
+	_entwurf[_punkt] = neu
+	_griff.weg = weg
+	update_overlays()
+
+
 func _lege_ab() -> void:
+	var hoeher: bool = _griff.get("achse", -1) == 1
 	_griff = {}
 	if _entwurf.is_empty():
 		return
 	var punkte := _entwurf.duplicate()
+	var hub := _entwurf_hub.duplicate()
 	_entwurf.clear()
-	_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}))
+	_setze_linie(Linien.geaendert(_terrain.daten.linien[_linie_nr], punkte, {}, hub))
+	if hoeher and _punkt >= 0 and absf(_terrain.daten.linien[_linie_nr].hub_von(_punkt) - hub[_punkt]) > 0.05:
+		_leiste._melde("In einem See oder anderen Fluss gibt dessen Wasser die Höhe vor. Daneben lässt sich der Punkt frei bewegen.")
+
+
+## Hub aller Punkte der markierten Linie, auch wenn noch keiner verschoben wurde.
+func _hub_je_punkt() -> PackedFloat32Array:
+	var l := _terrain.daten.linien[_linie_nr]
+	var aus := PackedFloat32Array()
+	for i in l.punkte.size():
+		aus.append(l.hub_von(i))
+	return aus
+
+
+## So liegt ein Punkt der markierten Linie gerade, waehrend des Ziehens samt der neuen Hoehe.
+func _punkt_im_raum(i: int) -> Vector3:
+	var ort := _entwurf[i] if _entwurf else _terrain.daten.linien[_linie_nr].punkte[i]
+	return Vector3(ort.x, _oberflaeche(ort) + (_entwurf_hub[i] - _terrain.daten.linien[_linie_nr].hub_von(i) if _zieht_hoehe() else 0.0), ort.y)
+
+
+func _zieht_hoehe() -> bool:
+	return not _entwurf.is_empty() and _griff.get("achse", -1) == 1
+
+
+## Achse des markierten Punkts unter der Maus oder -1.
+func _achse_bei(kamera: Camera3D, maus: Vector2) -> int:
+	if _linie_nr < 0 or _punkt < 0:
+		return -1
+	var skala := EditorInterface.get_editor_scale()
+	var ort := _punkt_im_raum(_punkt)
+	if kamera.is_position_behind(_terrain.to_global(ort)):
+		return -1
+	return Achsen.treffer(kamera.unproject_position(_terrain.to_global(ort)), Achsen.spitzen(kamera, _terrain.global_transform, ort, _terrain.daten.linien[_linie_nr].hat_hoehe(), skala), maus, skala)
 
 
 func _stelle_linie_ein(einstellungen: Dictionary) -> void:
@@ -1011,8 +1133,13 @@ func _boden_unter(kamera: Camera3D, maus: Vector2) -> Vector2:
 	return Vector2(treffer.x, treffer.z)
 
 
-func _auf_schirm(kamera: Camera3D, ort: Vector2) -> Vector2:
-	var welt := _terrain.to_global(Vector3(ort.x, maxf(_terrain.daten.hoehe_bei(ort), _terrain.daten.wasser_bei(ort)) + 0.05, ort.y))
+## Hoehe von Boden oder Wasser, knapp darueber.
+func _oberflaeche(ort: Vector2) -> float:
+	return maxf(_terrain.daten.hoehe_bei(ort), _terrain.daten.wasser_bei(ort)) + 0.05
+
+
+func _auf_schirm(kamera: Camera3D, ort: Vector2, hoeher := 0.0) -> Vector2:
+	var welt := _terrain.to_global(Vector3(ort.x, _oberflaeche(ort) + hoeher, ort.y))
 	return Vector2.INF if kamera.is_position_behind(welt) else kamera.unproject_position(welt)
 
 
@@ -1075,16 +1202,54 @@ func _forward_3d_draw_over_viewport(flaeche: Control) -> void:
 		return
 	var l := _terrain.daten.linien[_linie_nr]
 	var punkte := _entwurf if _entwurf else l.punkte
-	var pfad := TerrainLinie.kurve(_entwurf) if _entwurf else l.verlauf()
+	var pfad := TerrainLinie.kurve(_entwurf) if _entwurf and _entwurf != l.punkte else l.verlauf()
 	if l.art != TerrainLinie.Art.KANTE:
 		for seite: float in [-1.0, 1.0]:
 			_male_verlauf(flaeche, kamera, Pinsel._versetze(pfad, l.radius() * seite), Color(LINIEN_FARBEN[l.art], 0.6), 1.5 * skala)
-	_male_verlauf(flaeche, kamera, pfad, Color.WHITE, 3.5 * skala)
+	if _zieht_hoehe():
+		_male_verlauf(flaeche, kamera, pfad, Color(1, 1, 1, 0.35), 2.0 * skala)
+		_male_gehoben(flaeche, kamera, pfad, l, skala)
+	else:
+		_male_verlauf(flaeche, kamera, pfad, Color.WHITE, 3.5 * skala)
+	if _punkt >= 0:
+		_male_achsen(flaeche, kamera, l, skala)
 	for i in punkte.size():
-		var ort := _auf_schirm(kamera, punkte[i])
+		var ort := _auf_schirm(kamera, punkte[i], _punkt_im_raum(i).y - _oberflaeche(punkte[i]))
 		if ort != Vector2.INF:
 			flaeche.draw_circle(ort, 8.0 * skala, Color(0.1, 0.1, 0.1, 0.8))
 			flaeche.draw_circle(ort, 6.0 * skala, Color(1.0, 0.82, 0.3) if i == _punkt else LINIEN_FARBEN[l.art])
+
+
+## Wohin die Linie kommt, wenn man einen Punkt gerade hebt oder senkt.
+func _male_gehoben(flaeche: Control, kamera: Camera3D, pfad: PackedVector2Array, l: TerrainLinie, skala: float) -> void:
+	var fein := Pinsel._mit_ende(Pinsel.verteile(pfad, 0.75), pfad[-1])
+	var hoeher := TerrainLinie.hub_entlang(fein, _entwurf, _entwurf_hub)
+	var bisher := TerrainLinie.hub_entlang(fein, _entwurf, l.hub)
+	var davor := Vector2.INF
+	for i in fein.size():
+		var hier := _auf_schirm(kamera, fein[i], (hoeher[i] if hoeher else 0.0) - (bisher[i] if bisher else 0.0))
+		if davor != Vector2.INF and hier != Vector2.INF:
+			flaeche.draw_line(davor, hier, Color.WHITE, 3.5 * skala, true)
+		davor = hier
+
+
+func _male_achsen(flaeche: Control, kamera: Camera3D, l: TerrainLinie, skala: float) -> void:
+	var ort := _punkt_im_raum(_punkt)
+	var welt := _terrain.to_global(ort)
+	if kamera.is_position_behind(welt):
+		return
+	var mitte := kamera.unproject_position(welt)
+	var aktiv: int = _griff.get("achse", _achse_unter_maus if _griff.is_empty() else -1)
+	Achsen.zeichne(flaeche, mitte, Achsen.spitzen(kamera, _terrain.global_transform, ort, l.hat_hoehe(), skala), aktiv, skala)
+	if not _entwurf or not _griff.has("achse"):
+		return
+	var wert: float = [ort.x, ort.y - 0.05, ort.z][_griff.achse]
+	var text := "%s %.2f m  (%+.2f)" % [Achsen.NAMEN[_griff.achse], wert, _griff.weg]
+	var schrift := flaeche.get_theme_default_font()
+	# Unter den Achsen, damit kein Pfeil durch die Zahl geht.
+	var platz := mitte + Vector2(-schrift.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * skala)).x * 0.5, (Achsen.LAENGE + 35.0) * skala)
+	flaeche.draw_string_outline(schrift, platz, text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * skala), int(5 * skala), Color(0, 0, 0, 0.75))
+	flaeche.draw_string(schrift, platz, text, HORIZONTAL_ALIGNMENT_LEFT, -1, int(15 * skala), Color.WHITE)
 
 
 func _male_verlauf(flaeche: Control, kamera: Camera3D, pfad: PackedVector2Array, farbe: Color, breite: float) -> void:
@@ -1146,6 +1311,108 @@ func _passe_boden_an() -> void:
 #endregion
 
 #region Karte
+
+#region Tablet
+
+func _baue_tablet() -> void:
+	_tablet = Tablet.new()
+	_tablet.uebernimm = _uebernimm_vom_tablet
+	_tablet.frage = _frage_wegen_tablet
+	_tablet.eigene_formen = func() -> Dictionary: return _leiste.eigene_formen()
+	_tablet.ist_offen = _ist_offen
+	add_child(_tablet)
+	_tablet_dialog = TabletDialog.new(_tablet)
+	EditorInterface.get_base_control().add_child(_tablet_dialog)
+	_tablet_knopf = Button.new()
+	_tablet_knopf.icon = _leiste._symbol("tablet")
+	_tablet_knopf.add_theme_constant_override(&"icon_max_width", int(16 * EditorInterface.get_editor_scale()))
+	_tablet_knopf.theme_type_variation = &"FlatButton"
+	_tablet_knopf.pressed.connect(_starte_tablet)
+	add_control_to_container(CONTAINER_SPATIAL_EDITOR_MENU, _tablet_knopf)
+	_tablet.zustand_geaendert.connect(_zeige_tablet_knopf)
+	_zeige_tablet_knopf()
+
+
+## Aendern laesst sich nur die Szene, die gerade offen ist. Ein angefangener Strich wird vorher fertig.
+func _ist_offen(t: TerrainWelt) -> bool:
+	if _malt:
+		_beende_strich()
+	var szene := EditorInterface.get_edited_scene_root()
+	return szene != null and t.is_inside_tree() and (szene == t or szene.is_ancestor_of(t))
+
+
+## Laeuft der Server, bleibt der Knopf immer sichtbar, sonst nur bei markiertem Terrain.
+func _zeige_tablet_knopf() -> void:
+	var an := _tablet.server.laeuft()
+	_tablet_knopf.visible = an or _leiste.visible
+	_tablet_knopf.text = "Tablet: an" if an else "Auf dem Tablet bearbeiten"
+	_tablet_knopf.tooltip_text = "Der Server für das Tablet läuft. Klicke, um den QR-Code zu sehen, die markierte Karte freizugeben oder den Server zu beenden." if an \
+			else "Startet auf diesem Computer einen kleinen Server und zeigt einen QR-Code. Damit öffnet sich diese Karte im Browser des Tablets.\nDie Änderungen kommen von dort zurück und lassen sich mit Strg + Z rückgängig machen."
+
+
+func _starte_tablet() -> void:
+	var t := _terrain if is_instance_valid(_terrain) and _terrain.daten else _tablet.geteilt()
+	if t and (not _tablet.server.laeuft() or t != _tablet.geteilt()):
+		if Tablet.kennung(t).begins_with("|"):
+			_leiste._melde("Speichere die Szene zuerst, damit die Karte vom Tablet wieder hierher findet.", true)
+			return
+		_tablet_knopf.disabled = true
+		var seite: Dictionary = await _leiste.lade_webseite()
+		_tablet_knopf.disabled = false
+		if not is_instance_valid(t):
+			return
+		var fehler: String = seite.fehler if seite.fehler else _tablet.teile(t, seite.pfad, _tablet_schluessel())
+		if fehler:
+			_leiste._melde(fehler, true)
+			return
+	if _tablet.server.laeuft():
+		_tablet_dialog.oeffne()
+	else:
+		_leiste._melde("Markiere zuerst die TerrainWelt, die auf das Tablet soll.")
+
+
+## Bleibt je Projekt gleich, damit eine offene Seite auch nach einem Neustart von Godot noch senden kann.
+func _tablet_schluessel() -> String:
+	const DATEI := "res://.godot/terrain_editor_tablet.txt" # .godot gehoert nur zu diesem Rechner und landet nicht im Git.
+	var da := FileAccess.get_file_as_string(DATEI) if FileAccess.file_exists(DATEI) else ""
+	if da.length() != 18 or not da.is_valid_hex_number():
+		da = Tablet.Server.neuer_schluessel()
+		var datei := FileAccess.open(DATEI, FileAccess.WRITE)
+		if datei:
+			datei.store_string(da)
+	return da
+
+
+func _uebernimm_vom_tablet(t: TerrainWelt, vorher: Dictionary, nachher: Dictionary) -> void:
+	var u := get_undo_redo()
+	u.create_action("Terrain: Änderungen vom Tablet", UndoRedo.MERGE_DISABLE, t)
+	u.add_do_method(t, &"wende_an", nachher)
+	u.add_undo_method(t, &"wende_an", vorher)
+	if t == _terrain:
+		u.add_do_method(_leiste, &"zeige_terrain", t)
+		u.add_undo_method(_leiste, &"zeige_terrain", t)
+	u.commit_action()
+
+
+func _frage_wegen_tablet(text: String, danach: Callable) -> void:
+	var d := ConfirmationDialog.new()
+	d.title = "Änderungen vom Tablet"
+	d.dialog_text = text
+	d.dialog_autowrap = true
+	d.get_label().custom_minimum_size.x = 420 * EditorInterface.get_editor_scale()
+	d.ok_button_text = "Übernehmen"
+	d.cancel_button_text = "Ablehnen"
+	d.confirmed.connect(func() -> void:
+		danach.call(true)
+		d.queue_free())
+	d.canceled.connect(func() -> void:
+		danach.call(false)
+		d.queue_free())
+	_tablet_dialog.hide() # Zwei Fenster dieser Art vertragen sich nicht.
+	EditorInterface.popup_dialog_centered(d)
+
+#endregion
+
 
 func _aendere_kartengroesse(meter: int) -> void:
 	if not is_instance_valid(_terrain) or meter == _terrain.daten.groesse:

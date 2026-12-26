@@ -158,6 +158,7 @@ var _hang_benutzt := PackedByteArray() ## Gemalte Werte aus daten.hang_art, die 
 var _kacheln: Array[MeshInstance3D] = [] ## Je Block erst das feine, dann das grobe Gitter.
 var _gras: Array[MultiMeshInstance3D] = []
 var _objekte: Array[Node3D] = []
+var _gesetzt := {} ## Block -> was in _objekte steht. Bleibt es gleich, bleibt auch der Node.
 var _wasser: Array[MeshInstance3D] = []
 var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
 var _kanten_sperre: StaticBody3D
@@ -171,6 +172,7 @@ var _sicht: Sicht ## Nur im Spiel.
 var _verdecker: Verdecker ## Nur im Spiel und nur mit huegel_verdecken.
 var _textur_toenung: ImageTexture
 var merke_treffbar := Engine.is_editor_hint() ## Nur zum Bekleben noetig, im Spiel nicht.
+var nur_zeichnen := false ## Fuer den Editor auf dem Tablet: ohne Kollision, Laufsperren und Decals, die dort niemand braucht.
 var _treffbar := {} ## Block -> gesetzte Objekte mit ihrer Lage, damit der Aufkleber-Pinsel sie findet.
 var _textur_zonen: ImageTexture
 var _gebiet_gewaehlt: TerrainGebiet ## Liegt im Editor ueber allen anderen.
@@ -322,16 +324,26 @@ static func _stroemung_am_fall(f: Dictionary, p: Vector2, spiegel: float, v: Vec
 	var halb: float = f.a.distance_to(f.b) * 0.5
 	var quer := ab.dot(Vector2(vorn.y, -vorn.x))
 	var weg := ab.dot(vorn)
-	if absf(spiegel - f.oben) < STUFE and weg < 1.0 and weg > -FALL_VORLAUF:
+	if weg > -FALL_VORLAUF and _vor_kante(f, weg, spiegel):
 		var d := maxf(-weg, 0.0)
 		var naehe := (1.0 - smoothstep(0.5, FALL_VORLAUF, d)) * (1.0 - smoothstep(halb, halb + 1.0, absf(quer)))
 		return v.lerp(vorn * lerpf(FALL_TEMPO, 0.7, d / FALL_VORLAUF), naehe)
-	if absf(spiegel - f.unten) < STUFE and weg > -1.0 and weg < FALL_AUSLAUF + f.weit:
+	if weg < FALL_AUSLAUF + f.weit and _im_becken(f, weg, spiegel):
 		var rest := Vector2(quer - clampf(quer, -halb, halb), maxf(weg - f.weit, 0.0))
 		var naehe := 1.0 - smoothstep(0.0, FALL_AUSLAUF, rest.length())
 		var weiter := (vorn * (rest.y + 0.3) + Vector2(vorn.y, -vorn.x) * rest.x).normalized()
 		return v.lerp(weiter * 1.6, naehe)
 	return v
+
+
+## Gehoert Wasser auf dieser Hoehe zum Fluss vor der Kante? Der darf dorthin steil abfallen, "weg" zaehlt nach vorn.
+static func _vor_kante(f: Dictionary, weg: float, spiegel: float) -> bool:
+	return weg < 1.0 and spiegel > f.oben - STUFE and spiegel < f.oben + STUFE + maxf(-weg, 0.0) * 0.5
+
+
+## Und gehoert es zum Becken am Fuss? Auch von dort kann es steil weitergehen.
+static func _im_becken(f: Dictionary, weg: float, spiegel: float) -> bool:
+	return weg > -1.0 and spiegel < f.unten + STUFE and spiegel > f.unten - STUFE - maxf(weg, 0.0) * 0.5
 
 
 ## Setzt eine Ringwelle auf das Wasser, z. B. fuer einen Angelhaken oder einen Steinwurf. "staerke" von 0 bis 1,5.
@@ -736,7 +748,8 @@ func _aktualisiere_aussehen() -> void:
 	_material.set_shader_parameter(&"quellen", quellen)
 	_material.shader = _hole_shader(PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())], _textur_hang != null)
 	_material.set_shader_parameter(&"farben", farben)
-	_material.set_shader_parameter(&"texturen", texturen.slice(0, EINZELN))
+	if not _stapelt():
+		_material.set_shader_parameter(&"texturen", texturen.slice(0, EINZELN))
 	_material.set_shader_parameter(&"mit_textur", mit_textur)
 	_material.set_shader_parameter(&"textur_groessen", groessen)
 	_material.set_shader_parameter(&"mit_randstein", randsteine)
@@ -934,6 +947,7 @@ func _baue_alle_objekte() -> void:
 	_vorlagen.clear()
 	_biegbar.clear()
 	_gebogen.clear()
+	_gesetzt.clear()
 	_baue_objekte(range(_objekte.size()))
 
 
@@ -946,6 +960,7 @@ func _raeume_auf() -> void:
 	_kacheln.clear()
 	_gras.clear()
 	_objekte.clear()
+	_gesetzt.clear()
 	_wasser.clear()
 	_spawner = null
 	_foliage = null
@@ -1046,19 +1061,8 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 	if ebenen & e.GEBIETE and _gebiet_oben >= 0:
 		zeige_gebiete(_gebiet_gewaehlt)
 	if ebenen & e.HOEHE:
-		var form := _form.shape as HeightMapShape3D
-		var n := daten.punkte()
-		var hoehen := daten.hoehen.duplicate()
-		for i in hoehen.size():
-			hoehen[i] /= ZELLE
-		if form.map_width != n:
-			form = HeightMapShape3D.new()
-			form.map_width = n
-			form.map_depth = n
-			form.map_data = hoehen
-			_form.shape = form
-		else:
-			form.map_data = hoehen
+		if not nur_zeichnen:
+			_stelle_boden_fest()
 		for i in _bloecke_in(bereich):
 			var start := Vector2i(_kachel_start(i) / ZELLE)
 			_setze_box(i, _hoehen_spanne(Rect2i(start, Vector2i.ONE * (roundi(raster_groesse / ZELLE) + 1))))
@@ -1073,21 +1077,46 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 		_foliage.aktualisiere(bereich)
 	if ebenen & (e.HOEHE | e.WASSER):
 		var bloecke := _bloecke_in(bereich)
+		var faelle_davor := _fall_liste
 		for i in _suche_faelle():
 			if i not in bloecke:
 				bloecke.append(i)
 		for i in bloecke:
 			_baue_wasser(i)
-		_baue_faelle()
+		var ort := Rect2(Vector2(bereich.position) * ZELLE - Vector2.ONE * daten.groesse * 0.5, Vector2(bereich.size) * ZELLE)
+		if faelle_davor != _fall_liste or _fall_liste.any(func(f: Dictionary) -> bool: return ort.grow(_reichweite(f)).has_point(f.mitte)):
+			_baue_faelle()
 	if ebenen & (e.HOEHE | e.KANTEN):
 		_baue_kanten()
-	if ebenen & (e.HOEHE | e.WASSER | e.KANTEN) and not Engine.is_editor_hint():
+	if ebenen & (e.HOEHE | e.WASSER | e.KANTEN) and _braucht_kollision():
 		_baue_sperren()
 	if ebenen & e.OBJEKTE:
 		_baue_objekte(range(_objekte.size()))
 	elif ebenen & (e.HOEHE | e.WASSER):
 		_baue_objekte(_bloecke_in(bereich, 8)) # Objekte am Rand reichen in den Nachbarblock.
 	_sicht_neu()
+
+
+## Waende und die Kollision der Objekte gibt es nur im Spiel.
+func _braucht_kollision() -> bool:
+	return not Engine.is_editor_hint() and not nur_zeichnen
+
+
+## Gibt die Hoehen an die Kollision des Bodens weiter.
+func _stelle_boden_fest() -> void:
+	var form := _form.shape as HeightMapShape3D
+	var n := daten.punkte()
+	var hoehen := daten.hoehen.duplicate()
+	for i in hoehen.size():
+		hoehen[i] /= ZELLE
+	if form.map_width != n:
+		form = HeightMapShape3D.new()
+		form.map_width = n
+		form.map_depth = n
+		form.map_data = hoehen
+		_form.shape = form
+	else:
+		form.map_data = hoehen
 
 
 ## Blendet die Spawn-Zonen farbig ein. Nur fuer den Editor.
@@ -1216,7 +1245,7 @@ func _lade_toenung(n: int) -> void:
 
 
 ## Was der Shader zu jedem Wert in daten.hang_art wissen muss. Geladen wird nur, was die Karte braucht.
-## Boeden ab EINZELN liegen mit im selben Texturstapel, denn einzeln gebundene Texturen sind knapp.
+## Boeden ab EINZELN liegen mit im selben Texturstapel, denn einzeln gebundene Texturen sind knapp. Mit _stapelt() alle.
 func _stelle_haenge_ein(a: TerrainAussehen, boeden: Array) -> Array[Dictionary]:
 	var da := a.haenge()
 	var standard := a.hang_standard if a.hang_standard in da else 0
@@ -1249,7 +1278,7 @@ func _stelle_haenge_ein(a: TerrainAussehen, boeden: Array) -> Array[Dictionary]:
 		angaben.append(e)
 	var boden_lagen := PackedInt32Array()
 	for i in boeden.size():
-		var t: Texture2D = boeden[i] if i >= EINZELN else null
+		var t: Texture2D = boeden[i] if i >= EINZELN or _stapelt() else null
 		if t and not texturen.has(t):
 			texturen.append(t)
 		boden_lagen.append(texturen.find(t) if t else -1)
@@ -1261,13 +1290,19 @@ func _stelle_haenge_ein(a: TerrainAussehen, boeden: Array) -> Array[Dictionary]:
 	return angaben
 
 
+## Der Compatibility-Renderer laeuft auch dort, wo ein Shader nur 16 Texturen lesen darf, etwa im Browser und auf dem iPad.
+## Dann kommen alle Bodentexturen in einen Stapel, der nur einen dieser Plaetze braucht.
+static func _stapelt() -> bool:
+	return RenderingServer.get_current_rendering_method() == "gl_compatibility"
+
+
 ## Der Boden-Shader mit so vielen Plaetzen und nur dem, was die Karte braucht. Ungenutzte Plaetze kosten sonst spuerbar
 ## Zeit: Mit allen 24 dauert der Boden fast dreimal so lang wie mit 8.
 static func _hole_shader(plaetze: int, hangkarte: bool) -> Shader:
 	var schluessel := [plaetze, hangkarte]
 	if not _boden_shader.has(schluessel):
 		var s := Shader.new()
-		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte))
+		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte)).replace("#define STAPEL 0", "#define STAPEL %d" % int(_stapelt()))
 		_boden_shader[schluessel] = s
 	return _boden_shader[schluessel]
 
@@ -1847,9 +1882,12 @@ func _bis_zum_ufer(von: Vector2, seite: Vector2, spiegel: float, weite: float) -
 	return minf(d, weite)
 
 
+func _reichweite(f: Dictionary) -> float:
+	return f.a.distance_to(f.b) * 0.5 + maxf(FALL_VORLAUF, FALL_AUSLAUF + f.weit) + 1.0
+
+
 func _reicht_bis(f: Dictionary, block: int) -> bool:
-	var weite: float = f.a.distance_to(f.b) * 0.5 + maxf(FALL_VORLAUF, FALL_AUSLAUF + f.weit) + 1.0
-	return Rect2(_kachel_start(block) - Vector2.ONE * daten.groesse * 0.5, Vector2.ONE * raster_groesse).grow(weite).has_point(f.mitte)
+	return Rect2(_kachel_start(block) - Vector2.ONE * daten.groesse * 0.5, Vector2.ONE * raster_groesse).grow(_reichweite(f)).has_point(f.mitte)
 
 
 func _faelle_bei(block: int) -> Array[Dictionary]:
@@ -1876,13 +1914,13 @@ static func _fuege_stroemung_an(davor: PackedFloat32Array, danach: PackedFloat32
 		var ab: Vector2 = ort - f.mitte
 		var quer := ab.dot(laengs)
 		var weg := ab.dot(vorn)
-		if absf(punkt.y - f.oben) < STUFE and weg < 1.0:
+		if _vor_kante(f, weg, punkt.y):
 			var d := maxf(-weg, 0.0)
 			var seite := 1.0 - smoothstep(halb + 0.5, halb + 3.0, absf(quer))
 			var naehe := (1.0 - smoothstep(FALL_VORLAUF * 0.25, FALL_VORLAUF, d)) * seite
 			if naehe > v[2] or v[1] == 0.0:
 				v = PackedFloat32Array([quer + f.mitte.x, _zeit_davor(d), naehe, (1.0 - smoothstep(0.0, 3.0, d)) * 0.45 * seite])
-		elif absf(punkt.y - f.unten) < STUFE and weg > -1.0:
+		elif _im_becken(f, weg, punkt.y):
 			# Vom Aufprall laeuft das Wasser nach vorn und um die Enden herum nach aussen weg.
 			var rest := Vector2(quer - clampf(quer, -halb, halb), maxf(weg - f.weit, 0.0))
 			var d := rest.length()
@@ -1909,7 +1947,7 @@ func _spiegel_vor_kante(f: Dictionary, quer: float, x: float) -> float:
 		var w := [daten.wasser[i], daten.wasser[i + 1], daten.wasser[i + n], daten.wasser[i + n + 1]]
 		var ersatz: float = w.max()
 		w = w.map(func(y: float) -> float: return y if y > KEIN_WASSER else ersatz)
-		if w.any(func(y: float) -> bool: return absf(y - f.oben) >= STUFE):
+		if _ist_stufe(w[0], w[1], w[2], w[3]) or w.any(func(y: float) -> bool: return not _vor_kante(f, x, y)):
 			continue
 		var t := ort - Vector2(ecke)
 		if t.x + t.y <= 1.0:
@@ -2077,7 +2115,7 @@ func _setze_brocken() -> void:
 		for mesh in Felsen.formen():
 			formen.append([[mesh, Transform3D.IDENTITY]])
 	var gruppen := {} # Block und Form -> Brocken
-	if not Engine.is_editor_hint():
+	if _braucht_kollision():
 		_fels_koerper = _neuer_koerper()
 	for f in _fall_liste:
 		for b in Felsen.verteile(f, felsen_groesse, felsen_zufall):
@@ -2504,10 +2542,6 @@ func _baue_objekte(bloecke: Variant) -> void:
 	for i: int in bloecke:
 		gemeint[i] = {}
 		boegen[i] = {}
-		if _objekte[i]:
-			remove_child(_objekte[i])
-			_objekte[i].queue_free()
-			_objekte[i] = null
 	var halb := daten.groesse * 0.5
 	var letzte := _bloecke() - 1
 	for nr in daten.typen.size():
@@ -2536,6 +2570,16 @@ func _baue_objekte(bloecke: Variant) -> void:
 				var mitte := ort + weg * (k - (teile - 1) * 0.5)
 				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile))
 	for block: int in gemeint:
+		var gesetzt := [gemeint[block], {}]
+		for vorlage: Vorlage in boegen[block]:
+			gesetzt[1][vorlage] = boegen[block][vorlage].map(func(b: Dictionary) -> Array: return [b.entlang_x, b.von, b.bis, b.lage] + (b.glied as Kette.Glied).werte())
+		if _gesetzt.get(block) == gesetzt:
+			continue
+		_gesetzt[block] = gesetzt
+		if _objekte[block]:
+			remove_child(_objekte[block])
+			_objekte[block].queue_free()
+			_objekte[block] = null
 		_treffbar.erase(block)
 		if gemeint[block] or boegen[block]:
 			if merke_treffbar:
@@ -2649,7 +2693,7 @@ func _baue_objekt_block(gruppen: Dictionary, boegen := {}) -> Node3D:
 	var koerper: StaticBody3D
 	for vorlage: Vorlage in boegen:
 		_biege_glieder(block, vorlage, boegen[vorlage])
-		if Engine.is_editor_hint():
+		if not _braucht_kollision():
 			continue
 		for f in vorlage.formen.size():
 			if koerper == null:
@@ -2676,8 +2720,8 @@ func _baue_objekt_block(gruppen: Dictionary, boegen := {}) -> Node3D:
 			block.add_child(anzeige)
 			if vorlage.stufen:
 				_fuege_stufen_an(anzeige, vorlage.stufen[m], vorlage.sichtweite, _kopiere_multimesh.bind(mm))
-		if Engine.is_editor_hint():
-			continue # Kollision der Objekte wird nur im Spiel gebraucht.
+		if not _braucht_kollision():
+			continue
 		for f in vorlage.formen.size():
 			if koerper == null:
 				koerper = _neuer_koerper()

@@ -17,6 +17,8 @@ func baue_neu() -> void:
 	for kind in get_children():
 		remove_child(kind)
 		kind.queue_free()
+	if terrain.nur_zeichnen:
+		return
 	var d := terrain.daten
 	for nr in d.aufkleber_typen.size():
 		var typ := d.aufkleber_typen[nr]
