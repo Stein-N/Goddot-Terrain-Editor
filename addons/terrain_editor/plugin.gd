@@ -8,6 +8,7 @@ const Pinselform := preload("terrain_pinselform.gd")
 const Bauplatz := preload("terrain_bauplatz.gd")
 const Linien := preload("terrain_linien.gd")
 const Achsen := preload("terrain_achsen.gd")
+const Grenzen := preload("terrain_grenzen.gd")
 const Tablet := preload("terrain_tablet.gd")
 const TabletDialog := preload("terrain_tablet_dialog.gd")
 const HUB_MAX := 30.0 ## So weit laesst sich ein Punkt hoechstens ueber oder unter den Boden ziehen.
@@ -78,6 +79,7 @@ func _enter_tree() -> void:
 	_leiste.linie_weg_gewuenscht.connect(func() -> void: _setze_linie(null))
 	get_undo_redo().version_changed.connect(_lies_linien)
 	_leiste.neue_karte_gewuenscht.connect(_lege_nachbar_an)
+	_leiste.grenzen_gewuenscht.connect(_gleiche_alle_an)
 	_bauplatz = Button.new()
 	_bauplatz.text = "Boden anpassen"
 	_bauplatz.icon = _leiste._symbol("bauplatz")
@@ -345,15 +347,51 @@ func _beende_strich() -> void:
 	_terrain.aktualisiere(_pinsel.bereich, _pinsel.ebenen)
 	if _pinsel.form and _pinsel.werkzeug != Pinsel.Werkzeug.GLAETTEN:
 		_leiste.wuerfle_drehung()
-	_merke_aktion("Terrain: " + Leiste.INFO[_pinsel.werkzeug][0], strich.vorher, strich.nachher)
+	_merke_aktion("Terrain: " + Leiste.INFO[_pinsel.werkzeug][0], strich.vorher, strich.nachher, _ziehe_nachbarn_nach(_pinsel.bereich))
 
 
-func _merke_aktion(name_: String, vorher: Dictionary, nachher: Dictionary) -> void:
+## "nachbarn" sind Karten, die sich mit veraendert haben, siehe _ziehe_nachbarn_nach().
+func _merke_aktion(name_: String, vorher: Dictionary, nachher: Dictionary, nachbarn: Array[Dictionary] = []) -> void:
 	var u := get_undo_redo()
 	u.create_action(name_, UndoRedo.MERGE_DISABLE, _terrain)
 	u.add_do_method(_terrain, &"wende_an", nachher)
 	u.add_undo_method(_terrain, &"wende_an", vorher)
+	_haenge_nachbarn_an(u, nachbarn)
 	u.commit_action(false)
+
+
+func _haenge_nachbarn_an(u: EditorUndoRedoManager, nachbarn: Array[Dictionary]) -> void:
+	for s in nachbarn:
+		u.add_do_method(s.terrain, &"wende_an", s.nachher)
+		u.add_undo_method(s.terrain, &"wende_an", s.vorher)
+
+
+## Passt nach einem Strich am Rand die Karten daneben an, wenn das in der Leiste gewuenscht ist.
+func _ziehe_nachbarn_nach(bereich: Rect2i) -> Array[Dictionary]:
+	if not _leiste.haelt_grenzen or not _terrain.is_inside_tree():
+		return []
+	return _gleiche_grenzen_an(_terrain, _leiste.uebergang, bereich)
+
+
+## Liefert je geaenderter Karte { terrain, vorher, nachher }. Mit "bereich" gibt "t" vor, und es geschieht nur etwas, wenn
+## er bis an eine Grenze reicht.
+func _gleiche_grenzen_an(t: TerrainWelt, uebergang: float, bereich := Rect2i()) -> Array[Dictionary]:
+	var welten := t.zusammenhang()
+	var aus: Array[Dictionary] = []
+	if welten.size() < 2:
+		return aus
+	var karten: Array[TerrainDaten] = []
+	var orte: Array[Vector3] = []
+	for w in welten:
+		karten.append(w.daten)
+		orte.append(w.global_position)
+	var grenzen := Grenzen.new(karten, orte)
+	if bereich.has_area() and not grenzen.am_rand(0, bereich):
+		return aus
+	for s in grenzen.gleiche_an(uebergang, PackedInt32Array([0]) if bereich.has_area() else PackedInt32Array()):
+		welten[s.karte].aktualisiere(s.bereich, s.ebenen)
+		aus.append({ terrain = welten[s.karte], vorher = s.vorher, nachher = s.nachher })
+	return aus
 
 #endregion
 
@@ -820,6 +858,20 @@ func _schliesse_an(seite: TerrainDaten.Seite, datei: String, uebergang: float) -
 	_merke_aktion("Terrain: Karte anschließen", vorher, nachher)
 
 
+func _gleiche_alle_an(uebergang: float) -> void:
+	if not is_instance_valid(_terrain):
+		return
+	var schritte := _gleiche_grenzen_an(_terrain, uebergang)
+	if schritte.is_empty():
+		_leiste._melde("Alle Grenzen passen schon zusammen.")
+		return
+	var u := get_undo_redo()
+	u.create_action("Terrain: Grenzen angleichen", UndoRedo.MERGE_DISABLE, _terrain)
+	_haenge_nachbarn_an(u, schritte)
+	u.commit_action(false)
+	_leiste._melde("%d Karten angeglichen." % schritte.size())
+
+
 ## Legt eine zweite Karte direkt daneben an. So waechst eine offene Welt Stueck fuer Stueck.
 func _lege_nachbar_an(seite: TerrainDaten.Seite, uebergang: float) -> void:
 	if not is_instance_valid(_terrain):
@@ -1113,6 +1165,7 @@ func _setze_linie(neu: TerrainLinie) -> void:
 	u.add_do_property(self, &"_linie_nr", e.stelle)
 	u.add_undo_method(_terrain, &"wende_an", e.vorher)
 	u.add_undo_property(self, &"_linie_nr", _linie_nr)
+	_haenge_nachbarn_an(u, _ziehe_nachbarn_nach(e.bereich))
 	_linie_nr = e.stelle
 	u.commit_action(false)
 	_lies_linien()
@@ -1347,7 +1400,7 @@ func _zeige_tablet_knopf() -> void:
 	_tablet_knopf.visible = an or _leiste.visible
 	_tablet_knopf.text = "Tablet: an" if an else "Auf dem Tablet bearbeiten"
 	_tablet_knopf.tooltip_text = "Der Server für das Tablet läuft. Klicke, um den QR-Code zu sehen, die markierte Karte freizugeben oder den Server zu beenden." if an \
-			else "Startet auf diesem Computer einen kleinen Server und zeigt einen QR-Code. Damit öffnet sich diese Karte im Browser des Tablets.\nDie Änderungen kommen von dort zurück und lassen sich mit Strg + Z rückgängig machen."
+			else "Startet auf diesem Computer einen kleinen Server und zeigt einen QR-Code. Damit öffnet sich diese Karte im Browser des Tablets, zusammen mit bis zu drei Nachbarkarten.\nDie Änderungen kommen von dort zurück und lassen sich mit Strg + Z rückgängig machen."
 
 
 func _starte_tablet() -> void:
@@ -1383,14 +1436,14 @@ func _tablet_schluessel() -> String:
 	return da
 
 
-func _uebernimm_vom_tablet(t: TerrainWelt, vorher: Dictionary, nachher: Dictionary) -> void:
+## Mehrere Karten zugleich sind ein einziger Schritt.
+func _uebernimm_vom_tablet(liste: Array[Dictionary]) -> void:
 	var u := get_undo_redo()
-	u.create_action("Terrain: Änderungen vom Tablet", UndoRedo.MERGE_DISABLE, t)
-	u.add_do_method(t, &"wende_an", nachher)
-	u.add_undo_method(t, &"wende_an", vorher)
-	if t == _terrain:
-		u.add_do_method(_leiste, &"zeige_terrain", t)
-		u.add_undo_method(_leiste, &"zeige_terrain", t)
+	u.create_action("Terrain: Änderungen vom Tablet", UndoRedo.MERGE_DISABLE, liste[0].terrain)
+	_haenge_nachbarn_an(u, liste)
+	if liste.any(func(e: Dictionary) -> bool: return e.terrain == _terrain):
+		u.add_do_method(_leiste, &"zeige_terrain", _terrain)
+		u.add_undo_method(_leiste, &"zeige_terrain", _terrain)
 	u.commit_action()
 
 

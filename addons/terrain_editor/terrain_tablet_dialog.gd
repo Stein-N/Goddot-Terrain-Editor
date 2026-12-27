@@ -78,4 +78,9 @@ func _zeige_adresse() -> void:
 func _zeige_stand() -> void:
 	var t := _tablet.geteilt()
 	_titel.text = "Freigegeben: %s" % Tablet.anzeigename(t) if t else ""
+	var dabei := _tablet.gruppe().size() - 1
+	if dabei > 0:
+		_titel.text += " und %s" % ("eine Nachbarkarte" if dabei == 1 else "%d Nachbarkarten" % dabei)
+	_titel.tooltip_text = "Auf das Tablet kommen bis zu %d zusammenhängende Karten, die markierte und die nächsten um sie herum." % Tablet.Paket.HOECHSTENS
+	_titel.mouse_filter = Control.MOUSE_FILTER_PASS
 	_stand.text = _tablet.letzte if _netze.item_count else "Dieser Computer ist mit keinem Netzwerk verbunden."

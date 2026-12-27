@@ -94,6 +94,8 @@ var nur_passend := true ## Streupinsel spart Wege, Wasser und Klippen aus.
 var zone: TerrainSpawnZone
 var gebiet: TerrainGebiet
 var auch_boden := false ## Radierer entfernt auch Boden und Strassen.
+## Laeuft eine Linie auf die Karte nebenan weiter, sagt das hier, wie es dort aussieht: Ort -> Vector2(Hoehe, Wasserspiegel).
+var umgebung: Callable
 
 var bereich := Rect2i() ## Alles, was dieser Strich veraendert hat.
 var ebenen := 0
@@ -253,6 +255,31 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 		_merke_belegte()
 
 
+## Fuer einen Strich ueber mehrere Karten: Es gilt die Hoehe, an der "erster" angesetzt hat. Danach kommt tupfe() oder linie().
+func folge(erster: RefCounted, hoeher := 0.0) -> void:
+	_ziel_hoehe = erster._ziel_hoehe + hoeher
+
+
+## Hoehe und Wasserspiegel an einem Ort, so wie sie vor dem Strich waren.
+func vorher_bei(ort: Vector2) -> Vector2:
+	var h := _d.hoehen
+	var w := _d.wasser
+	_d.hoehen = _alt_h
+	_d.wasser = _alt_w
+	var aus := Vector2(_d.hoehe_bei(ort), _d.wasser_bei(ort))
+	_d.hoehen = h
+	_d.wasser = w
+	return aus
+
+
+func _hoehe(ort: Vector2) -> float:
+	return umgebung.call(ort).x if umgebung.is_valid() and not _d.ist_auf_karte(ort) else _d.hoehe_bei(ort)
+
+
+func _spiegel(ort: Vector2) -> float:
+	return umgebung.call(ort).y if umgebung.is_valid() and not _d.ist_auf_karte(ort) else _d.wasser_bei(ort)
+
+
 ## Ein Pinselabdruck. "dt" ist die Dauer in Sekunden, liefert den veraenderten Bereich.
 func tupfe(ort: Vector2, dt := 0.033) -> Rect2i:
 	var rand := 0.0 if werkzeug in [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN, Werkzeug.EBNEN, Werkzeug.UFER] else 0.5
@@ -333,14 +360,14 @@ func strahl(start: Vector3, richtung: Vector3) -> Vector3:
 func linie(pfad: PackedVector2Array) -> Rect2i:
 	if pfad.is_empty():
 		return Rect2i()
-	_gezogen = pfad.duplicate()
+	_gezogen = _auf_karte(pfad)
 	var r := Rect2i()
 	match werkzeug:
 		Werkzeug.RAMPE:
 			if pfad.size() > 1:
 				var a := pfad[0]
 				var b := pfad[-1]
-				r = _hoehen_entlang(PackedVector2Array([a, b]), PackedFloat32Array([_d.hoehe_bei(a), _d.hoehe_bei(b)]), radius, 1.0)
+				r = _hoehen_entlang(PackedVector2Array([a, b]), PackedFloat32Array([_hoehe(a), _hoehe(b)]), radius, 1.0)
 		Werkzeug.STRASSE:
 			r = _strasse(pfad)
 		Werkzeug.REIHE:
@@ -351,6 +378,28 @@ func linie(pfad: PackedVector2Array) -> Rect2i:
 			r = _kante(pfad)
 	_merke(r)
 	return r
+
+
+## Das Stueck einer Linie, das auf dieser Karte liegt, bis genau an ihren Rand.
+func _auf_karte(pfad: PackedVector2Array) -> PackedVector2Array:
+	var von := 0
+	while von < pfad.size() and not _d.ist_auf_karte(pfad[von]):
+		von += 1
+	var bis := pfad.size() - 1
+	while bis > von and not _d.ist_auf_karte(pfad[bis]):
+		bis -= 1
+	var aus := pfad.slice(von, bis + 1)
+	var karte := Rect2(-Vector2.ONE * _d.groesse * 0.5, Vector2.ONE * _d.groesse)
+	var ecken := PackedVector2Array([karte.position, Vector2(karte.end.x, karte.position.y), karte.end, Vector2(karte.position.x, karte.end.y)])
+	for seite: Array in [[von - 1, von, 0], [bis + 1, bis, aus.size()]]:
+		if seite[0] < 0 or seite[0] >= pfad.size() or von >= pfad.size():
+			continue
+		for i in 4:
+			var am: Variant = Geometry2D.segment_intersects_segment(pfad[seite[1]], pfad[seite[0]], ecken[i], ecken[(i + 1) % 4])
+			if am != null:
+				aus.insert(0 if seite[2] == 0 else aus.size(), am)
+				break
+	return aus
 
 
 ## Schliesst den Strich ab. Liefert { vorher, nachher } oder {} wenn sich nichts geaendert hat.
@@ -477,6 +526,8 @@ func _vorher() -> TerrainDaten:
 	alt.stroemung_z = _alt_stroemung[1]
 	alt.kanten = _alt_kanten
 	alt.faelle = _alt_faelle
+	alt.hang_art = _alt_hang
+	alt.toenung = _alt_toenung
 	return alt
 
 
@@ -796,7 +847,7 @@ func _hoehen_entlang(pfad: PackedVector2Array, soll: PackedFloat32Array, halbe_b
 		var a := pfad[s - 1]
 		var ab := pfad[s] - a
 		var laenge2 := maxf(ab.length_squared(), 0.000001)
-		var r := _d.bereich_um(a, halbe_breite + rand).merge(_d.bereich_um(pfad[s], halbe_breite + rand))
+		var r := _d.bereich_zwischen(a, pfad[s], halbe_breite + rand)
 		if not r.has_area():
 			continue
 		gesamt = gesamt.merge(r) if gesamt.has_area() else r
@@ -929,7 +980,7 @@ func _strasse(pfad: PackedVector2Array) -> Rect2i:
 		pfad = _mit_ende(verteile(pfad, 0.5), pfad[-1])
 		var soll := PackedFloat32Array()
 		for p in pfad:
-			soll.append(_d.hoehe_bei(p))
+			soll.append(_hoehe(p))
 		for durchgang in 3:
 			soll = _mittle(soll, 5)
 		# Erst nach dem Glaetten, sonst zoege ein verschobener Punkt seine Nachbarn mit.
@@ -946,7 +997,7 @@ func _strasse(pfad: PackedVector2Array) -> Rect2i:
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
 	for s in range(1, pfad.size()):
-		var teil := _d.bereich_um(pfad[s - 1], radius + 0.5).merge(_d.bereich_um(pfad[s], radius + 0.5))
+		var teil := _d.bereich_zwischen(pfad[s - 1], pfad[s], radius + 0.5)
 		if not teil.has_area():
 			continue
 		r = r.merge(teil) if r.has_area() else teil
@@ -1509,9 +1560,9 @@ func _spiegel_entlang(pfad: PackedVector2Array) -> PackedFloat32Array:
 	var aus := PackedFloat32Array()
 	var nass := PackedByteArray()
 	for p in pfad:
-		var w := _d.wasser_bei(p)
+		var w := _spiegel(p)
 		nass.append(int(w > Daten.KEIN_WASSER))
-		aus.append(w if nass[-1] else _d.hoehe_bei(p) - UFER)
+		aus.append(w if nass[-1] else _hoehe(p) - UFER)
 	# Schmale Loecher ueberbrueckt der Fluss. Weil er nie bergauf fliesst, laege er hinter jedem sonst zu tief im Boden.
 	const WEIT := 3
 	var hoch := PackedFloat32Array()
@@ -1692,7 +1743,7 @@ func _fallrichtung(ort: Vector2, fluss: Vector2, strecke: float) -> Vector2:
 	var gefaelle := Vector2.ZERO
 	for i in 12:
 		var ab := Vector2.from_angle(i * TAU / 12.0) * 1.5
-		gefaelle -= ab * _d.hoehe_bei(ort + ab)
+		gefaelle -= ab * _hoehe(ort + ab)
 	var quer := gefaelle.normalized()
 	if quer.dot(fluss) < 0.75:
 		quer = (quer + fluss * 1.5).normalized()
@@ -1715,6 +1766,8 @@ func _vergiss_faelle(pfad: PackedVector2Array, faelle: PackedInt32Array, strecke
 
 
 func _merke_fall(ort: Vector2, richtung: Vector2, fluss: Vector2) -> void:
+	if not _d.ist_auf_karte(ort):
+		return # Er gehoert der Karte nebenan.
 	var breite := (radius + 0.1) / maxf(richtung.dot(fluss), 0.6)
 	# Von links nach rechts so, dass sprungrichtung() flussabwaerts zeigt.
 	var laengs := Vector2(richtung.y, -richtung.x)
@@ -1745,7 +1798,7 @@ func _entlang(pfad: PackedVector2Array, weite: float, weiten := PackedFloat32Arr
 	var zuerst: Array[PackedInt32Array] = [] ## Je Strecke die Punkte, die sie als erste erreicht. So bleiben sie entlang des Pfades geordnet.
 	zuerst.resize(pfad.size())
 	for s in range(1, pfad.size()):
-		var r := _d.bereich_um(pfad[s - 1], weite).merge(_d.bereich_um(pfad[s], weite))
+		var r := _d.bereich_zwischen(pfad[s - 1], pfad[s], weite)
 		quadrate.append(maxf((pfad[s] - pfad[s - 1]).length_squared(), 0.000001))
 		laengste = maxf(laengste, pfad[s].distance_to(pfad[s - 1]))
 		if r.has_area():
@@ -1812,7 +1865,8 @@ func _kante(pfad: PackedVector2Array) -> Rect2i:
 	var weg := PackedFloat32Array([0.0])
 	for s in range(1, pfad.size()):
 		weg.append(weg[-1] + pfad[s - 1].distance_to(pfad[s]))
-		_d.kanten.append_array(PackedFloat32Array([pfad[s - 1].x, pfad[s - 1].y, pfad[s].x, pfad[s].y]))
+		if _d.ist_auf_karte((pfad[s - 1] + pfad[s]) * 0.5):
+			_d.kanten.append_array(PackedFloat32Array([pfad[s - 1].x, pfad[s - 1].y, pfad[s].x, pfad[s].y]))
 	# Zu den Enden hin laeuft sie sanft aus, dort kommt man auch wieder hinauf.
 	var auslauf := minf(maxf(kanten_hoehe * 3.0, 1.5), weg[-1] * 0.35)
 	var naechster := _entlang(pfad, KANTEN_PLATTE + anlauf + 2.5)

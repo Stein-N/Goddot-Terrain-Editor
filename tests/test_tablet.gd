@@ -187,12 +187,27 @@ func _lies_qr(f: PackedByteArray) -> String:
 	return text.get_string_from_utf8()
 
 
+## Paket mit einer einzigen Karte: ihre Felder stehen gleich mit dabei.
+func _einzeln(p: Dictionary) -> Dictionary:
+	if p.fehler == "":
+		p.merge(p.karten[0])
+	return p
+
+
+func _antwort(d: TerrainDaten, karte: String, stand: String, ersetzt := false) -> PackedByteArray:
+	return Paket.packe_antwort([{ daten = d, karte = karte, stand = stand, ersetzt = ersetzt }] as Array[Dictionary])
+
+
+func _lies(bytes: PackedByteArray, t: TerrainWelt) -> Dictionary:
+	return _einzeln(Paket.lies_antwort(bytes, Paket.alle_typen([t.daten] as Array[TerrainDaten])))
+
+
 func _pruefe_hinweg(t: TerrainWelt) -> Dictionary:
 	print("Von Godot zum Tablet")
 	var form := Image.create_empty(16, 16, false, Image.FORMAT_L8)
 	form.fill(Color.WHITE)
-	var bytes := Paket.packe(t, "Probe", "karte|.", { "res://stempel.png": form })
-	var web := Paket.entpacke(bytes)
+	var bytes := Paket.packe([{ terrain = t, name = "Probe", karte = "karte|.", ort = Vector3.ZERO }] as Array[Dictionary], { "res://stempel.png": form })
+	var web := _einzeln(Paket.entpacke(bytes))
 	_pruefe(web.fehler == "", "Paket laesst sich lesen (%d KB) %s" % [bytes.size() / 1024, web.fehler])
 	if web.fehler:
 		return web
@@ -241,7 +256,7 @@ func _pruefe_rueckweg(t: TerrainWelt, web: Dictionary) -> void:
 	var neuer_typ: TerrainObjektTyp = web.typen[0]
 	d.typen.append(neuer_typ)
 	d.objekte.append(PackedFloat32Array(range(TerrainDaten.SCHRITT)))
-	var a := Paket.lies_antwort(Paket.packe_antwort(d, web.karte, web.stand, false), Paket.alle_typen(t.daten))
+	var a := _lies(_antwort(d, web.karte, web.stand), t)
 	_pruefe(a.fehler == "" and a.stand == Paket.stand(t.daten), "Antwort laesst sich lesen, Stand passt %s" % a.fehler)
 	if a.fehler:
 		return
@@ -258,8 +273,8 @@ func _pruefe_rueckweg(t: TerrainWelt, web: Dictionary) -> void:
 
 func _pruefe_kaputtes(t: TerrainWelt) -> void:
 	print("Kaputte und fremde Daten")
-	var typen := Paket.alle_typen(t.daten)
-	var gut := Paket.packe_antwort(t.daten, "k", "s", false)
+	var typen := Paket.alle_typen([t.daten] as Array[TerrainDaten])
+	var gut := _antwort(t.daten, "k", "s")
 	_pruefe(Paket.lies_antwort(gut, typen).fehler == "", "Unveraendert ist sie lesbar")
 	_pruefe(Paket.lies_antwort(PackedByteArray(), typen).fehler != "", "Leer")
 	_pruefe(Paket.lies_antwort(gut.slice(0, gut.size() / 2), typen).fehler != "", "Abgeschnitten")
@@ -273,8 +288,11 @@ func _pruefe_kaputtes(t: TerrainWelt) -> void:
 			["linien", [{ &"script": 1 }]], ["linien", [{ &"art": 77 }]], ["objekte", [PackedByteArray([1])]], ["objekte", [PackedFloat32Array([1.0])]], ["kanten", PackedFloat32Array([1.0])]]:
 		var inhalt := Paket._lies_karte(t.daten)
 		inhalt[StringName(fall[0])] = fall[1]
-		var bytes := Paket._schreibe({ protokoll = Paket.PROTOKOLL, karte = "k", stand = "s", ersetzt = false, inhalt = inhalt })
+		var bytes := Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = [{ karte = "k", stand = "s", ersetzt = false, inhalt = inhalt }] })
 		_pruefe(Paket.lies_antwort(bytes, typen).fehler != "", "Abgelehnt: %s = %s" % [fall[0], str(fall[1]).left(40)])
+	var heil := { karte = "k", stand = "s", ersetzt = false, inhalt = Paket._lies_karte(t.daten) }
+	for karten: Variant in [[], "x", [1], [heil, heil], [heil, { karte = "l" }]]:
+		_pruefe(Paket.lies_antwort(Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = karten }), typen).fehler != "", "Abgelehnt: Liste %s" % str(karten).left(30))
 
 
 func _pruefe_beispiele() -> void:
@@ -284,12 +302,12 @@ func _pruefe_beispiele() -> void:
 		t.aussehen = load("res://beispiel/schau_aussehen.tres")
 		t.daten = load("res://beispiel/" + datei)
 		root.add_child(t)
-		var bytes := Paket.packe(t, datei, datei)
-		var web := Paket.entpacke(bytes)
+		var bytes := Paket.packe([{ terrain = t, name = datei, karte = datei, ort = Vector3.ZERO }] as Array[Dictionary])
+		var web := _einzeln(Paket.entpacke(bytes))
 		var gut: bool = web.fehler == "" and _unterschiede(t.daten, web.daten).is_empty()
 		_pruefe(gut, "%s hin, %d KB %s" % [datei, bytes.size() / 1024, web.fehler])
 		if gut:
-			var a := Paket.lies_antwort(Paket.packe_antwort(web.daten, web.karte, web.stand, false), Paket.alle_typen(t.daten))
+			var a := _lies(_antwort(web.daten, web.karte, web.stand), t)
 			_pruefe(a.fehler == "" and Paket.stand(a.daten) == Paket.stand(t.daten), "%s zurueck ohne Unterschied %s" % [datei, a.fehler])
 			_pruefe(a.fehler == "" and a.daten.typen == t.daten.typen and a.daten.foliage_typen == t.daten.foliage_typen, "%s hat dieselben Typen" % datei)
 		t.free()
@@ -343,42 +361,109 @@ func _pruefe_server(t: TerrainWelt) -> void:
 	_pruefe((await _hole(basis + "/godot/karte", ["X-Schluessel: falsch"])).code == 403, "Falscher Schluessel hilft nicht")
 	var mit := PackedStringArray(["X-Schluessel: " + GEHEIM])
 	a = await _hole(basis + "/godot/karte", mit)
-	var web := Paket.entpacke(a.inhalt)
+	var web := _einzeln(Paket.entpacke(a.inhalt))
 	_pruefe(a.code == 200 and web.fehler == "" and web.karte == Tablet.kennung(t), "Karte mit Schluessel")
-	_pruefe((await _hole(basis + "/godot/karte", [], Paket.packe_antwort(web.daten, web.karte, web.stand, false))).code == 403, "Senden nur mit Schluessel")
+	_pruefe((await _hole(basis + "/godot/karte", [], _antwort(web.daten, web.karte, web.stand))).code == 403, "Senden nur mit Schluessel")
 
 	var vorher := t.daten.gesamt()
 	var p := Pinsel.new()
 	p.werkzeug = Pinsel.Werkzeug.HOEHER
 	p.radius = 5.0
 	_strich(p, web.daten, Vector2(-10, 10))
-	a = await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(web.daten, web.karte, web.stand, false))
+	a = await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
 	var antwort: Dictionary = JSON.parse_string(a.inhalt.get_string_from_utf8())
 	_pruefe(a.code == 200 and t.daten.hoehen == web.daten.hoehen and fragen.is_empty(), "Aenderung landet ohne Rueckfrage in Godot")
 	_pruefe(t.daten.zonen.count(1) > 0 and t.daten.zonen_typen.size() == 1, "Spawn-Zonen bleiben dabei erhalten")
-	_pruefe(antwort.stand == Paket.stand(t.daten), "Das Tablet erfaehrt den neuen Stand")
+	_pruefe(antwort.staende == { web.karte: Paket.stand(t.daten) }, "Das Tablet erfaehrt den neuen Stand")
 	t.wende_an(vorher)
 	_pruefe(Paket.stand(t.daten) == web.stand, "Rueckgaengig stellt alles wieder her")
 
 	_strich(p, t.daten, Vector2(15, -5)) # In Godot weitergemalt.
 	var hier := t.daten.hoehen.duplicate()
-	a = await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(web.daten, web.karte, web.stand, false))
+	a = await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
 	_pruefe(a.code == 200 and fragen.size() == 1 and t.daten.hoehen == hier, "Hat sich Godot geaendert, fragt es erst nach")
-	_pruefe((await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(web.daten, web.karte, web.stand, false))).code == 409, "Solange die Frage offen ist, geht nichts Zweites")
+	_pruefe((await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))).code == 409, "Solange die Frage offen ist, geht nichts Zweites")
 	fragen[0][1].call(false)
 	_pruefe(t.daten.hoehen == hier, "Abgelehnt aendert nichts")
-	await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(web.daten, web.karte, web.stand, false))
+	await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
 	fragen[1][1].call(true)
 	_pruefe(t.daten.hoehen == web.daten.hoehen, "Angenommen ersetzt die Karte")
-	await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(TerrainDaten.neu(64), web.karte, Paket.stand(t.daten), true))
+	await _hole(basis + "/godot/karte", mit, _antwort(TerrainDaten.neu(64), web.karte, Paket.stand(t.daten), true))
 	_pruefe(fragen.size() == 3 and fragen[2][0].contains("andere Karte"), "Eine ganz andere Karte fragt immer nach")
 	fragen[2][1].call(false)
-	_pruefe((await _hole(basis + "/godot/karte", mit, Paket.packe_antwort(web.daten, "woanders|.", web.stand, false))).code == 409, "Die Karte einer anderen Szene wird abgelehnt")
+	_pruefe((await _hole(basis + "/godot/karte", mit, _antwort(web.daten, "woanders|.", web.stand))).code == 409, "Die Karte einer anderen Szene wird abgelehnt")
 	_pruefe((await _hole(basis + "/godot/karte", mit, "Unsinn, kein Paket".to_utf8_buffer())).code == 409, "Unsinn wird abgelehnt")
+	await _pruefe_mehrere(tablet, t, basis + "/godot/karte", mit, fragen)
 	tablet.beende()
 	_pruefe((await _hole(basis + "/")).code == 0, "Nach dem Beenden antwortet niemand mehr")
 	tablet.queue_free()
 	DirAccess.remove_absolute(SEITE)
+
+
+## Zwei Nachbarn mit eigenem Aussehen und eigenen Typen reisen mit.
+func _pruefe_mehrere(tablet: Tablet, t: TerrainWelt, url: String, mit: PackedStringArray, fragen: Array) -> void:
+	print("Mehrere Karten")
+	var welten: Array[TerrainWelt] = [t]
+	for ort: Vector3 in [Vector3(64, 2, 0), Vector3(0, 0, 64)]:
+		var w := TerrainWelt.new()
+		w.name = "Nachbar%d" % welten.size()
+		w.aussehen = t.aussehen
+		w.daten = TerrainDaten.neu(64)
+		w.position = ort
+		t.add_child(w)
+		w.owner = t
+		welten.append(w)
+	var baum := TerrainObjektTyp.new()
+	baum.name = "Nur nebenan"
+	baum.szenen = [_szene(Vector3(1, 2, 1), Color.GREEN)]
+	welten[1].daten.typen = [baum]
+	welten[1].daten.objekte = [PackedFloat32Array(range(TerrainDaten.SCHRITT))]
+	welten[2].aussehen = TerrainAussehen.new()
+	welten[2].aussehen.wiese = Color.BLUE
+	for w in welten:
+		w.add_to_group(&"terrain_welt_editor") # Im Editor geschieht das von selbst.
+	fragen.clear()
+	var web := Paket.entpacke((await _hole(url, mit)).inhalt)
+	_pruefe(web.fehler == "" and web.karten.size() == 3, "Die Nachbarn kommen mit %s" % web.fehler)
+	_pruefe(range(3).all(func(i: int) -> bool: return web.karten[i].karte == Tablet.kennung(welten[i]) and web.karten[i].ort.is_equal_approx(welten[i].position)), "Jede steht an ihrem Platz")
+	_pruefe(web.karten[0].aussehen == web.karten[1].aussehen and web.karten[2].aussehen.wiese.is_equal_approx(Color.BLUE), "Gleiches Aussehen reist einmal, eigenes bleibt eigen")
+	_pruefe(web.karten[0].daten.typen[0].name == "Eigener Turm" and web.karten[1].daten.typen[0].name == "Nur nebenan", "Ungespeicherte Typen zweier Karten werden nicht verwechselt")
+	# Der eigene Baum von nebenan laesst sich auch auf die erste Karte setzen.
+	web.karten[0].daten.typen.append(web.karten[1].daten.typen[0])
+	web.karten[0].daten.objekte.append(PackedFloat32Array(range(TerrainDaten.SCHRITT)))
+	web.karten[1].daten.hoehen[500] = 7.0
+	var senden: Array[Dictionary] = []
+	for i in 2:
+		senden.append({ daten = web.karten[i].daten, karte = web.karten[i].karte, stand = web.karten[i].stand, ersetzt = false })
+	var alt := [Paket.stand(t.daten), Paket.stand(welten[2].daten)]
+	var schritte := []
+	var bisher := tablet.uebernimm
+	tablet.uebernimm = func(liste: Array[Dictionary]) -> void:
+		schritte.append(liste.size())
+		bisher.call(liste)
+	var a := await _hole(url, mit, Paket.packe_antwort(senden))
+	_pruefe(a.code == 200 and schritte == [2] and t.daten.typen[-1] == baum and welten[1].daten.hoehen[500] == 7.0, "Beide geaenderten Karten kommen in einem Schritt an %s" % a.inhalt.get_string_from_utf8().left(200))
+	_pruefe(Paket.stand(welten[2].daten) == alt[1], "Die dritte bleibt, wie sie ist")
+	var staende: Dictionary = JSON.parse_string(a.inhalt.get_string_from_utf8()).staende
+	_pruefe(staende == { senden[0].karte: Paket.stand(t.daten), senden[1].karte: Paket.stand(welten[1].daten) }, "Zu jeder kommt der neue Stand zurueck")
+	# Eine davon hat sich in Godot geaendert: Nur nach ihr wird gefragt.
+	for s in senden:
+		s.stand = staende[s.karte]
+		s.daten.hoehen[900] = 3.0
+	welten[1].daten.hoehen[1] = 5.0
+	a = await _hole(url, mit, Paket.packe_antwort(senden))
+	_pruefe(fragen.size() == 1 and fragen[0][0].contains("Nachbar1") and not fragen[0][0].contains(String(t.name) + "“"), "Gefragt wird nur nach der, die sich geaendert hat")
+	_pruefe(t.daten.hoehen[900] == 3.0 and welten[1].daten.hoehen[900] == 0.0, "Die andere ist schon da")
+	fragen[0][1].call(true)
+	_pruefe(welten[1].daten.hoehen[900] == 3.0, "Nach dem Ja auch sie")
+	senden[1].karte = "gibt es nicht"
+	senden[0].daten.hoehen[900] = 9.0
+	a = await _hole(url, mit, Paket.packe_antwort(senden))
+	_pruefe(a.code == 409 and t.daten.hoehen[900] == 3.0, "Fehlt eine in Godot, kommt keine an")
+	tablet.uebernimm = bisher
+	for i in [1, 2]:
+		welten[i].free()
+	_pruefe(tablet.gruppe().size() == 1, "Geloeschte Nachbarn sind nicht mehr dabei")
 
 
 func _pruefe_download() -> void:

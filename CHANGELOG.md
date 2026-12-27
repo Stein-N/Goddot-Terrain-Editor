@@ -2,13 +2,18 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
-## 1.5.1
+## 1.6.0
 
+- Tablet: Bis zu vier zusammenhängende Karten auf einmal bearbeiten. Alle Werkzeuge malen über die Grenze weiter, *An Godot senden* bringt alle geänderten Karten zurück, mit einem Strg + Z rücknehmbar
+- Tablet: Unter *Karten* einzelne Karten ausblenden. Sie bleiben dann unverändert
+- Kartengrenzen automatisch angleichen, auf dem Tablet unter *Karten*, in Godot unter *Anschließen*: für alle zusammenhängenden Karten auf Knopfdruck oder nach jedem Strich am Rand
 - Tablet: Flüsse, Straßen, Reihen und Sprungkanten zeigen beim Ziehen wieder ihre Spur, Flüsse gleich in Wasserfarbe. Sie bleibt stehen, bis das Ergebnis da ist
 - Tablet: Das Wasser ist nach dem Loslassen deutlich früher zu sehen, Strömung und Umgebung folgen kurz danach
 - Tablet: Auf langsamen Geräten wird das 3D-Bild von selbst etwas gröber, damit es flüssig bleibt
 - Lange Flüsse sind auch in Godot schneller fertig
 - Behoben: An Wasserfällen standen neben der Kante weiße Zacken und Streifen ab, vor allem bei schrägen Flüssen und am Berg
+- Behoben: Schwimmende Gegenstände schaukelten in Pause und Zeitlupe nach der echten Uhr weiter
+- Behoben: Flach auf den Kartenrand geschaut, traf der Pinsel dort manchmal nichts
 
 ## 1.5.0
 

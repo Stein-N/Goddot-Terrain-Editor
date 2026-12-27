@@ -20,6 +20,7 @@ signal linie_gewuenscht(einstellungen: Dictionary) ## Fuer die markierte Linie.
 signal linie_weg_gewuenscht
 signal anschluss_gewuenscht(seite: int, datei: String, uebergang: float) ## Ohne Datei zaehlt der Nachbar in der Szene.
 signal neue_karte_gewuenscht(seite: int, uebergang: float)
+signal grenzen_gewuenscht(uebergang: float) ## Alle zusammenhaengenden Karten aneinander anpassen.
 signal modelle_gewuenscht(typ: TerrainObjektTyp, szenen: Array[PackedScene])
 
 const Pinsel := preload("terrain_pinsel.gd")
@@ -143,6 +144,7 @@ var nur_passend := true
 var zone: TerrainSpawnZone
 var seite := 0
 var uebergang := 10.0
+var haelt_grenzen := false ## Nach jedem Strich am Rand ziehen die Nachbarkarten nach.
 
 var toenfarbe: Color = TOENE.Trocken
 var form_bild: Image
@@ -1999,6 +2001,14 @@ func _zeige_anschluss() -> void:
 	_regler("Übergang", 2.0, 30.0, 1.0, uebergang, "m", func(w: float) -> void: uebergang = w).tooltip_text = "So weit in die Karte hinein wird angeglichen."
 	if not is_instance_valid(_terrain) or not _terrain.is_inside_tree():
 		return
+	if _terrain.zusammenhang(2).size() > 1:
+		var alle := Button.new()
+		alle.text = "Alle Grenzen angleichen"
+		alle.tooltip_text = "Passt alle Karten, die hier zusammenhängen, in der Mitte aneinander an. Geändert wird nur, wo sie sich unterscheiden."
+		alle.pressed.connect(func() -> void: grenzen_gewuenscht.emit(uebergang))
+		_optionen.add_child(alle)
+		_haken("Automatisch angleichen", "Malst du am Rand einer Karte, zieht die Karte daneben von selbst nach. Strg + Z nimmt beides zusammen zurück.", haelt_grenzen,
+				func(an: bool) -> void: haelt_grenzen = an)
 	var nachbar := _terrain.nachbar_an(seite as TerrainDaten.Seite)
 	var los := Button.new()
 	if nachbar:

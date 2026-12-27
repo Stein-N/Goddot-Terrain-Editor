@@ -29,7 +29,7 @@ func _lade_formen() -> void:
 
 ## Uebernimmt Typen, Aussehen und Pinselformen aus Godot, siehe terrain_paket.gd.
 func nimm(paket: Dictionary) -> void:
-	aussehen = paket.aussehen
+	aussehen = paket.karten[0].aussehen
 	objekte.assign(paket.typen)
 	foliage.assign(paket.foliage_typen)
 	aufkleber.assign(paket.aufkleber_typen)

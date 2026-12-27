@@ -738,7 +738,6 @@ func _pruefe_felsen() -> void:
 	strahl.to = brocken.lage.origin
 	var treffer := t.get_world_3d().direct_space_state.intersect_ray(strahl)
 	_pruefe(treffer and treffer.collider == t._fels_koerper, "Man kann nicht hindurchlaufen")
-	var durch := 0
 	var dinge: Array[RigidBody3D] = []
 	for i in 6:
 		var k := RigidBody3D.new()
@@ -753,10 +752,19 @@ func _pruefe_felsen() -> void:
 		dinge.append(k)
 	for i in 60 * 25:
 		await physics_frame
+	var unten := 0
+	var weiter := 0
+	var haengt := 0
 	for k in dinge:
-		if k.position.x > 0.0 and k.position.y < 1.0:
-			durch += 1
-	_pruefe(durch == 6, "Treibgut bleibt nicht an ihnen haengen (%d von 6 unten)" % durch)
+		unten += int(k.position.y < 1.0)
+		weiter += int(k.position.x > 0.0)
+		# Festgehalten wird es nur von einem Brocken, der ihm flussabwaerts im Weg liegt.
+		for f in t._fall_liste:
+			for b in Felsen.verteile(f, 1.0, 7):
+				var ab: Vector3 = b.lage.origin - k.position
+				haengt += int(ab.dot(Vector3(f.vorn.x, 0, f.vorn.y)) > 0.0 and ab.length() < b.radius * 0.88 + 0.35)
+	# Eines darf am flachen Ufer stranden.
+	_pruefe(unten == 6 and weiter >= 5 and haengt == 0, "Treibgut bleibt nicht an ihnen haengen (%d von 6 unten, %d weiter, %d an Felsen)" % [unten, weiter, haengt])
 	t.felsen_groesse = 2.0
 	_pruefe(_felslagen(t) != andere, "Groesse einstellbar")
 	t.eigene_felsen = [load("res://addons/terrain_editor/modelle/stein_2.tscn")]

@@ -284,6 +284,8 @@ Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem 
 2. Den QR-Code mit der Kamera des Tablets scannen. Tablet und Computer müssen im selben WLAN sein. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke.
 3. Zeichnen und oben auf **An Godot senden** tippen. Die Änderungen stehen sofort in der Szene, **Strg + Z** nimmt sie zurück. Gespeichert wird wie immer mit der Szene.
 
+- **Mehrere Karten:** Liegen in der Szene Karten aneinander, kommen die markierte und bis zu drei Nachbarn mit. Striche laufen über die Grenze weiter. Unter **Karten** springst du zu einer Karte oder blendest sie mit dem Auge aus. Ausgeblendete bleiben unverändert. Gedrehte oder skalierte Karten fehlen, ebenso eine, die dieselbe Datei wie eine andere benutzt.
+- **Grenzen angleichen:** Ebenfalls unter **Karten**. **Jetzt angleichen** schließt alle sichtbaren Grenzen in der Mitte zwischen beiden Karten. **Automatisch angleichen** tut das beim Einschalten und danach nach jedem Strich am Rand, dann richtet sich die Karte daneben nach der bemalten.
 - **Eigene Texturen** für Böden, Straßen, Hänge, Aufkleber, Foliage und Pinselformen kommen mit. Eigene Modelle erscheinen auf dem Tablet als Box in ihrer Größe, in Godot bleiben sie, was sie sind.
 - **Gebiete und Spawn-Zonen** fehlen auf dem Tablet und bleiben in Godot unverändert.
 - Hat sich die Karte in Godot geändert, seit das Tablet sie geladen hat, fragt Godot nach, bevor es etwas ersetzt. *Karte → Neu aus Godot holen* bringt den neuesten Stand auf das Tablet.
@@ -296,7 +298,12 @@ Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem 
 - **In einer Szene (offene Welt):** **Anschließen** wählen, Himmelsrichtung anklicken und **+ Neue Karte hier**. Die neue Karte liegt direkt daneben, Höhen, Wege und Flüsse laufen über die Grenze weiter.
 - **Getrennte Szenen (Stadt und Umland):** **An andere Szene angleichen …** und die `_karte.res` des Nachbarn wählen.
 
-Angeglichen wird immer nur der Rand der gerade gewählten Karte. Malst du später am Rand, einfach noch einmal angleichen. Bäume, Hecken, Gebiete und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
+Das ändert nur den Rand der gerade gewählten Karte. Für alle zusammenhängenden Karten einer Szene gibt es dort außerdem:
+
+- **Alle Grenzen angleichen** passt sie in der Mitte aneinander an, und nur dort, wo sie sich unterscheiden.
+- **Automatisch angleichen** lässt nach jedem Strich am Rand die Karte daneben nachziehen. **Strg + Z** nimmt beides zusammen zurück.
+
+Bäume, Hecken, Gebiete und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
 
 ## Sprungkanten
 

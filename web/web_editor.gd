@@ -4,6 +4,9 @@ extends Node3D
 ## Die Bedienleiste ist HTML und steht in huelle.html. Von dort kommen Zeiger und Befehle, denn nur der Browser weiss,
 ## ob ein Stift, ein Finger oder eine Maus das Bild beruehrt. Der Stift malt, Finger bewegen die Kamera.
 ## Spawn-Zonen, Gebiete und Bauplaetze fehlen hier: Sie brauchen Szenen und Dateien aus dem Godot-Projekt.
+##
+## Aus Godot kommen bis zu vier zusammenhaengende Karten auf einmal. Ein Strich ueber die Grenze malt auf allen, die er
+## erreicht und die gerade sichtbar sind, jede mit ihrem eigenen Pinsel.
 
 const Pinsel := preload("res://addons/terrain_editor/terrain_pinsel.gd")
 const Pinselform := preload("res://addons/terrain_editor/terrain_pinselform.gd")
@@ -12,6 +15,8 @@ const Katalog := preload("web_katalog.gd")
 const Aufkleberbild := preload("web_aufkleber.gd")
 const Vorwaermen := preload("web_vorwaermen.gd")
 const Linienbild := preload("web_linien.gd")
+const Welt := preload("web_welt.gd")
+const Grenzen := preload("res://addons/terrain_editor/terrain_grenzen.gd")
 const W := Pinsel.Werkzeug
 const WERKZEUGE := {
 	hoeher = W.HOEHER, tiefer = W.TIEFER, glaetten = W.GLAETTEN, ebnen = W.EBNEN, plateau = W.PLATEAU, rampe = W.RAMPE, hang = W.HANG,
@@ -27,16 +32,27 @@ const FARBE_GLATT := Color(0.45, 0.8, 1.0)
 const SICHERUNG := "user://sicherung.res" ## Liegt im Speicher des Browsers und kommt nach dem Neuladen zurueck.
 const UNGESENDET := "user://ungesendet.bin" ## Dasselbe, wenn die Karte aus Godot kommt: der Stand, der dort noch fehlt.
 const SCHRITTE := 60 ## So viele Striche lassen sich zuruecknehmen.
+const RAND_WEITE := 12.0 ## So weit reicht ein Strich hoechstens ueber den Pinsel hinaus, etwa mit Ufern und Boeschungen.
 const KEIN_REGLER := 0.5 ## Radius fuer Werkzeuge ohne Groesse, wie im Addon.
 
-@onready var _terrain: TerrainWelt = $TerrainWelt
 @onready var _kamera: Camera3D = $Kamera
 
 var _web: JavaScriptObject
 var _katalog: Katalog
-var _bild: Aufkleberbild
-var _linien: Linienbild
-var _pinsel := Pinsel.new()
+var _welten: Array[Welt] = []
+var _w: Welt ## Die gewaehlte Karte. Auf ihr hat der letzte Strich begonnen, und fuer sie gilt das Menue.
+var _unter: Welt ## Die Karte unter dem Zeiger.
+var _terrain: TerrainWelt:
+	get: return _w.terrain
+var _linien: Linienbild:
+	get: return _w.linien
+var _pinsel: Pinsel:
+	get: return _w.pinsel
+var _ebene: CanvasLayer
+var _skala := 1.0
+var _ankunft: Array[Dictionary] = [] ## Karten aus Godot, die noch aufzustellen sind.
+var _grenzen: Grenzen ## Zwischen allen sichtbaren Karten, null: erst neu suchen.
+var _grenz_welten: Array[Welt] = []
 var _werkzeug: int = W.HOEHER
 
 ## Einstellungen aus der Bedienleiste, siehe E in huelle.html. Der Typ des Startwerts bestimmt, wie gelesen wird.
@@ -47,7 +63,7 @@ var _e := {
 	hang = 0, hang_textur = 0, unruhe = 40.0, hang_uebergang = 2.0, strasse_ebnen = true, auch_boden = false,
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
-	farbe = "#b89e4d", kanten_hoehe = 0.8, seite = 0, uebergang = 10.0,
+	farbe = "#b89e4d", kanten_hoehe = 0.8, seite = 0, uebergang = 10.0, grenzen = false,
 	finger = false, druck = true, linien = 0.0, rasten = false,
 }
 var _toenungsform: Image
@@ -55,14 +71,13 @@ var _toenungsform: Image
 var _zeiger := {} ## Nummer des Zeigers -> { art, ort, taste, ruht }. "ort" geht von 0 bis 1 ueber das Bild.
 var _maler := -1 ## Dieser Zeiger malt gerade.
 var _tut := Tut.MALT
-var _ort := Vector2.INF
+var _ort := Vector2.INF ## Wie alle Orte hier in gemeinsamen Koordinaten, siehe web_welt.gd.
 var _zuletzt := Vector2.INF
+var _ansatz := Vector2.ZERO ## Dort hat der Strich begonnen.
 var _druck := 1.0
 var _umgekehrt := false ## Gilt fuer den laufenden Strich.
 var _glatt := false
 var _start_hoehe := 0.0
-var _offen := Rect2i()
-var _offen_ebenen := 0
 var _naechste_vorschau := 0
 var _pfad := PackedVector2Array() ## Verlauf einer Linie, die gerade gezogen wird.
 var _gerade := false
@@ -70,13 +85,14 @@ var _winkel := false
 var _band_neu := false
 var _linie_fertig := false ## Losgelassen, gerechnet wird im naechsten Bild. Bis dahin ist die ganze Spur zu sehen.
 var _linie_gezeigt := false ## Sie steht schon im Bild, es fehlt nur die Nacharbeit.
-var _kleber_offen := {} ## Schritt, dem die Aufkleber erst im naechsten Bild folgen. Auf Mauern dauert das Abtasten.
+var _kleber_offen: Array[Dictionary] = [] ## Teile eines Schritts, denen die Aufkleber erst im naechsten Bild folgen. Auf Mauern dauert das Abtasten.
 var _rueckstand := PackedStringArray() ## Nachrichten, die erst danach an der Reihe sind.
-var _treffer := {} ## Flaeche unter dem Zeiger beim Bekleben.
+var _treffer := {} ## Flaeche unter dem Zeiger beim Bekleben, mit ihrer Karte als "welt".
 var _letzter_treffer := {}
 var _form_textur: ImageTexture
 var _form_fuer := []
 
+## Jeder Schritt ist { teile }, je geaenderter Karte { welt, vorher, nachher }.
 var _zurueck: Array[Dictionary] = []
 var _vor: Array[Dictionary] = []
 
@@ -85,13 +101,9 @@ var _gier := 0.6
 var _neigung := 0.8
 var _abstand := 70.0
 
-## Kommt die Karte aus Godot: { name, karte, stand, verzeichnis }, sonst leer.
-var _godot := {}
-var _ersetzt := false ## Hier wurde eine ganz andere Karte geoeffnet, Godot soll vorher nachfragen.
-var _striche := 0 ## Zaehlt Aenderungen, damit nach dem Senden klar ist, ob schon wieder etwas dazukam.
-var _gesendet_bei := 0
+var _godot := {} ## Kommen die Karten aus Godot: { verzeichnis }, sonst leer.
 var _ungesendet := false
-var _alte_fassung := PackedByteArray() ## Nicht gesendete Aenderungen, ueber die noch zu entscheiden ist.
+var _alte_fassung: Array[Dictionary] = [] ## Nicht gesendete Karten, ueber die noch zu entscheiden ist.
 
 var _schaerfe_min := 0.0 ## So grob darf das 3D-Bild werden, 0: nicht mehr anpassen.
 var _schaerfe_davor := 0.0 ## Vor der letzten Stufe, 0: keine in der Probe.
@@ -109,12 +121,16 @@ func _enter_tree() -> void:
 	var t: TerrainWelt = $TerrainWelt
 	t.merke_treffbar = true
 	t.nur_zeichnen = true
+	_w = Welt.new()
+	_w.terrain = t
+	_welten = [_w]
 	if OS.has_feature("web"):
 		_web = JavaScriptBridge.get_interface("terrainWeb")
 		var paket := String(_web.paket())
-		var karte := _nimm_paket(Marshalls.base64_to_raw(paket)) if paket else null
-		if karte:
-			t.daten = karte
+		if paket:
+			_ankunft = _nimm_paket(Marshalls.base64_to_raw(paket))
+	if _ankunft:
+		t.daten = _ankunft[0].daten
 	t.aussehen = _katalog.aussehen
 
 
@@ -123,42 +139,36 @@ func _ready() -> void:
 		var alt := _lies_karte(SICHERUNG)
 		if alt:
 			_terrain.daten = alt
-	_bild = Aufkleberbild.new()
-	_bild.terrain = _terrain
-	add_child(_bild)
-	_bild.baue_neu()
-	var ebene := CanvasLayer.new()
-	add_child(ebene)
-	_linien = Linienbild.new()
-	_linien.terrain = _terrain
-	_linien.kamera = _kamera
-	_linien.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_linien.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ebene.add_child(_linien)
-	_linien.geaendert.connect(_merke_linienschritt)
-	_linien.gewaehlt.connect(_melde_linie)
-	_linien.gemeldet.connect(_hinweis)
+	_ebene = CanvasLayer.new()
+	add_child(_ebene)
 	if OS.has_feature("web"):
 		var dichte := float(JavaScriptBridge.eval("window.devicePixelRatio || 1", true))
-		_linien.skala = dichte
+		_skala = dichte
 		# Hochaufgeloeste Tablets muessten sonst bis zu viermal so viele Bildpunkte rechnen.
 		get_viewport().scaling_3d_scale = clampf(1.4 / dichte, 0.5, 1.0)
 		_schaerfe_min = minf(0.8 / dichte, 1.0)
-	_stelle_kamera()
+	_stelle_auf(_ankunft)
+	_ankunft = []
+	if _welten.size() > 1:
+		_zeige_alles()
+	else:
+		_stelle_kamera()
 	if _web:
 		await Vorwaermen.laufe(_kamera, _katalog)
-		_web.bereit(_katalog.als_json(), _godot.get("name", ""))
+		_web.bereit(_katalog.als_json(), _w.name)
 		if _godot:
 			_web.ungesendet(_ungesendet)
 			if _alte_fassung:
 				_web.frage_fassung()
 	_melde_zustand()
+	_melde_karten()
 
 
 func _process(delta: float) -> void:
 	if _kleber_offen: # Vor allem anderen, denn die naechste Nachricht kann die Karte schon wieder aendern.
-		_bild.aktualisiere(_wo_boden(_kleber_offen.nachher), wo_objekte(_kleber_offen.vorher, _kleber_offen.nachher))
-		_kleber_offen = {}
+		for t in _kleber_offen:
+			t.welt.bild.aktualisiere(_wo_boden(t.welt, t.nachher), wo_objekte(t.vorher, t.nachher))
+		_kleber_offen = []
 	if _linie_fertig:
 		if _linie_gezeigt:
 			_beende_strich()
@@ -246,17 +256,24 @@ func _stelle_ein(was: String, wert: String) -> void:
 	if was == "werkzeug":
 		_beende_alles()
 		_werkzeug = WERKZEUGE.get(wert, W.HOEHER)
-		_linien.an = _werkzeug == W.LINIE
-		_bild.zeige_vorschau(null, {}, {})
+		for w in _welten:
+			w.linien.an = _werkzeug == W.LINIE
+			w.bild.zeige_vorschau(null, {}, {})
 	elif _e.has(was):
+		if was == "grenzen" and wert == "1" and not _e.grenzen:
+			_gleiche_an()
 		match typeof(_e[was]):
 			TYPE_BOOL: _e[was] = wert == "1"
 			TYPE_INT: _e[was] = wert.to_int()
 			TYPE_FLOAT: _e[was] = wert.to_float()
 			_: _e[was] = wert
 	match was:
-		"linien": _terrain.zeige_hoehenlinien(_e.linien)
-		"rasten": _linien.rasten = _e.rasten
+		"linien":
+			for w in _welten:
+				w.terrain.zeige_hoehenlinien(_e.linien)
+		"rasten":
+			for w in _welten:
+				w.linien.rasten = _e.rasten
 		"fertig": _melde_tiefe() # Die Bedienleiste hat alles geschickt, was zusammengehoert.
 	_zeige_pinsel()
 
@@ -268,40 +285,50 @@ func _befiehl(was: String, wert: String) -> void:
 			if _zurueck:
 				var schritt: Dictionary = _zurueck.pop_back()
 				_vor.append(schritt)
-				_wende_an(schritt.vorher, schritt.get("linie_vorher", -1))
+				_wende_an(schritt, "vorher")
 		"vor":
 			if _vor:
 				var schritt: Dictionary = _vor.pop_back()
 				_zurueck.append(schritt)
-				_wende_an(schritt.nachher, schritt.get("linie_nachher", -1))
+				_wende_an(schritt, "nachher")
 		"neu":
-			_ersetzt = true
 			_tausche_karte(TerrainDaten.neu(wert.to_int() if wert.to_int() in TerrainDaten.GROESSEN else 128))
 		"groesse":
 			_aendere_groesse(wert.to_int())
 		"oeffnen":
 			var karte := _lies_inhalt(String(_web.geoeffnet()))
-			if karte:
-				_ersetzt = true
+			if karte and _welten.size() > 1 and karte.groesse != _terrain.daten.groesse:
+				_hinweis("Neben den anderen Karten passt hier nur eine mit %d × %d m. Diese hat %d × %d m." % [_terrain.daten.groesse, _terrain.daten.groesse, karte.groesse, karte.groesse])
+			elif karte:
 				_tausche_karte(karte)
 		"export":
 			_exportiere()
 		"senden":
-			_gesendet_bei = _striche
+			for w in _welten:
+				w.gesendet_bei = w.striche
 			_web.an_godot(Marshalls.raw_to_base64(_antwort()))
 		"gesendet":
 			_ist_gesendet(wert)
 		"geholt":
-			var karte := _nimm_paket(Marshalls.base64_to_raw(String(_web.paket())), false)
-			if karte:
-				_terrain.aussehen = _katalog.aussehen
-				_web.bereit(_katalog.als_json(), _godot.name)
-				_tausche_karte(karte, true)
-				_merke_ungesendet(false)
+			var karten := _nimm_paket(Marshalls.base64_to_raw(String(_web.paket())), false)
+			if karten:
+				_stelle_auf(karten)
+				_web.bereit(_katalog.als_json(), _w.name)
+				_zeige_alles()
+				_melde_zustand()
+				_melde_karten()
+				_melde_ungesendet()
 		"alte_fassung":
 			_nimm_alte_fassung()
 		"kamera":
 			_zeige_alles()
+		"karte":
+			_waehle_welt(_welten[clampi(wert.to_int(), 0, _welten.size() - 1)])
+			_zeige_feld(_w.flaeche())
+		"karte_sichtbar":
+			_schalte_karte(_welten[clampi(wert.get_slice("|", 0).to_int(), 0, _welten.size() - 1)], wert.ends_with("|1"))
+		"angleichen":
+			_web.angeglichen(_gleiche_an())
 		"anschliessen":
 			var nachbar := _lies_inhalt(String(_web.geoeffnet()))
 			if nachbar:
@@ -389,7 +416,7 @@ func _setze_an(nr: int, art: String, ort: Vector2, druck: float, taste: int, ums
 ## Faengt an, was das gewaehlte Werkzeug tut. Liefert false, wenn der Zeiger dort die Kamera bewegen soll.
 func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bool, strg: bool) -> bool:
 	if _werkzeug == W.LINIE:
-		if not _linien.greife(_punkt(bild)):
+		if not _greife_linie(_punkt(bild)):
 			return false
 		_maler = nr
 		_tut = Tut.ZIEHT_PUNKT
@@ -397,13 +424,11 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 	if _werkzeug == W.AUFKLEBER:
 		if _treffer.is_empty() or _katalog.aufkleber.is_empty():
 			return false
-		_stelle_pinsel_ein(false)
-		_pinsel.umkehren = umkehren
-		_pinsel.taster = _terrain._aufkleber.taste_ab
-		_pinsel.beginne(_terrain.daten, Vector2(_treffer.ort.x, _treffer.ort.z))
+		_waehle_welt(_treffer.welt)
 		_maler = nr
 		_tut = Tut.KLEBT
 		_umgekehrt = umkehren
+		_glatt = false
 		_letzter_treffer = {}
 		_klebe()
 		return true
@@ -412,25 +437,23 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 	if _e.nimmt_hoehe:
 		_e.nimmt_hoehe = false
 		_e.hoehe_fest = true
-		_e.feste_hoehe = snappedf(_terrain.daten.hoehe_bei(_ort), 0.05)
+		_e.feste_hoehe = snappedf(_unter.terrain.daten.hoehe_bei(_unter.lokal(_ort)), 0.05)
 		_web.hoehe_genommen(_e.feste_hoehe)
 		_zeiger[nr].ruht = true
 		return true
+	_waehle_welt(_unter)
 	_maler = nr
 	_druck = druck
 	_umgekehrt = umkehren
 	_glatt = _kann_glaetten() and (strg or _e.glaetten)
-	_start_hoehe = _terrain.daten.hoehe_bei(_ort)
+	_start_hoehe = _hoehe_bei(_ort)
+	_ansatz = _ort
 	if _stempelt() and not _glatt:
 		_tut = Tut.STEMPELT # Gesetzt wird beim Loslassen. So laesst sich auch ohne Maus vorher sehen, was entsteht.
 		_zeige_pinsel()
 		return true
-	_stelle_pinsel_ein(_glatt)
-	_pinsel.umkehren = umkehren
-	_pinsel.beginne(_terrain.daten, _ort)
+	_beginne_auf(_w)
 	_zuletzt = _ort
-	_offen = Rect2i()
-	_offen_ebenen = 0
 	_naechste_vorschau = 0
 	if Pinsel.ist_linie(_pinsel.werkzeug):
 		_tut = Tut.ZIEHT_LINIE
@@ -475,17 +498,35 @@ func _strahl(bild: Vector2) -> Array[Vector3]:
 
 func _finde_ort(bild: Vector2) -> void:
 	var s := _strahl(bild)
-	if _werkzeug == W.AUFKLEBER:
-		_treffer = _terrain._aufkleber.taste_ab(s[0], s[1])
-		_ort = Vector2(_treffer.ort.x, _treffer.ort.z) if _treffer else Vector2.INF
-		return
+	var klebt := _werkzeug == W.AUFKLEBER
 	# Waehrend eines Strichs zaehlt der Boden von vorher, sonst wandert der Pinsel dem Boden hinterher, den er anhebt.
 	var strich := _maler >= 0 and _tut in [Tut.MALT, Tut.ZIEHT_LINIE]
-	var treffer := _pinsel.strahl(s[0], s[1]) if strich else _terrain.daten.strahl(s[0], s[1])
-	if treffer != Vector3.INF:
-		_ort = Vector2(treffer.x, treffer.z)
-	elif _maler < 0:
-		_ort = Vector2.INF
+	var naechste := INF
+	var hier := Vector2.INF
+	if klebt:
+		_treffer = {}
+	for w in _sichtbare():
+		var start := s[0] - w.ort
+		var ort: Vector3
+		var t := {}
+		if klebt:
+			t = w.terrain._aufkleber.taste_ab(start, s[1])
+			if t.is_empty():
+				continue
+			ort = t.ort
+		else:
+			ort = w.pinsel.strahl(start, s[1]) if strich and w.malt else w.terrain.daten.strahl(start, s[1])
+			if ort == Vector3.INF:
+				continue
+		if start.distance_to(ort) < naechste:
+			naechste = start.distance_to(ort)
+			hier = w.gemeinsam(Vector2(ort.x, ort.z))
+			_unter = w
+			if klebt:
+				_treffer = t
+				_treffer.welt = w
+	if hier != Vector2.INF or _maler < 0 or klebt:
+		_ort = hier
 
 
 func _zeige_pinsel(umschalt := false, strg := false) -> void:
@@ -496,40 +537,47 @@ func _zeige_pinsel(umschalt := false, strg := false) -> void:
 	_zeige_form(frei and _stempelform() != null and not glatt and (not malt or _tut == Tut.STEMPELT), weg)
 	if _werkzeug == W.AUFKLEBER:
 		_zeige_naechsten_aufkleber(weg)
-	if not frei or _werkzeug in [W.LINIE, W.ANSCHLUSS, W.AUFKLEBER]:
-		_terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
-	elif _e.nimmt_hoehe:
-		_terrain.zeige_pinsel(_ort, 0.25, false, FARBE)
-	else:
-		var farbe := FARBE_GLATT if glatt else (FARBE_WEG if weg or _werkzeug == W.RADIERER else FARBE)
-		_terrain.zeige_pinsel(_ort, _radius(), _e.eckig and _hat_ecken(), farbe, _neigungsbereich() if not glatt else Vector2(0.0, 90.0))
+	var farbe := FARBE_GLATT if glatt else (FARBE_WEG if weg or _werkzeug == W.RADIERER else FARBE)
+	for w in _sichtbare(): # Der Kreis laeuft ueber die Grenze weiter.
+		if not frei or _werkzeug in [W.LINIE, W.ANSCHLUSS, W.AUFKLEBER]:
+			w.terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
+		elif _e.nimmt_hoehe:
+			w.terrain.zeige_pinsel(w.lokal(_ort), 0.25, false, FARBE)
+		else:
+			w.terrain.zeige_pinsel(w.lokal(_ort), _radius(), _e.eckig and _hat_ecken(), farbe, _neigungsbereich() if not glatt else Vector2(0.0, 90.0))
 
 
 func _zeige_form(an: bool, umkehren: bool) -> void:
-	if not an:
-		_terrain.zeige_form(Vector2.ZERO, 0.0, null)
-		return
-	var fuer := [_stempelform(), _radius()]
-	if _form_fuer != fuer:
-		_form_fuer = fuer
-		_form_textur = ImageTexture.create_from_image(Pinselform.fuer_radius(fuer[0], fuer[1]))
+	if an:
+		var fuer := [_stempelform(), _radius()]
+		if _form_fuer != fuer:
+			_form_fuer = fuer
+			_form_textur = ImageTexture.create_from_image(Pinselform.fuer_radius(fuer[0], fuer[1]))
 	var hoch := (_werkzeug == W.HOEHER) != umkehren
-	_terrain.zeige_form(_ort, _radius(), _form_textur, deg_to_rad(_e.form_drehung), _e.stempel_hoehe if hoch and _e.stempelt else 0.0,
-			_terrain.daten.hoehe_bei(_ort) if _e.begrenzt else INF, FARBE if hoch else FARBE_WEG)
+	for w in _sichtbare():
+		if an and w.flaeche().grow(_radius()).has_point(_ort):
+			w.terrain.zeige_form(w.lokal(_ort), _radius(), _form_textur, deg_to_rad(_e.form_drehung), _e.stempel_hoehe if hoch and _e.stempelt else 0.0,
+					_hoehe_bei(_ort) - w.ort.y if _e.begrenzt else INF, FARBE if hoch else FARBE_WEG)
+		else:
+			w.terrain.zeige_form(Vector2.ZERO, 0.0, null)
 
 
 func _zeige_naechsten_aufkleber(weg: bool) -> void:
-	if _katalog.aufkleber.is_empty() or _treffer.is_empty() or _maler >= 0:
-		_bild.zeige_vorschau(null, {}, {})
+	var welt: Welt = _treffer.get("welt")
+	for w in _welten:
+		if w != welt or _katalog.aufkleber.is_empty() or _maler >= 0:
+			w.bild.zeige_vorschau(null, {}, {})
+	if welt == null or _katalog.aufkleber.is_empty() or _maler >= 0:
 		return
-	_stelle_pinsel_ein(false)
-	var a := _pinsel.naechster_aufkleber
-	if a.is_empty() or a.get("typ") != _pinsel.aufkleber_typ or a.get("basis") != _pinsel.radius:
-		_pinsel.wuerfle_aufkleber()
-		a = _pinsel.naechster_aufkleber
-		a.typ = _pinsel.aufkleber_typ
-		a.basis = _pinsel.radius
-	_bild.zeige_vorschau(_pinsel.aufkleber_typ, a, _treffer, weg)
+	var p := welt.pinsel
+	_stelle_pinsel_ein(false, p)
+	var a := p.naechster_aufkleber
+	if a.is_empty() or a.get("typ") != p.aufkleber_typ or a.get("basis") != p.radius:
+		p.wuerfle_aufkleber()
+		a = p.naechster_aufkleber
+		a.typ = p.aufkleber_typ
+		a.basis = p.radius
+	welt.bild.zeige_vorschau(p.aufkleber_typ, a, _treffer, weg)
 
 #endregion
 
@@ -560,8 +608,7 @@ func _neigungsbereich() -> Vector2:
 
 
 ## Uebertraegt alle Einstellungen auf den Pinsel, wie stelle_ein() in leiste.gd.
-func _stelle_pinsel_ein(glaetten: bool) -> void:
-	var p := _pinsel
+func _stelle_pinsel_ein(glaetten: bool, p := _pinsel) -> void:
 	p.werkzeug = ((W.UFER if _werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else _werkzeug) as Pinsel.Werkzeug
 	p.radius = _radius()
 	p.staerke = clampf((1.0 if p.werkzeug == W.UFER and glaetten else (_e.glattstaerke if glaetten else _e.staerke) / 100.0), 0.01, 1.0)
@@ -641,23 +688,54 @@ func _male_weiter(dt: float) -> void:
 	_tupfe(orte, dt)
 
 
+## Laesst den laufenden Strich auch auf dieser Karte malen. Alle folgen der Hoehe, an der er begonnen hat.
+func _beginne_auf(w: Welt) -> void:
+	_stelle_pinsel_ein(_glatt, w.pinsel)
+	w.pinsel.umkehren = _umgekehrt
+	w.pinsel.taster = w.terrain._aufkleber.taste_ab
+	w.pinsel.beginne(w.terrain.daten, w.lokal(_ansatz))
+	if w != _w:
+		w.pinsel.folge(_pinsel, _w.ort.y - w.ort.y)
+	elif _werkzeug == W.MEER and _terrain.daten.meeresspiegel() == TerrainDaten.KEIN_WASSER and _terrain.daten.wasser_bei(w.lokal(_ansatz)) == TerrainDaten.KEIN_WASSER:
+		for andere in _sichtbare(): # Das Meer nebenan geht hier gleich hoch weiter.
+			var spiegel := andere.terrain.daten.meeresspiegel()
+			if spiegel > TerrainDaten.KEIN_WASSER:
+				w.pinsel._ziel_hoehe = spiegel + andere.ort.y - w.ort.y
+	w.offen = Rect2i()
+	w.offen_ebenen = 0
+	w.malt = true
+
+
+## Malt mit allen Karten, die der Pinsel an diesem Ort erreicht.
+func _tupfe_einmal(ort: Vector2, dt: float) -> void:
+	for w in _sichtbare():
+		if not w.malt:
+			if not w.flaeche().grow(_pinsel.radius + RAND_WEITE).has_point(ort):
+				continue
+			_beginne_auf(w)
+		w.pinsel.staerke = _pinsel.staerke
+		var r := w.pinsel.tupfe(w.lokal(ort), dt)
+		if r.has_area():
+			w.offen = w.offen.merge(r) if w.offen.has_area() else r
+			w.offen_ebenen |= w.pinsel.tupfer_ebenen
+
+
 func _tupfe(orte: PackedVector2Array, dt: float) -> void:
 	if Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang) and _e.druck and _zeiger[_maler].art == "pen":
 		_pinsel.staerke = (_e.glattstaerke if _glatt else _e.staerke) / 100.0 * lerpf(0.15, 1.6, _druck)
 	for ort in orte:
-		var r := _pinsel.tupfe(ort, dt / orte.size())
-		if r.has_area():
-			_offen = _offen.merge(r) if _offen.has_area() else r
-			_offen_ebenen |= _pinsel.tupfer_ebenen
+		_tupfe_einmal(ort, dt / orte.size())
 	# Dauert die Vorschau laenger, seltener zeichnen, damit der Pinsel fluessig bleibt.
 	var jetzt := Time.get_ticks_usec()
-	if jetzt < _naechste_vorschau or _offen_ebenen == 0:
+	if jetzt < _naechste_vorschau or not _welten.any(func(w: Welt) -> bool: return w.malt and w.offen_ebenen != 0):
 		return
-	_terrain.vorschau(_offen, _offen_ebenen)
-	if _offen_ebenen & TerrainDaten.Ebene.AUFKLEBER:
-		_bild.aktualisiere()
-	_offen = Rect2i()
-	_offen_ebenen = 0
+	for w in _welten:
+		if w.malt and w.offen_ebenen:
+			w.terrain.vorschau(w.offen, w.offen_ebenen)
+			if w.offen_ebenen & TerrainDaten.Ebene.AUFKLEBER:
+				w.bild.aktualisiere()
+			w.offen = Rect2i()
+			w.offen_ebenen = 0
 	var ende := Time.get_ticks_usec()
 	_naechste_vorschau = ende + (ende - jetzt) * 2
 
@@ -665,26 +743,32 @@ func _tupfe(orte: PackedVector2Array, dt: float) -> void:
 func _klebe() -> void:
 	if _treffer.is_empty():
 		return
-	var typ := _pinsel.aufkleber_typ
-	var vorher := _pinsel.ebenen
-	_pinsel.ebenen = 0
+	var w: Welt = _treffer.welt
+	if not w.malt:
+		_ansatz = w.gemeinsam(Vector2(_treffer.ort.x, _treffer.ort.z))
+		_beginne_auf(w)
+	var p := w.pinsel
+	var typ := p.aufkleber_typ
+	var hier := { ort = _treffer.ort + w.ort }
+	var vorher := p.ebenen
+	p.ebenen = 0
 	if _umgekehrt:
-		_pinsel.reisse_ab(_treffer.ort, _pinsel.radius + 0.2, typ)
+		p.reisse_ab(_treffer.ort, p.radius + 0.2, typ)
 	else:
-		var weg: Vector3 = _treffer.ort - _letzter_treffer.ort if _letzter_treffer else Vector3.ZERO
-		var weite := _pinsel.radius * 2.0 * typ.abstand
-		if _pinsel.streuung > 0.0:
-			weite = minf(weite, maxf(_pinsel.streuung * 0.3, 0.1)) # Dichter ansetzen, damit die Flaeche sich fuellt.
+		var weg: Vector3 = hier.ort - _letzter_treffer.ort if _letzter_treffer else Vector3.ZERO
+		var weite := p.radius * 2.0 * typ.abstand
+		if p.streuung > 0.0:
+			weite = minf(weite, maxf(p.streuung * 0.3, 0.1)) # Dichter ansetzen, damit die Flaeche sich fuellt.
 		elif _letzter_treffer.is_empty() and typ.folgt_strich:
-			_letzter_treffer = _treffer # Erst mit der Bewegung steht die Richtung fest.
-			_pinsel.ebenen = vorher
+			_letzter_treffer = hier # Erst mit der Bewegung steht die Richtung fest.
+			p.ebenen = vorher
 			return
 		if _letzter_treffer.is_empty() or weg.length() >= weite:
-			if _pinsel.klebe(_treffer, weg) or _pinsel.streuung > 0.0:
-				_letzter_treffer = _treffer
-	if _pinsel.ebenen:
-		_bild.aktualisiere()
-	_pinsel.ebenen |= vorher
+			if p.klebe(_treffer, weg) or p.streuung > 0.0:
+				_letzter_treffer = hier
+	if p.ebenen:
+		w.bild.aktualisiere()
+	p.ebenen |= vorher
 
 
 func _beende_alles() -> void:
@@ -695,12 +779,46 @@ func _beende_alles() -> void:
 ## Zeigt eine losgelassene Linie, so frueh es geht. Rueckgaengig, das Flussnetz und die Umgebung folgen ein Bild spaeter.
 func _zeige_linie() -> void:
 	_linie_gezeigt = true
-	_pinsel.netz_spaeter = true
-	_pinsel.linie(_linie())
-	_pinsel.netz_spaeter = false
-	_terrain.vorschau(_pinsel.bereich, _pinsel.ebenen)
+	_ziehe_linie(true)
+	for w in _welten:
+		if w.malt:
+			w.terrain.vorschau(w.pinsel.bereich, w.pinsel.ebenen)
 	if not _pinsel.ebenen & TerrainDaten.Ebene.KANTEN: # Kanten fehlen in der Vorschau, sie loesen die Spur gleich selbst ab.
 		_entferne_band()
+
+
+## Zeichnet die gezogene Linie auf jede Karte, ueber die sie laeuft. Jede bekommt sie ganz und sieht dabei auch das Gelaende
+## der anderen, sonst laege eine Strasse an der Grenze verschieden hoch oder ein Fluss floesse aufeinander zu.
+func _ziehe_linie(netz_spaeter := false) -> void:
+	var pfad := _linie()
+	var um := Rect2(pfad[0], Vector2.ZERO)
+	for p in pfad:
+		um = um.expand(p)
+	var dabei: Array[Welt] = [_w]
+	for w in _sichtbare():
+		if w != _w and w.flaeche().grow(_pinsel.radius + RAND_WEITE).intersects(um, true):
+			_beginne_auf(w)
+			dabei.append(w)
+	if _pinsel.werkzeug == W.REIHE and _pinsel.typ and _pinsel.typ.art == TerrainObjektTyp.Art.KETTE:
+		for w in dabei:
+			pfad = w.pfad_gemeinsam(w.pinsel._schliesse_reihe_an(w.pfad_lokal(pfad)))
+	for w in dabei:
+		w.pinsel.umgebung = _umgebung.bind(w) if dabei.size() > 1 else Callable()
+	for w in dabei:
+		w.pinsel.netz_spaeter = netz_spaeter
+		w.pinsel.linie(w.pfad_lokal(pfad))
+		w.pinsel.netz_spaeter = false
+
+
+## Hoehe und Wasserspiegel neben einer Karte, wie sie vor dem Strich waren, gesehen von dieser Karte aus.
+func _umgebung(ort: Vector2, von: Welt) -> Vector2:
+	var p := von.gemeinsam(ort)
+	for w in _welten:
+		if w.malt and w != von and w.enthaelt(p):
+			var hier := w.pinsel.vorher_bei(w.lokal(p))
+			var ab := w.ort.y - von.ort.y
+			return Vector2(hier.x + ab, hier.y + ab if hier.y > TerrainDaten.KEIN_WASSER else hier.y)
+	return Vector2(von.terrain.daten.hoehe_bei(ort), TerrainDaten.KEIN_WASSER)
 
 
 func _beende_strich() -> void:
@@ -714,21 +832,34 @@ func _beende_strich() -> void:
 			return
 		Tut.STEMPELT:
 			_maler = -1
-			_stelle_pinsel_ein(false)
-			_pinsel.umkehren = _umgekehrt
-			_pinsel.beginne(_terrain.daten, _ort)
-			_pinsel.tupfe(_ort)
+			_ansatz = _ort
+			_beginne_auf(_w)
+			_tupfe_einmal(_ort, 0.033)
 		Tut.ZIEHT_LINIE:
 			if not gezeigt:
-				_pinsel.linie(_linie())
+				_ziehe_linie()
 		Tut.MALT:
 			if _zuletzt != _ort:
 				_male_weiter(0.016)
 	_maler = -1
-	var strich := _pinsel.beende()
-	if strich:
-		_terrain.aktualisiere(_pinsel.bereich, _pinsel.ebenen)
-		_merke(strich, _pinsel.ebenen)
+	var teile: Array[Dictionary] = []
+	var gemalt: Array[Welt] = []
+	for w in _welten:
+		if not w.malt:
+			continue
+		w.malt = false
+		w.pinsel.umgebung = Callable()
+		if not w.pinsel.bereich.has_area() and not w.pinsel.ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
+			continue
+		var strich := w.pinsel.beende()
+		if strich.is_empty() or (w != _w and strich.vorher == strich.nachher): # Nebenan nur gestreift.
+			continue
+		w.terrain.aktualisiere(w.pinsel.bereich, w.pinsel.ebenen)
+		teile.append({ welt = w, vorher = strich.vorher, nachher = strich.nachher })
+		gemalt.append(w)
+	if teile:
+		teile.append_array(_schliesse_naehte(gemalt))
+		_merke(teile)
 	_entferne_band() # Erst jetzt ist das Ergebnis an seiner Stelle.
 	if _tut == Tut.STEMPELT and _e.form_wuerfelt:
 		_e.form_drehung = float(randi_range(0, 359))
@@ -738,44 +869,57 @@ func _beende_strich() -> void:
 
 func _verwirf_strich() -> void:
 	_linie_fertig = false
+	_linie_gezeigt = false
 	_maler = -1
 	_entferne_band()
 	if _tut == Tut.ZIEHT_PUNKT:
 		_linien.verwirf()
-	elif _tut != Tut.STEMPELT:
-		var strich := _pinsel.beende()
-		if strich:
-			_stelle_her(strich.vorher)
+	for w in _welten:
+		if w.malt:
+			w.malt = false
+			var strich := w.pinsel.beende()
+			if strich:
+				_stelle_her(w, strich.vorher)
 
 
-## Nimmt einen fertigen Schritt in die Liste fuer Rueckgaengig auf.
-func _merke(schritt: Dictionary, ebenen: int) -> void:
-	_zurueck.append(schritt)
+## Nimmt einen fertigen Schritt in die Liste fuer Rueckgaengig auf, je Karte { welt, vorher, nachher }.
+func _merke(teile: Array[Dictionary]) -> void:
+	_zurueck.append({ teile = teile })
 	if _zurueck.size() > SCHRITTE:
 		_zurueck.pop_front()
 	_vor.clear()
-	if ebenen & (TerrainDaten.Ebene.HOEHE | TerrainDaten.Ebene.AUFKLEBER | TerrainDaten.Ebene.OBJEKTE):
-		_kleber_offen = schritt
-	_geaendert()
+	for t in teile:
+		if t.nachher.has("hoehen") or t.nachher.has("aufkleber") or t.nachher.has("objekte"):
+			_kleber_offen.append(t)
+	_geaendert(_welten_in(teile))
 
 
-## Setzt das Terrain auf einen frueheren Zustand und zieht die Aufkleber nach.
-func _stelle_her(zustand: Dictionary) -> void:
-	var d := _terrain.daten
+static func _welten_in(teile: Array) -> Array[Welt]:
+	var aus: Array[Welt] = []
+	for t: Dictionary in teile:
+		if not aus.has(t.welt):
+			aus.append(t.welt)
+	return aus
+
+
+## Setzt eine Karte auf einen frueheren Zustand und zieht die Aufkleber nach.
+func _stelle_her(w: Welt, zustand: Dictionary) -> void:
+	var d := w.terrain.daten
 	var davor := { typen = d.typen.duplicate(), objekte = d.objekte.duplicate() }
-	_terrain.wende_an(zustand)
+	w.terrain.wende_an(zustand)
 	if zustand.has("groesse"):
-		_bild.baue_neu()
+		w.bild.baue_neu()
+		_grenzen = null
 	else:
-		_bild.aktualisiere(_wo_boden(zustand), wo_objekte(davor, zustand))
+		w.bild.aktualisiere(_wo_boden(w, zustand), wo_objekte(davor, zustand))
 
 
 ## Wo ein Zustand die Hoehen aendert, in Metern.
-func _wo_boden(zustand: Dictionary) -> Rect2:
+func _wo_boden(w: Welt, zustand: Dictionary) -> Rect2:
 	if not zustand.has("hoehen"):
 		return Rect2()
 	var r: Rect2i = zustand.bereich
-	return Rect2(Vector2(r.position) * TerrainDaten.ZELLE - Vector2.ONE * _terrain.daten.groesse * 0.5, Vector2(r.size) * TerrainDaten.ZELLE)
+	return Rect2(Vector2(r.position) * TerrainDaten.ZELLE - Vector2.ONE * w.terrain.daten.groesse * 0.5, Vector2(r.size) * TerrainDaten.ZELLE)
 
 
 ## Umfasst alle Objekte, die es nur in einem der beiden Zustaende gibt.
@@ -801,26 +945,40 @@ static func wo_objekte(a: Dictionary, b: Dictionary) -> Rect2:
 	return aus
 
 
-func _merke_linienschritt(e: Dictionary, nr_vorher: int) -> void:
-	_terrain.aktualisiere(e.bereich, e.ebenen)
-	_merke({ vorher = e.vorher, nachher = e.nachher, linie_vorher = nr_vorher, linie_nachher = e.stelle }, e.ebenen)
+func _merke_linienschritt(e: Dictionary, nr_vorher: int, w: Welt) -> void:
+	w.terrain.aktualisiere(e.bereich, e.ebenen)
+	var teile: Array[Dictionary] = [{ welt = w, vorher = e.vorher, nachher = e.nachher, linie_vorher = nr_vorher, linie_nachher = e.stelle }]
+	if _e.grenzen and _hole_grenzen().am_rand(_grenz_welten.find(w), e.bereich):
+		teile.append_array(_gleiche_grenzen_an([w]))
+	_merke(teile)
 
 
-func _wende_an(zustand: Dictionary, linie: int) -> void:
-	_stelle_her(zustand)
-	if _linien.an:
-		_linien.nr = linie
-		_linien.lies()
-	if zustand.has("groesse"):
-		_terrain.zeige_hoehenlinien(_e.linien)
-		_stelle_kamera()
-	_geaendert()
+## Geht einen Schritt zurueck ("vorher") oder wieder vor ("nachher").
+func _wende_an(schritt: Dictionary, wohin: String) -> void:
+	var teile: Array = schritt.teile.duplicate()
+	if wohin == "vorher": # Angeglichen wurde zuletzt, also kommt das zuerst weg.
+		teile.reverse()
+	for t: Dictionary in teile:
+		_stelle_her(t.welt, t[wohin])
+		if t[wohin].has("groesse"):
+			t.welt.terrain.zeige_hoehenlinien(_e.linien)
+			_stelle_kamera()
+	for w in _welten_in(teile):
+		if w.linien.an:
+			w.linien.nr = -1
+			for t: Dictionary in teile:
+				if t.welt == w and t.has("linie_" + wohin):
+					w.linien.nr = t["linie_" + wohin]
+			w.linien.lies()
+	_geaendert(_welten_in(teile))
 
 
-func _geaendert() -> void:
+func _geaendert(welten: Array[Welt]) -> void:
 	_sichern_in = 0.7
-	_striche += 1
-	_merke_ungesendet(true)
+	for w in welten:
+		w.striche += 1
+		w.ungesendet = true
+	_melde_ungesendet()
 	_melde_zustand()
 
 
@@ -863,7 +1021,7 @@ func _als_form(hin: PackedVector2Array, zurueck := PackedVector2Array()) -> Stri
 	zurueck.reverse()
 	var aus := PackedStringArray()
 	for p in hin + zurueck:
-		var ort := _terrain.to_global(Vector3(p.x, _terrain.daten.hoehe_bei(p) + 0.05, p.y))
+		var ort := Vector3(p.x, _hoehe_bei(p) + 0.05, p.y)
 		if not _kamera.is_position_behind(ort):
 			var auf := _kamera.unproject_position(ort)
 			aus.append("%.1f %.1f" % [auf.x, auf.y])
@@ -920,29 +1078,230 @@ func _schiebe(von: Vector2, nach: Vector2) -> void:
 
 
 func _zoome(faktor: float) -> void:
-	_abstand = clampf(_abstand * faktor, 1.5, 400.0)
+	_abstand = clampf(_abstand * faktor, 1.5, maxf(400.0, _feld().size[_feld().size.max_axis_index()] * 0.9))
 	if faktor < 1.0: # Beim Naeherkommen auf den Boden zu, sonst kaeme man an Berge nie dicht heran.
-		_ziel.y = lerpf(_ziel.y, _terrain.daten.hoehe_bei(Vector2(_ziel.x, _ziel.z)), minf((1.0 - faktor) * 1.5, 1.0))
+		_ziel.y = lerpf(_ziel.y, _hoehe_bei(Vector2(_ziel.x, _ziel.z)), minf((1.0 - faktor) * 1.5, 1.0))
 	_stelle_kamera()
 
 
 func _zeige_alles() -> void:
-	_ziel = Vector3.ZERO
+	_zeige_feld(_feld())
+
+
+func _zeige_feld(feld: Rect2) -> void:
+	_ziel = Vector3(feld.get_center().x, 0.0, feld.get_center().y)
 	_gier = 0.6
 	_neigung = 0.8
-	_abstand = _terrain.daten.groesse * 0.55
+	_abstand = maxf(feld.size.x, feld.size.y) * (0.55 if feld == _w.flaeche() else 0.75) # Mehrere sollen alle ins Bild.
 	_stelle_kamera()
 
 
 func _stelle_kamera() -> void:
-	var halb := _terrain.daten.groesse * 0.5
-	_ziel.x = clampf(_ziel.x, -halb, halb)
-	_ziel.z = clampf(_ziel.z, -halb, halb)
+	var feld := _feld()
+	_ziel.x = clampf(_ziel.x, feld.position.x, feld.end.x)
+	_ziel.z = clampf(_ziel.z, feld.position.y, feld.end.y)
 	var weg := Vector3(sin(_gier) * cos(_neigung), sin(_neigung), cos(_gier) * cos(_neigung))
 	var ort := _ziel + weg * _abstand
-	ort.y = maxf(ort.y, _terrain.daten.hoehe_bei(Vector2(ort.x, ort.z)) + minf(1.0, _abstand * 0.25))
+	ort.y = maxf(ort.y, _hoehe_bei(Vector2(ort.x, ort.z)) + minf(1.0, _abstand * 0.25))
 	_kamera.look_at_from_position(ort, _ziel, Vector3.UP if _neigung < 1.5 else -Vector3(sin(_gier), 0.0, cos(_gier)))
-	_linien.queue_redraw()
+	for w in _welten:
+		w.linien.queue_redraw()
+
+#endregion
+
+#region Mehrere Karten
+
+func _sichtbare() -> Array[Welt]:
+	return _welten.filter(func(w: Welt) -> bool: return w.sichtbar)
+
+
+## Rechteck um alle sichtbaren Karten.
+func _feld() -> Rect2:
+	var aus := _w.flaeche()
+	for w in _sichtbare():
+		aus = aus.merge(w.flaeche())
+	return aus
+
+
+func _welt_bei(p: Vector2) -> Welt:
+	if _w.enthaelt(p):
+		return _w
+	for w in _sichtbare():
+		if w.enthaelt(p):
+			return w
+	return null
+
+
+func _hoehe_bei(p: Vector2) -> float:
+	var w := _welt_bei(p)
+	return (w if w else _w).hoehe_bei(p)
+
+
+## Stellt die Karten aus Godot auf. Ohne welche bleibt es bei der einen, die schon da ist.
+func _stelle_auf(karten: Array[Dictionary]) -> void:
+	_beende_alles()
+	_leere_schritte()
+	for w: Welt in _welten.slice(maxi(karten.size(), 1)):
+		w.raeume_ab()
+	_welten = _welten.slice(0, maxi(karten.size(), 1))
+	for i in karten.size():
+		var k := karten[i]
+		if i == _welten.size():
+			var neu := Welt.new()
+			neu.terrain = TerrainWelt.new()
+			for was: StringName in [&"merke_treffbar", &"nur_zeichnen", &"monster_spawnen", &"gebiete_musik", &"parallax", &"wasser_sperrt"]:
+				neu.terrain.set(was, _welten[0].terrain.get(was))
+			_welten.append(neu)
+		var w := _welten[i]
+		w.name = k.name
+		w.karte = k.karte
+		w.stand = k.stand
+		w.ort = k.ort
+		w.ersetzt = false
+		w.ungesendet = k.get("ungesendet", false)
+		if w.terrain.aussehen != k.aussehen:
+			w.terrain.aussehen = k.aussehen
+		if w.terrain.daten != k.daten:
+			w.terrain.daten = k.daten
+		w.terrain.position = k.ort
+		if not w.terrain.is_inside_tree():
+			add_child(w.terrain)
+	for w in _welten:
+		_statte_aus(w)
+		w.zeige(true)
+	_grenzen = null
+	_unter = null
+	_ort = Vector2.INF
+	_treffer = {}
+	_w = _welten[0]
+	_ungesendet = _welten.any(func(w: Welt) -> bool: return w.ungesendet)
+
+
+## Gibt einer Karte ihre Aufkleber und Linien.
+func _statte_aus(w: Welt) -> void:
+	if w.bild == null:
+		w.bild = Aufkleberbild.new()
+		w.bild.terrain = w.terrain
+		w.terrain.add_child(w.bild)
+		w.linien = Linienbild.new()
+		w.linien.terrain = w.terrain
+		w.linien.kamera = _kamera
+		w.linien.skala = _skala
+		w.linien.set_anchors_preset(Control.PRESET_FULL_RECT)
+		w.linien.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ebene.add_child(w.linien)
+		w.linien.geaendert.connect(_merke_linienschritt.bind(w))
+		w.linien.gewaehlt.connect(_melde_linie)
+		w.linien.gemeldet.connect(_hinweis)
+	w.bild.baue_neu()
+	w.linien.rasten = _e.rasten
+	w.linien.nr = -1
+	w.linien.an = _werkzeug == W.LINIE
+	w.terrain.zeige_hoehenlinien(_e.linien)
+
+
+func _waehle_welt(w: Welt) -> void:
+	if w == null or w == _w:
+		return
+	_w = w
+	_melde_zustand()
+	_melde_karten()
+
+
+## Tippt man eine Linie an, wird ihre Karte zur gewaehlten.
+func _greife_linie(maus: Vector2) -> bool:
+	var reihenfolge: Array[Welt] = [_w]
+	for w in _sichtbare():
+		if w != _w:
+			reihenfolge.append(w)
+	for w in reihenfolge:
+		if w.linien.greife(maus):
+			_waehle_welt(w)
+			_melde_linie()
+			return true
+	return false
+
+
+## Ausgeblendete Karten zeichnet niemand, sie bleiben auch beim Malen und Angleichen, wie sie sind.
+func _schalte_karte(w: Welt, an: bool) -> void:
+	var bisher := _sichtbare()
+	if w.sichtbar == an or (not an and bisher.size() < 2):
+		_melde_karten()
+		return
+	w.zeige(an)
+	_grenzen = null
+	_ort = Vector2.INF
+	_treffer = {}
+	if not an and w == _w:
+		_w = _sichtbare()[0]
+	if an and _e.grenzen: # Sie richtet sich nach denen, an denen inzwischen gemalt wurde.
+		var teile := _gleiche_grenzen_an(bisher)
+		if teile:
+			_merke(teile)
+	_stelle_kamera()
+	_melde_linie()
+	_melde_zustand()
+	_melde_karten()
+
+
+func _hole_grenzen() -> Grenzen:
+	if _grenzen == null:
+		_grenz_welten = _sichtbare()
+		var karten: Array[TerrainDaten] = []
+		var orte: Array[Vector3] = []
+		for w in _grenz_welten:
+			karten.append(w.terrain.daten)
+			orte.append(w.ort)
+		_grenzen = Grenzen.new(karten, orte)
+	return _grenzen
+
+
+## Passt die sichtbaren Karten aneinander an und zeigt es. "fuehrt" und "davor" wie in terrain_grenzen.gd.
+func _gleiche_grenzen_an(fuehrt: Array[Welt] = [], davor: Array[TerrainDaten] = []) -> Array[Dictionary]:
+	var g := _hole_grenzen()
+	var nummern := PackedInt32Array()
+	for w in fuehrt:
+		nummern.append(_grenz_welten.find(w))
+	var teile: Array[Dictionary] = []
+	for s in g.gleiche_an(_e.uebergang, nummern, davor):
+		var w := _grenz_welten[s.karte]
+		w.terrain.aktualisiere(s.bereich, s.ebenen)
+		teile.append({ welt = w, vorher = s.vorher, nachher = s.nachher })
+	return teile
+
+
+## Der Knopf dafuer. Liefert, wie viele Karten sich geaendert haben.
+func _gleiche_an() -> int:
+	if _sichtbare().size() < 2:
+		return 0
+	var teile := _gleiche_grenzen_an()
+	if teile:
+		_merke(teile)
+	return teile.size()
+
+
+## Nach einem Strich: Mit der Option ziehen alle Nachbarn nach. Ohne sie bleibt nur heil, was der Strich selbst ueber die
+## Grenze hinweg veraendert hat. Glaetten etwa rechnet auf jeder Karte mit anderen Nachbarpunkten.
+func _schliesse_naehte(gemalt: Array[Welt]) -> Array[Dictionary]:
+	if _sichtbare().size() < 2 or (gemalt.size() < 2 and not _e.grenzen):
+		return []
+	var g := _hole_grenzen()
+	if not gemalt.any(func(w: Welt) -> bool: return g.am_rand(_grenz_welten.find(w), w.pinsel.bereich)):
+		return []
+	var davor: Array[TerrainDaten] = []
+	if not _e.grenzen:
+		for w in _grenz_welten:
+			davor.append(w.pinsel._vorher() if w in gemalt else w.terrain.daten)
+	return _gleiche_grenzen_an(gemalt, davor)
+
+
+func _melde_karten() -> void:
+	if _web:
+		var liste := []
+		for w in _welten:
+			# Alle liegen in derselben Szene, darum genuegt hier der Name des Nodes.
+			liste.append({ name = w.name.get_slice(" – ", 1) if w.name.contains(" – ") else w.name, groesse = w.terrain.daten.groesse, sichtbar = w.sichtbar, gewaehlt = w == _w })
+		_web.karten(JSON.stringify(liste))
 
 #endregion
 
@@ -987,30 +1346,32 @@ func _nimm_formbild(inhalt: String) -> void:
 	_web.form(JSON.stringify(_katalog.form_als_eintrag(schluessel)))
 
 
-## "aus_godot" heisst, dass es dort nichts Neues zu senden gibt.
-func _tausche_karte(karte: TerrainDaten, aus_godot := false) -> void:
+func _leere_schritte() -> void:
 	_zurueck.clear()
 	_vor.clear()
+	_kleber_offen = []
+
+
+## Setzt eine ganz andere Karte an die Stelle der gewaehlten.
+func _tausche_karte(karte: TerrainDaten) -> void:
+	_leere_schritte()
 	_ort = Vector2.INF
+	_treffer = {}
 	_terrain.daten = karte
-	_terrain.zeige_hoehenlinien(_e.linien)
-	_bild.baue_neu()
-	_linien.nr = -1
-	_linien.lies()
+	_grenzen = null
+	_statte_aus(_w)
+	_w.ersetzt = true
 	_zeige_alles()
-	if aus_godot:
-		_melde_zustand()
-	else:
-		_geaendert()
+	_geaendert([_w])
 
 
 func _aendere_groesse(meter: int) -> void:
-	if meter == _terrain.daten.groesse or not meter in TerrainDaten.GROESSEN:
+	if meter == _terrain.daten.groesse or not meter in TerrainDaten.GROESSEN or _welten.size() > 1: # Sonst klaffte eine Luecke.
 		return
-	var schritt := { vorher = _terrain.daten.gesamt(), nachher = _terrain.daten.in_groesse(meter) }
+	var schritt := { teile = [{ welt = _w, vorher = _terrain.daten.gesamt(), nachher = _terrain.daten.in_groesse(meter) }] }
 	_zurueck.append(schritt)
 	_vor.clear()
-	_wende_an(schritt.nachher, -1)
+	_wende_an(schritt, "nachher")
 	_zeige_alles()
 
 
@@ -1032,7 +1393,7 @@ func _schliesse_an(nachbar: TerrainDaten) -> void:
 	var nachher := d.lies(streifen, EBENEN)
 	nachher.angeschlossen = d.angeschlossen
 	_terrain.aktualisiere(streifen, EBENEN)
-	_merke({ vorher = vorher, nachher = nachher }, EBENEN)
+	_merke([{ welt = _w, vorher = vorher, nachher = nachher }] as Array[Dictionary])
 
 
 ## Faengt die Karte daneben an. Ihr Rand passt schon zu dieser.
@@ -1045,7 +1406,6 @@ func _beginne_nachbarn() -> void:
 		summe += alt.hoehen[alt._randpunkt(seite, i, 0)]
 	d.hoehen.fill(summe / alt.punkte())
 	d.schliesse_an(TerrainDaten.gegenueber(seite), alt, _e.uebergang)
-	_ersetzt = true
 	_tausche_karte(d)
 
 
@@ -1063,61 +1423,82 @@ func _exportiere() -> void:
 
 #region Austausch mit Godot
 
-## Uebernimmt Typen und Texturen aus Godot und liefert die Karte. "mit_altem" holt dabei zurueck, was hier noch nicht gesendet ist.
-func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> TerrainDaten:
+## Uebernimmt Typen und Texturen aus Godot und liefert die Karten. "mit_altem" holt dabei zurueck, was hier noch nicht
+## gesendet ist. Leer heisst, dass das Paket nicht lesbar war.
+func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]:
 	var paket := Paket.entpacke(bytes)
 	if paket.fehler:
 		_hinweis(paket.fehler)
-		return null
+		return []
 	_katalog.nimm(paket)
-	_godot = { name = paket.name, karte = paket.karte, stand = paket.stand, verzeichnis = paket.verzeichnis }
-	_ersetzt = false
-	var karte: TerrainDaten = paket.daten
-	var alt := FileAccess.get_file_as_bytes(UNGESENDET) if mit_altem and FileAccess.file_exists(UNGESENDET) else PackedByteArray()
-	if alt:
-		var a := Paket.lies_antwort(alt, _godot.verzeichnis)
-		if not a.fehler and a.karte == paket.karte:
-			if a.stand == paket.stand and not a.ersetzt: # In Godot hat sich nichts getan, also geht es hier einfach weiter.
-				karte = a.daten
-				_ungesendet = true
+	_godot = { verzeichnis = paket.verzeichnis }
+	_alte_fassung.clear()
+	var karten: Array[Dictionary] = paket.karten
+	if not mit_altem:
+		_schreibe(UNGESENDET, PackedByteArray())
+		return karten
+	var alt := FileAccess.get_file_as_bytes(UNGESENDET) if FileAccess.file_exists(UNGESENDET) else PackedByteArray()
+	var a := Paket.lies_antwort(alt, _godot.verzeichnis) if alt else { fehler = "leer" }
+	if a.fehler:
+		return karten
+	for k: Dictionary in a.karten:
+		for neu in karten:
+			if neu.karte != k.karte:
+				continue
+			if k.stand == neu.stand and not k.ersetzt: # In Godot hat sich nichts getan, also geht es hier einfach weiter.
+				neu.daten = k.daten
+				neu.ungesendet = true
 			else:
-				_alte_fassung = alt
-	return karte
+				_alte_fassung.append(k)
+	return karten
 
 
 func _nimm_alte_fassung() -> void:
-	var a := Paket.lies_antwort(_alte_fassung, _godot.verzeichnis)
-	_alte_fassung.clear()
-	if a.fehler:
-		_hinweis(a.fehler)
-		return
-	_godot.stand = a.stand # So fragt Godot vor dem Ersetzen nach.
-	_ersetzt = a.ersetzt
-	_tausche_karte(a.daten)
+	var alte := _alte_fassung
+	_alte_fassung = []
+	for k in alte:
+		for w in _welten:
+			if w.karte == k.karte:
+				_waehle_welt(w)
+				_tausche_karte(k.daten)
+				w.stand = k.stand # So fragt Godot vor dem Ersetzen nach.
+				w.ersetzt = k.ersetzt
 
 
+## Alles, was Godot noch nicht hat.
 func _antwort() -> PackedByteArray:
-	return Paket.packe_antwort(_terrain.daten, _godot.karte, _godot.stand, _ersetzt)
+	var karten: Array[Dictionary] = []
+	for w in _welten:
+		if w.ungesendet:
+			karten.append({ daten = w.terrain.daten, karte = w.karte, stand = w.stand, ersetzt = w.ersetzt })
+	return Paket.packe_antwort(karten)
 
 
-func _ist_gesendet(stand: String) -> void:
-	_godot.stand = stand
-	_ersetzt = false
-	if _striche == _gesendet_bei:
-		_merke_ungesendet(false)
-	else:
+## "antwort" nennt zu jeder angekommenen Karte ihren neuen Stand in Godot.
+func _ist_gesendet(antwort: String) -> void:
+	var staende: Variant = JSON.parse_string(antwort)
+	if not staende is Dictionary:
+		return
+	for w in _welten:
+		if staende.has(w.karte):
+			w.stand = staende[w.karte]
+			w.ersetzt = false
+			w.ungesendet = w.striche != w.gesendet_bei
+	_melde_ungesendet()
+	if _ungesendet:
 		_sichern_in = 0.1
 
 
-func _merke_ungesendet(an: bool) -> void:
+func _melde_ungesendet() -> void:
 	if _godot.is_empty():
 		return
-	if not an:
+	var da := _welten.any(func(w: Welt) -> bool: return w.ungesendet)
+	if not da:
 		_sichern_in = -1.0
 		_schreibe(UNGESENDET, PackedByteArray()) # Der Browser merkt sich nur Geschriebenes, kein Loeschen.
-	if _ungesendet != an:
-		_ungesendet = an
-		_web.ungesendet(an)
+	_ungesendet = da
+	if _web:
+		_web.ungesendet(da)
 
 
 func _schreibe(pfad: String, inhalt: PackedByteArray) -> void:
@@ -1144,8 +1525,10 @@ func _melde_stand() -> void:
 		return
 	var text := ""
 	if _ort != Vector2.INF:
-		var hier := _terrain.daten.hoehe_bei(_ort)
-		text = "Höhe %s m · Neigung %d°" % [("%.2f" % hier).replace(".", ","), roundi(_terrain.daten.neigung_bei(_ort))]
+		var w := _welt_bei(_ort)
+		w = w if w else _w
+		var hier := w.hoehe_bei(_ort)
+		text = "Höhe %s m · Neigung %d°" % [("%.2f" % (hier - w.ort.y)).replace(".", ","), roundi(w.terrain.daten.neigung_bei(w.lokal(_ort)))]
 		if _maler >= 0 and _tut in [Tut.MALT, Tut.ZIEHT_LINIE]:
 			text += " · seit Ansatz %s m" % ("%+.2f" % (hier - _start_hoehe)).replace(".", ",")
 	_web.stand(Engine.get_frames_per_second(), text)
@@ -1156,7 +1539,7 @@ func _melde_linie() -> void:
 	if _web == null or not _linien.an:
 		return
 	var l := _linien.markiert()
-	var aus := { zahl = _linien.nummern.size(), punkt = _linien.punkt, art = -1 }
+	var aus := { zahl = _sichtbare().reduce(func(zahl: int, w: Welt) -> int: return zahl + w.linien.nummern.size(), 0), punkt = _linien.punkt, art = -1 }
 	if l:
 		aus.art = l.art
 		aus.punkte = l.punkte.size()

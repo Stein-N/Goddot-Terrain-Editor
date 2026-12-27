@@ -16,6 +16,7 @@ extends Node3D
 var im_wasser := false ## Zum Abfragen im Spiel.
 
 var _box := AABB()
+var _zeit := 0.0 ## Sekunden Spielzeit. Die Uhr des Rechners liefe in Pause und Zeitlupe weiter.
 
 
 func _ready() -> void:
@@ -47,7 +48,8 @@ func _messe() -> void:
 		_box = AABB(Vector3.ONE * -0.25, Vector3.ONE * 0.5)
 
 
-func _physics_process(_delta: float) -> void:
+func _physics_process(delta: float) -> void:
+	_zeit += delta
 	var koerper := get_parent() as RigidBody3D
 	if koerper == null or koerper.freeze:
 		return
@@ -61,7 +63,6 @@ func _physics_process(_delta: float) -> void:
 	if ort.y - _box.size.length() * 0.5 > spiegel:
 		return
 	var stroemung := karte.stroemung_bei(ort)
-	var zeit := Time.get_ticks_msec() * 0.001
 	var gewicht := koerper.mass * 9.8 * koerper.gravity_scale
 	var lage := koerper.global_transform
 	var hoehe := maxf(minf(_box.size.x, minf(_box.size.y, _box.size.z)) * 0.5, 0.05)
@@ -69,7 +70,7 @@ func _physics_process(_delta: float) -> void:
 	# Acht Ecken tauchen einzeln ein, dadurch richtet sich der Koerper von selbst auf.
 	for i in 8:
 		var ecke := lage * _box.get_center().lerp(_box.get_endpoint(i), 0.7)
-		var welle := schaukeln * sin(zeit * 1.7 + ecke.x * 0.9 + ecke.z * 0.7)
+		var welle := schaukeln * sin(_zeit * 1.7 + ecke.x * 0.9 + ecke.z * 0.7)
 		var anteil := clampf((spiegel + welle - ecke.y) / hoehe + 0.5, 0.0, 1.0)
 		if anteil <= 0.0:
 			continue

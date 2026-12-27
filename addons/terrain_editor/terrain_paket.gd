@@ -1,13 +1,15 @@
 @tool
 extends RefCounted
-## Verpackt eine Karte fuer den Web-Editor und liest zurueck, was von dort kommt.
+## Verpackt Karten fuer den Web-Editor und liest zurueck, was von dort kommt.
 ##
-## Hin gehen Karte, Aussehen und alle Typen. Eigene Texturen reisen als kleine Bilder mit, eigene Modelle nur als Box
-## in ihrer Groesse. Zurueck kommt nur die Karte. Zu welchem Typ etwas gehoert, sagt ein Schluessel, meist der Dateipfad.
+## Hin gehen bis zu vier zusammenhaengende Karten, ihr Aussehen und alle Typen. Eigene Texturen reisen als kleine Bilder
+## mit, eigene Modelle nur als Box in ihrer Groesse. Zurueck kommen nur die Karten, die sich geaendert haben. Zu welchem
+## Typ etwas gehoert, sagt ein Schluessel, meist der Dateipfad.
 ## Zurueck kommen reine Zahlen und Texte, nie Ressourcen: In denen koennten Skripte stecken, die der Editor ausfuehrt.
 
-const PROTOKOLL := 1 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
+const PROTOKOLL := 2 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
+const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
 const MAX_ENTPACKT := 256 * 1024 * 1024
 const ADDON := "res://addons/terrain_editor/"
 const BODEN_KANTE := 1024 ## Kantenlaenge verschickter Bodentexturen.
@@ -24,15 +26,25 @@ const BOXFARBE := Color(0.72, 0.68, 0.62)
 
 #region Godot -> Web
 
-## Alles, was der Web-Editor zu diesem Terrain braucht. "formen" sind eigene Pinselformen: Name -> Bild.
-static func packe(t: TerrainWelt, name: String, kennung: String, formen := {}) -> PackedByteArray:
-	var typen := alle_typen(t.daten)
+## Alles, was der Web-Editor braucht. "welten" sind { terrain, name, karte, ort }: "karte" ist die Kennung, unter der sie
+## zurueckkommt, "ort" ihr Platz neben den anderen. "formen" sind eigene Pinselformen: Name -> Bild.
+static func packe(welten: Array[Dictionary], formen := {}) -> PackedByteArray:
+	var daten: Array[TerrainDaten] = []
+	var karten := []
+	var aussehen := [] ## Meist haben alle dasselbe, das reist dann nur einmal.
+	for w in welten:
+		var t: TerrainWelt = w.terrain
+		daten.append(t.daten)
+		if not aussehen.has(t.aussehen):
+			aussehen.append(t.aussehen)
+		karten.append({ name = w.name, karte = w.karte, ort = w.ort, stand = stand(t.daten), inhalt = _lies_karte(t.daten), aussehen = aussehen.find(t.aussehen) })
+	var t: TerrainWelt = welten[0].terrain
+	var typen := alle_typen(daten)
 	var bilder := {}
 	for schluessel: String in formen:
 		bilder[schluessel] = _packe_bild(formen[schluessel], 128, true)
 	return _schreibe({
-		protokoll = PROTOKOLL, name = name, karte = kennung, stand = stand(t.daten), inhalt = _lies_karte(t.daten),
-		aussehen = _packe_aussehen(t.aussehen), formen = bilder,
+		protokoll = PROTOKOLL, karten = karten, aussehen = aussehen.map(_packe_aussehen), formen = bilder,
 		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _boxen(t, typ.szenen) }),
 		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE) }),
 		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE) }),
@@ -47,18 +59,18 @@ static func stand(d: TerrainDaten) -> String:
 	return h.finish().hex_encode().left(24)
 
 
-## Alle waehlbaren Typen und dazu die, die es nur auf dieser Karte gibt: je Liste aus LISTEN ein Verzeichnis Schluessel -> Typ.
-static func alle_typen(d: TerrainDaten) -> Array[Dictionary]:
+## Alle waehlbaren Typen und dazu die, die es nur auf diesen Karten gibt: je Liste aus LISTEN ein Verzeichnis Schluessel -> Typ.
+static func alle_typen(karten: Array[TerrainDaten]) -> Array[Dictionary]:
 	var aus: Array[Dictionary] = []
 	for paar: Array in [[TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp.EIGENE, TerrainObjektTyp], [TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp.EIGENE, TerrainFoliageTyp],
 			[TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, TerrainAufkleberTyp]]:
 		var hier := {}
 		for typ: Resource in lade_typen(paar[0], paar[1], paar[2]):
-			hier[schluessel_von(typ, 0)] = typ
-		var auf_karte: Array = d.get(LISTEN[aus.size()])
-		for nr in auf_karte.size():
-			if auf_karte[nr]:
-				hier[schluessel_von(auf_karte[nr], nr)] = auf_karte[nr]
+			hier[schluessel_von(typ)] = typ
+		for d in karten:
+			for typ: Resource in d.get(LISTEN[aus.size()]):
+				if typ:
+					hier[schluessel_von(typ)] = typ
 		aus.append(hier)
 	return aus
 
@@ -82,11 +94,12 @@ static func lade_typen(mitgeliefert: String, eigene: String, klasse: Script) -> 
 	return aus
 
 
-## Im Web haben eigene Typen keinen Dateipfad, dort steht der Schluessel als Notiz dabei.
-static func schluessel_von(typ: Resource, nr: int) -> String:
+## Im Web haben eigene Typen keinen Dateipfad, dort steht der Schluessel als Notiz dabei. Noch nie gespeicherte erkennt
+## Godot an ihrer Nummer im Speicher, die auch auf mehreren Karten eindeutig ist.
+static func schluessel_von(typ: Resource) -> String:
 	if typ == null:
 		return ""
-	return typ.get_meta(&"schluessel", typ.resource_path if typ.resource_path else "karte:%d" % nr)
+	return typ.get_meta(&"schluessel", typ.resource_path if typ.resource_path else "karte:%d" % typ.get_instance_id())
 
 
 static func _lies_karte(d: TerrainDaten) -> Dictionary:
@@ -95,9 +108,8 @@ static func _lies_karte(d: TerrainDaten) -> Dictionary:
 		aus[feld] = d.get(feld)
 	for liste in LISTEN:
 		var schluessel := PackedStringArray()
-		var hier: Array = d.get(liste)
-		for nr in hier.size():
-			schluessel.append(schluessel_von(hier[nr], nr))
+		for typ: Resource in d.get(liste):
+			schluessel.append(schluessel_von(typ))
 		aus[liste] = schluessel
 	aus[&"linien"] = d.linien.map(func(l: TerrainLinie) -> Dictionary: return _werte(l, true) if l else {})
 	return aus
@@ -186,7 +198,8 @@ static func _boxen(t: TerrainWelt, szenen: Array[PackedScene]) -> Array:
 
 #region Im Web auspacken
 
-## Liefert { fehler } oder dazu { name, karte, stand, daten, aussehen, formen, typen, foliage_typen, aufkleber_typen }.
+## Liefert { fehler } oder dazu { karten, formen, typen, foliage_typen, aufkleber_typen, verzeichnis }. Je Karte
+## { name, karte, ort, stand, daten, aussehen }.
 static func entpacke(bytes: PackedByteArray) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
@@ -200,15 +213,21 @@ static func entpacke(bytes: PackedByteArray) -> Dictionary:
 			typ.bilder = _baue_bilder(e.bilder))
 	for e: Dictionary in p.aufkleber_typen:
 		listen[2][e.schluessel] = _baue_typ(e, TerrainAufkleberTyp, func(typ: TerrainAufkleberTyp) -> void: typ.bilder = _baue_bilder(e.bilder))
-	var karte := _baue_karte(p.inhalt, listen)
-	if karte.fehler:
-		return karte
+	var aussehen := []
+	for i in p.aussehen.size():
+		aussehen.append(_baue_aussehen(p.aussehen[i], i))
+	var karten: Array[Dictionary] = []
+	for e: Dictionary in p.karten:
+		var karte := _baue_karte(e.inhalt, listen)
+		if karte.fehler:
+			return karte
+		karten.append({ name = e.name, karte = e.karte, ort = e.ort, stand = e.stand, daten = karte.daten, aussehen = aussehen[e.aussehen] })
 	var formen := {}
 	for schluessel: String in p.formen:
 		var bild := _bild_aus(p.formen[schluessel])
 		if bild:
 			formen[schluessel] = bild
-	var aus := { fehler = "", name = p.name, karte = p.karte, stand = p.stand, daten = karte.daten, aussehen = _baue_aussehen(p.aussehen), formen = formen }
+	var aus := { fehler = "", karten = karten, formen = formen }
 	for i in LISTEN.size():
 		aus[LISTEN[i]] = listen[i].values().filter(func(typ: Resource) -> bool: return typ != null)
 	aus.verzeichnis = listen
@@ -268,7 +287,7 @@ static func _textur_aus(bytes: PackedByteArray) -> Texture2D:
 	return ImageTexture.create_from_image(bild)
 
 
-static func _baue_aussehen(p: Dictionary) -> TerrainAussehen:
+static func _baue_aussehen(p: Dictionary, welches: int) -> TerrainAussehen:
 	var a := TerrainAussehen.new()
 	for was: StringName in p.werte:
 		a.set(was, p.werte[was])
@@ -291,7 +310,7 @@ static func _baue_aussehen(p: Dictionary) -> TerrainAussehen:
 			a.setze(nr, &"textur", textur)
 		if textur and e.has("relief"):
 			# Unter diesem Namen findet terrain_welt.gd das mitgeschickte Relief.
-			textur.take_over_path("res://paket/boden_%d" % nr)
+			textur.take_over_path("res://paket/%d/boden_%d" % [welches, nr])
 			a.reliefdaten[nr] = [textur.resource_path + "|||", e.relief]
 	return a
 
@@ -299,23 +318,33 @@ static func _baue_aussehen(p: Dictionary) -> TerrainAussehen:
 
 #region Web -> Godot
 
-## Die geaenderte Karte fuer den Rueckweg. "ersetzt" heisst, dass im Web eine ganz andere Karte geoeffnet wurde.
-static func packe_antwort(d: TerrainDaten, karte: String, stand_: String, ersetzt: bool) -> PackedByteArray:
-	return _schreibe({ protokoll = PROTOKOLL, karte = karte, stand = stand_, ersetzt = ersetzt, inhalt = _lies_karte(d) })
+## Die geaenderten Karten fuer den Rueckweg, je { daten, karte, stand, ersetzt }. "ersetzt" heisst, dass im Web eine ganz
+## andere Karte geoeffnet wurde.
+static func packe_antwort(karten: Array[Dictionary]) -> PackedByteArray:
+	return _schreibe({ protokoll = PROTOKOLL, karten = karten.map(func(k: Dictionary) -> Dictionary:
+		return { karte = k.karte, stand = k.stand, ersetzt = k.ersetzt, inhalt = _lies_karte(k.daten) }) })
 
 
 ## Liest den Rueckweg. "typen" ist das Verzeichnis aus alle_typen() oder entpacke(), nur daraus kommen Typen.
-## Liefert { fehler } oder dazu { karte, stand, ersetzt, daten }.
+## Liefert { fehler } oder dazu { karten }, je Karte { karte, stand, ersetzt, daten }.
 static func lies_antwort(bytes: PackedByteArray, typen: Array[Dictionary]) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
-	if not (p.get("karte") is String and p.get("stand") is String and p.get("ersetzt") is bool and p.get("inhalt") is Dictionary):
-		return { fehler = "Die Karte ist beschädigt angekommen." }
-	var karte := _baue_karte(p.inhalt, typen)
-	if karte.fehler:
-		return karte
-	return { fehler = "", karte = p.karte, stand = p.stand, ersetzt = p.ersetzt, daten = karte.daten }
+	var kaputt := { fehler = "Die Karte ist beschädigt angekommen." }
+	if not p.get("karten") is Array or p.karten.is_empty() or p.karten.size() > HOECHSTENS:
+		return kaputt
+	var karten: Array[Dictionary] = []
+	for e: Variant in p.karten:
+		if not (e is Dictionary and e.get("karte") is String and e.get("stand") is String and e.get("ersetzt") is bool and e.get("inhalt") is Dictionary):
+			return kaputt
+		if karten.any(func(k: Dictionary) -> bool: return k.karte == e.karte):
+			return kaputt
+		var karte := _baue_karte(e.inhalt, typen)
+		if karte.fehler:
+			return karte
+		karten.append({ karte = e.karte, stand = e.stand, ersetzt = e.ersetzt, daten = karte.daten })
+	return { fehler = "", karten = karten }
 
 
 ## Uebernimmt Gebiete und Spawn-Zonen aus der Karte in Godot, notfalls auf die neue Groesse gebracht.

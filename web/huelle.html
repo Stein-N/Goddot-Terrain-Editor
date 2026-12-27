@@ -43,6 +43,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--an); outlin
 .menue { top: calc(var(--o) + 60px); right: var(--r); width: 272px; padding: 8px; z-index: 3; max-height: calc(100dvh - var(--o) - 70px); overflow-y: auto; }
 .menue > button:not(.schalter) { display: block; width: 100%; text-align: left; }
 .menue > .schalter { padding: 0 6px; }
+.karte { display: flex; gap: 5px; margin: 4px 0; }
+.karte button { border-color: var(--linie); }
+.karte button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.karte .auge { flex: none; width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.karte .auge svg { width: 22px; height: 22px; }
+.karte .auge[aria-pressed="true"] { background: none !important; border-color: var(--linie); }
+.karte .auge[aria-pressed="false"] { color: var(--leise); }
+.karte .auge[aria-pressed="true"] .strich { display: none; }
+.karte.weg button:first-child { color: var(--leise); }
 #bedienung:has(.menue:not([hidden])) #optionen { visibility: hidden; }
 
 #optionen { right: var(--r); top: calc(var(--o) + 60px); width: 272px; max-height: calc(100dvh - var(--o) - var(--u) - var(--unten) - 70px); display: flex; flex-direction: column; }
@@ -113,18 +122,22 @@ $GODOT_HEAD_INCLUDE
 		<button id="zurueck" aria-label="Rückgängig" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
 		<button id="vor" aria-label="Wiederholen" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
 		<button data-menue="m_ansicht" aria-expanded="false">Ansicht</button>
+		<button id="karten" data-menue="m_karten" aria-expanded="false" hidden>Karten</button>
 		<button data-menue="m_karte" aria-expanded="false">Karte</button>
 	</div>
 	<div id="m_ansicht" class="tafel menue" hidden></div>
+	<div id="m_karten" class="tafel menue" hidden></div>
 	<div id="m_karte" class="tafel menue" hidden>
 		<h3 id="k_name" hidden></h3>
 		<button id="holen" hidden>Neu aus Godot holen …</button>
 		<button id="export">Exportieren …</button>
 		<button id="oeffnen">Öffnen …</button>
 		<button id="neu">Neue Karte …</button>
-		<h3>Größe der Karte</h3>
-		<div id="groessen" class="kacheln"></div>
-		<p class="hinweis">Beim Verkleinern fällt der Rand weg. Rückgängig holt ihn zurück.</p>
+		<div id="groesse">
+			<h3>Größe der Karte</h3>
+			<div id="groessen" class="kacheln"></div>
+			<p class="hinweis">Beim Verkleinern fällt der Rand weg. Rückgängig holt ihn zurück.</p>
+		</div>
 	</div>
 	<aside id="optionen" class="tafel" aria-label="Einstellungen">
 		<button id="o_kopf" aria-expanded="true"><span id="o_titel"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
@@ -138,7 +151,7 @@ $GODOT_HEAD_INCLUDE
 <dialog id="d_oeffnen"><h2>Karte öffnen</h2><p>Wähle eine Kartendatei mit der Endung .res. Die jetzige Karte wird dabei ersetzt.</p><div class="knoepfe"><button class="haupt" id="oe_los">Datei wählen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_neu"><h2>Neue Karte</h2><p>Die jetzige Karte wird dabei ersetzt. Exportiere sie vorher, wenn du sie behalten willst.</p><div class="knoepfe"><button data-neu="64">64 m</button><button data-neu="128">128 m</button><button data-neu="192">192 m</button><button data-neu="256">256 m</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_nachbar"><h2>Nachbarkarte beginnen</h2><p>Du bekommst eine leere Karte, deren Rand zu dieser passt. Die jetzige Karte wird dabei ersetzt, exportiere sie also vorher.</p><div class="knoepfe"><button class="haupt" id="na_los">Beginnen</button><button data-zu>Abbrechen</button></div></dialog>
-<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst die Karte so, wie sie jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst alles so, wie es jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_fassung"><h2>Nicht gesendete Änderungen</h2><p>Auf diesem Gerät liegt noch eine Fassung dieser Karte, die nie in Godot angekommen ist. Die Karte dort sieht anders aus. Mit welcher willst du weitermachen?</p><div class="knoepfe"><button class="haupt" data-zu>Die aus Godot</button><button id="fa_alt">Die von diesem Gerät</button></div></dialog>
 <dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
 <dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
@@ -190,6 +203,7 @@ window.addEventListener('unhandledrejection', (e) => melde('Fehler: ' + (e.reaso
 // Wird von web_editor.gd aufgerufen.
 let K = null; // Katalog aller Typen, siehe web_katalog.gd.
 let linie = { zahl: 0, punkt: -1, art: -1 };
+let karten = []; // Alle Karten aus Godot: name, groesse, sichtbar, gewaehlt.
 window.terrainWeb = {
 	nimm() { return post.length ? post.splice(0).join('\n') : ''; },
 	paket() { const i = paketInhalt; paketInhalt = ''; return i; },
@@ -215,6 +229,20 @@ window.terrainWeb = {
 		$('vor').disabled = !vor;
 		document.querySelectorAll('#groessen button').forEach((k) => k.setAttribute('aria-pressed', Number(k.dataset.groesse) === groesse));
 	},
+	karten(json) {
+		const vorher = karten.length;
+		karten = JSON.parse(json);
+		const mehrere = karten.length > 1;
+		const hier = karten.find((k) => k.gewaehlt);
+		$('karten').hidden = !mehrere;
+		$('groesse').hidden = mehrere;
+		if (!$('k_name').hidden) $('k_name').textContent = hier.name;
+		// Eine Karte in anderer Groesse passte nicht mehr zwischen die anderen.
+		document.querySelectorAll('[data-neu]').forEach((k) => { k.hidden = mehrere && Number(k.dataset.neu) !== hier.groesse; });
+		zeigeKarten();
+		if (werkzeug === 'anschluss' && vorher > 1 !== mehrere) zeigeOptionen();
+	},
+	angeglichen(zahl) { document.querySelectorAll('.angeglichen').forEach((t) => { t.textContent = zahl ? zahl + ' Karten angeglichen.' : 'Alle sichtbaren Grenzen passen schon zusammen.'; }); },
 	stand(bilder, text) { $('s_text').textContent = text; $('s_bilder').textContent = (text ? ' · ' : '') + Math.round(bilder) + ' Bilder/s'; terrainWeb.bilder = bilder; },
 	ungesendet(da) { $('senden').classList.toggle('neu', da); $('senden').disabled = !da; },
 	frage_fassung() { $('d_fassung').showModal(); },
@@ -223,7 +251,7 @@ window.terrainWeb = {
 		$('senden').textContent = 'Sende …';
 		try {
 			const a = await (await frageGodot(zuBytes(base64))).json();
-			sende('b', 'gesendet', a.stand);
+			sende('b', 'gesendet', JSON.stringify(a.staende));
 			$('g_text').textContent = a.text;
 			$('d_gesendet').showModal();
 		} catch (e) {
@@ -320,7 +348,7 @@ const G = {
 	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
 	hang: 0, hang_textur: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, auch_boden: false, sandufer: true,
 	foliage: [0], streuen: [], nur_passend: true, typ: 0, abstand: 3, reihen: 1, aufkleber: 0, streuung: 0,
-	farbe: '#b89e4d', kanten_hoehe: 0.8, seite: 0, uebergang: 10, finger: false, druck: true, linien: 0, rasten: false,
+	farbe: '#b89e4d', kanten_hoehe: 0.8, seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, linien: 0, rasten: false,
 };
 const wasser = (tiefe, von, bis, modus) => ({ tiefe_modus: modus, tiefe, tiefe_von: von, tiefe_bis: bis, schwankung: 25, begehbar: true, stroemung: 1 });
 const HAENGE = [
@@ -354,7 +382,7 @@ const T = {
 	kante: { n: 'Sprungkante', h: 'Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann.', um: 'Andere Seite', w: { groesse: 0 }, linie: true, o: () => [regler('kanten_hoehe', 'Höhe', 0.5, 2, 0.1, meter)] },
 	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und Sprungkanten.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
 	linie: { n: 'Linie ändern', h: 'Fluss, Straße oder Sprungkante antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
-	anschluss: { n: 'Anschließen', h: 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
+	anschluss: { n: 'Anschließen', h: () => karten.length > 1 ? 'Gleicht die sichtbaren Karten an ihren Grenzen aneinander an: Höhen, Boden und Wasser.' : 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
 };
 const GRUPPEN = [
 	['Gelände', 'terrain', ['hoeher', 'tiefer', 'glaetten', 'ebnen', 'plateau', 'rampe', 'hang']],
@@ -546,7 +574,7 @@ function aendereLinie(was, wert) {
 	linieUhr = setTimeout(() => { sende('b', 'linie', JSON.stringify(linieNeu)); linieNeu = {}; }, 350);
 }
 function optionenLinie() {
-	if (linie.art < 0) return [text(linie.zahl ? 'Tippe eine der farbigen Linien an.' : 'Auf dieser Karte gibt es noch keine Fluss-, Straßen- oder Kantenlinie.')];
+	if (linie.art < 0) return [text(linie.zahl ? 'Tippe eine der farbigen Linien an.' : 'Hier gibt es noch keine Fluss-, Straßen- oder Kantenlinie.')];
 	const r = (was, name, von, bis, s, zeige) => regler(was, name, von, bis, s, zeige, { start: linie[was], nimm: (v) => aendereLinie(was, v) });
 	const s = (was, name) => { const k = druckknopf(name, linie[was], () => { aendereLinie(was, !linie[was]); k.setAttribute('aria-pressed', linie[was]); }, 'schalter'); return k; };
 	const aus = [titel(['Fluss', 'Straße', 'Sprungkante'][linie.art])];
@@ -567,7 +595,15 @@ function optionenLinie() {
 	if (linie.art < 2) aus.push(knopf('An Gelände anpassen', () => sende('b', 'linie_neu', ''), 'breit'));
 	return aus;
 }
+// Dieselben Einstellungen stehen im Menue „Karten" und beim Werkzeug „Anschließen".
+function optionenGrenzen() {
+	return [schalter('grenzen', 'Automatisch angleichen', () => { if (werkzeug === 'anschluss') zeigeOptionen(); zeigeKarten(); }),
+		text('Malst du am Rand einer Karte, zieht die daneben von selbst nach.'),
+		regler('uebergang', 'Übergang', 2, 30, 1, meter),
+		knopf('Jetzt angleichen', () => sende('b', 'angleichen', ''), 'breit'), text('', 'hinweis angeglichen')];
+}
 function optionenAnschluss() {
+	if (karten.length > 1) return optionenGrenzen();
 	return [titel('Wo liegt die andere Karte?'), kacheln('seite', ['Norden (−Z)', 'Osten (+X)', 'Süden (+Z)', 'Westen (−X)'].map((name, nr) => ({ nr, name }))),
 		regler('uebergang', 'Übergang', 2, 30, 1, meter),
 		knopf('Karte des Nachbarn wählen …', () => waehleDatei('', (datei) => liesDatei(datei, 'anschliessen')), 'breit'),
@@ -616,6 +652,20 @@ function baueMenues() {
 		knopf('Ganze Karte zeigen', () => { sende('b', 'kamera', ''); schliesseMenues(); }, 'breit'),
 		text('Ein Finger dreht die Ansicht, zwei Finger verschieben und zoomen.'));
 	$('groessen').replaceChildren(...K.groessen.map((g) => { const k = druckknopf(g + ' × ' + g + ' m', false, () => { sende('b', 'groesse', g); schliesseMenues(); }); k.dataset.groesse = g; return k; }));
+}
+const AUGE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="strich" d="M4 4l16 16"/></svg>';
+function zeigeKarten() {
+	const sichtbar = karten.filter((k) => k.sichtbar).length;
+	$('m_karten').replaceChildren(...karten.map((k, nr) => {
+		const wahl = druckknopf(k.name, k.gewaehlt, () => sende('b', 'karte', nr));
+		wahl.title = k.name;
+		wahl.disabled = !k.sichtbar;
+		const auge = druckknopf('', k.sichtbar, () => sende('b', 'karte_sichtbar', nr, k.sichtbar ? 0 : 1), 'auge');
+		auge.ariaLabel = k.name + ' anzeigen';
+		auge.innerHTML = AUGE;
+		auge.disabled = k.sichtbar && sichtbar < 2;
+		return el('div', { className: 'karte' + (k.sichtbar ? '' : ' weg') }, wahl, auge);
+	}), text('Ausgeblendete Karten bleiben unverändert, auch wenn du an ihrem Rand malst.'), titel('Grenzen'), ...optionenGrenzen());
 }
 function schliesseMenues() {
 	document.querySelectorAll('.menue').forEach((m) => { m.hidden = true; });

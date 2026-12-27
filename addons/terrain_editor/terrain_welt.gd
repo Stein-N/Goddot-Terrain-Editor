@@ -3132,6 +3132,13 @@ func wende_an(zustand: Dictionary) -> void:
 
 ## Das Terrain derselben Szene, das an dieser Seite anliegt: { terrain, laengs, hoehe } oder {}.
 func nachbar_an(seite: TerrainDaten.Seite) -> Dictionary:
+	var alle := nachbarn_an(seite)
+	return alle[0] if alle else {}
+
+
+## An einer grossen Karte koennen mehrere kleine nebeneinander liegen.
+func nachbarn_an(seite: TerrainDaten.Seite) -> Array[Dictionary]:
+	var aus: Array[Dictionary] = []
 	var weg := TerrainDaten.aussen(seite)
 	for anderes: Node in get_tree().get_nodes_in_group(&"terrain_welt_editor"):
 		var t := anderes as TerrainWelt
@@ -3142,8 +3149,26 @@ func nachbar_an(seite: TerrainDaten.Seite) -> Dictionary:
 		var laengs := ab.x if weg.x == 0 else ab.z
 		var soll := (daten.groesse + t.daten.groesse) * 0.5
 		if absf(quer - soll) < 0.1 and absf(laengs) < soll - 1.0:
-			return { terrain = t, laengs = roundi(laengs / ZELLE), hoehe = ab.y }
-	return {}
+			aus.append({ terrain = t, laengs = roundi(laengs / ZELLE), hoehe = ab.y })
+	return aus
+
+
+## Diese Karte und alle, die mit ihr zusammenhaengen, die naechsten zuerst. 0: so viele es gibt.
+func zusammenhang(hoechstens := 0) -> Array[TerrainWelt]:
+	var aus: Array[TerrainWelt] = [self]
+	var i := 0
+	while i < aus.size():
+		for seite: TerrainDaten.Seite in 4:
+			for n in aus[i].nachbarn_an(seite):
+				var t: TerrainWelt = n.terrain
+				# Benutzen zwei dieselbe Karte, wuerden sie sich gegenseitig ueberschreiben. Gedrehte haben kein gemeinsames Raster.
+				if aus.any(func(da: TerrainWelt) -> bool: return da == t or da.daten == t.daten) or not t.global_basis.is_equal_approx(Basis.IDENTITY) or not global_basis.is_equal_approx(Basis.IDENTITY):
+					continue
+				if hoechstens and aus.size() >= hoechstens:
+					return aus
+				aus.append(t)
+		i += 1
+	return aus
 
 
 func _speichere_karte() -> void:

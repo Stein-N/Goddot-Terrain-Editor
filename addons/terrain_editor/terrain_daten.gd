@@ -115,10 +115,15 @@ func ist_auf_karte(ort: Vector2) -> bool:
 
 ## Punkte des Rasters, die ein Kreis mit diesem Radius beruehren kann.
 func bereich_um(ort: Vector2, radius: float) -> Rect2i:
-	var mitte := (ort + Vector2.ONE * groesse * 0.5) / ZELLE
-	var r := Vector2.ONE * radius / ZELLE
-	var von := Vector2i((mitte - r).floor())
-	return Rect2i(von, Vector2i((mitte + r).ceil()) - von + Vector2i.ONE).intersection(alles())
+	return bereich_zwischen(ort, ort, radius)
+
+
+## Dasselbe fuer eine Strecke. Ihre Enden duerfen neben der Karte liegen.
+func bereich_zwischen(a: Vector2, b: Vector2, radius: float) -> Rect2i:
+	var mitte := Vector2.ONE * groesse * 0.5
+	var r := Vector2.ONE * radius
+	var von := Vector2i(((a.min(b) + mitte - r) / ZELLE).floor())
+	return Rect2i(von, Vector2i(((a.max(b) + mitte + r) / ZELLE).ceil()) - von + Vector2i.ONE).intersection(alles())
 
 
 ## Neigung des Bodens in Grad, 0 ist eben.
@@ -398,6 +403,8 @@ func strahl(start: Vector3, richtung: Vector3, weite := 2000.0) -> Vector3:
 			return p
 		davor = t
 		t += clampf(abstand * 0.25, ZELLE * 0.5, 8.0)
+		if davor < bis:
+			t = minf(t, bis) # Sonst ginge der Strahl kurz vor dem Kartenrand am Boden vorbei.
 	return Vector3.INF
 
 
@@ -536,7 +543,7 @@ func schreibe(z: Dictionary) -> void:
 	if z.has("toenung"):
 		if bereich == alles():
 			toenung = (z.toenung as PackedByteArray).duplicate()
-		else:
+		elif z.toenung or toenung: # Sonst war und bleibt nichts getoent.
 			stelle_toenung_bereit()
 			var q: PackedByteArray = z.toenung
 			if q.is_empty():
