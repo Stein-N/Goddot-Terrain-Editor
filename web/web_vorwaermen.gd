@@ -12,8 +12,7 @@ const BILDER := 3 ## So viele Bilder lang steht es da.
 static var _behalten := [] ## Materialien, deren Shader Godot sonst mit dem Terrain wieder vergaesse.
 
 
-## Zeichnet zusaetzlich "band", das Material der Linie, die man gerade zieht.
-static func laufe(kamera: Camera3D, katalog: Katalog, band: Material) -> void:
+static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
 	var t := TerrainWelt.new()
 	t.nur_zeichnen = true
 	t.merke_treffbar = true
@@ -39,7 +38,7 @@ static func laufe(kamera: Camera3D, katalog: Katalog, band: Material) -> void:
 			kind.queue_free()
 	# Der Boden hat je nach benutzten Texturen einen anderen Shader.
 	var eigene: bool = katalog.aussehen != null and katalog.aussehen.boeden().size() > TerrainAussehen.FEST
-	var weitere: Array[Material] = [band]
+	var weitere: Array[Material] = []
 	for art: Array in [[8, true]] + ([[12, false], [12, true]] if eigene else []):
 		var boden := ShaderMaterial.new()
 		boden.shader = TerrainWelt._hole_shader(art[0], art[1])

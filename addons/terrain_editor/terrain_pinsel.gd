@@ -100,7 +100,10 @@ var ebenen := 0
 var tupfer_ebenen := 0 ## Was allein der letzte Aufruf von tupfe() veraendert hat.
 var objekt_bereich := Rect2() ## Gegend veraenderter Objekte in Metern.
 
+var netz_spaeter := false ## Ordnet die Stroemung erst in beende(). Bis dahin laesst sich der neue Fluss schon zeigen.
+
 var _d: TerrainDaten
+var _offenes_netz := [] ## Was dafuer noch an Flussnetz.ordne() geht.
 var _gezogen := PackedVector2Array() ## Verlauf des letzten Flusses, der Strasse oder Kante.
 var _alt_linien: Array[TerrainLinie] = []
 var _alt_h: PackedFloat32Array
@@ -163,6 +166,7 @@ static func werkzeug_von(art: TerrainLinie.Art) -> Werkzeug:
 func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 	_d = daten
 	_gezogen = PackedVector2Array()
+	_offenes_netz = []
 	_alt_linien = daten.linien.duplicate()
 	bereich = Rect2i()
 	objekt_bereich = Rect2()
@@ -353,6 +357,9 @@ func linie(pfad: PackedVector2Array) -> Rect2i:
 func beende() -> Dictionary:
 	if ebenen == 0:
 		return {}
+	if _offenes_netz:
+		_merke(Flussnetz.ordne(_d, _offenes_netz[0], _offenes_netz[1], radius))
+		_offenes_netz = []
 	if werkzeug in [Werkzeug.SEE, Werkzeug.MEER]:
 		_forme_grund()
 	elif werkzeug == Werkzeug.PLATEAU:
@@ -1328,7 +1335,7 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 		var eng := danach >= 0 and danach < faelle.size() and absi(faelle[danach] - faelle[k]) < (radius + 3.0) * 4.0
 		auskolkung.append(0.0 if eng else clampf(hoch * 0.16, 0.2, 1.0))
 		schraeg.append(maxf(richtungen[k].dot((pfad[unter[k]] - pfad[ueber[k]]).normalized()), 0.6))
-	var naechster := _entlang(pfad, radius + UFER_HANG + 1.0)
+	var naechster := _entlang(pfad, radius + UFER_HANG + 1.0, _uferweiten(pfad, glatt) if faelle.is_empty() else PackedFloat32Array())
 	var tempo := _stroemung_entlang(pfad, glatt, lauf.sinn)
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
@@ -1396,8 +1403,44 @@ func _fluss(pfad: PackedVector2Array) -> Rect2i:
 	for i: int in naechster.punkte:
 		if naechster.abstand[i] < Daten.ZELLE:
 			gelaufen.append(i)
-	var geordnet := Flussnetz.ordne(_d, gelaufen, PackedVector2Array([pfad[0], pfad[-1]]), radius)
+	var enden := PackedVector2Array([pfad[0], pfad[-1]])
+	if netz_spaeter:
+		_offenes_netz = [gelaufen, enden]
+		return naechster.bereich
+	var geordnet := Flussnetz.ordne(_d, gelaufen, enden, radius)
 	return (naechster.bereich as Rect2i).merge(geordnet) if geordnet.has_area() else naechster.bereich
+
+
+## Wie weit von der Mitte der Fluss je Strecke hoechstens etwas aendert. Auf flachem Grund ist das viel weniger als am Hang,
+## und nur dort muss _entlang() suchen. Rechnet mit dem hoechsten und tiefsten Punkt der Umgebung, also nie zu knapp.
+func _uferweiten(pfad: PackedVector2Array, spiegel: PackedFloat32Array) -> PackedFloat32Array:
+	const STUECK := 8
+	var n := _d.punkte()
+	var aus := PackedFloat32Array([0.0])
+	for von in range(0, pfad.size() - 1, STUECK):
+		var bis := mini(von + STUECK, pfad.size() - 1)
+		var r := Rect2i()
+		var tief := INF
+		var hoch := -INF
+		for k in range(von, bis + 1):
+			var um := _d.bereich_um(pfad[k], radius + UFER_HANG)
+			if um.has_area():
+				r = r.merge(um) if r.has_area() else um
+			tief = minf(tief, spiegel[k] + UFER)
+			hoch = maxf(hoch, spiegel[k] + UFER)
+		var unterschied := 0.0
+		for z in range(r.position.y, r.end.y):
+			for i in range(z * n + r.position.x, z * n + r.end.x):
+				var h := _alt_h[i]
+				if h - tief > unterschied: unterschied = h - tief
+				if hoch - h > unterschied: unterschied = hoch - h
+		for k in range(von, bis):
+			aus.append(radius + _uferbreite(unterschied) + 0.01)
+	return aus
+
+
+static func _uferbreite(unterschied: float) -> float:
+	return clampf(BOESCHUNG + (unterschied - 1.5) * 0.8, BOESCHUNG, UFER_HANG)
 
 
 ## Fuehrt das Gelaende neben einem Fluss auf die Hoehe "ziel". Je groesser der Unterschied, desto breiter laeuft es aus, damit
@@ -1406,7 +1449,7 @@ func _forme_flussufer(i: int, e: float, ziel: float) -> void:
 	var alt := _alt_h[i]
 	if _alt_w[i] > alt:
 		return
-	var breit := clampf(BOESCHUNG + (absf(alt - ziel) - 1.5) * 0.8, BOESCHUNG, UFER_HANG)
+	var breit := _uferbreite(absf(alt - ziel))
 	if e < radius + breit:
 		var neu := lerpf(alt, ziel, 1.0 - smoothstep(radius, radius + breit, e))
 		if neu < alt:
@@ -1681,34 +1724,74 @@ func _merke_fall(ort: Vector2, richtung: Vector2, fluss: Vector2) -> void:
 
 
 ## Sucht zu allen Punkten in "weite" Metern um den Pfad die naechste Strecke.
-func _entlang(pfad: PackedVector2Array, weite: float) -> Dictionary:
+func _entlang(pfad: PackedVector2Array, weite: float, weiten := PackedFloat32Array()) -> Dictionary:
+	var erreicht := weite ## Danach ordnen sich die Punkte, unabhaengig davon, wie eng gesucht wird.
+	if weiten: # Je Strecke eine eigene Weite, die groesste davon gibt den Suchbereich vor.
+		var sortiert := weiten.duplicate()
+		sortiert.sort()
+		weite = minf(weite, sortiert[-1])
 	var n := _d.punkte()
 	var halb := _d.groesse * 0.5
 	var abstaende := PackedFloat32Array()
 	abstaende.resize(n * n)
 	abstaende.fill(INF)
-	var strecke := {}
-	var anteil := {}
+	var strecke := PackedInt32Array()
+	strecke.resize(n * n)
+	var anteil := PackedFloat64Array()
+	anteil.resize(n * n)
 	var gesamt := Rect2i()
+	var laengste := 0.001
+	var quadrate := PackedFloat64Array([0.0])
+	var zuerst: Array[PackedInt32Array] = [] ## Je Strecke die Punkte, die sie als erste erreicht. So bleiben sie entlang des Pfades geordnet.
+	zuerst.resize(pfad.size())
 	for s in range(1, pfad.size()):
-		var a := pfad[s - 1]
-		var ab := pfad[s] - a
-		var laenge2 := maxf(ab.length_squared(), 0.000001)
-		var r := _d.bereich_um(a, weite).merge(_d.bereich_um(pfad[s], weite))
-		if not r.has_area():
-			continue
-		gesamt = gesamt.merge(r) if gesamt.has_area() else r
-		for z in range(r.position.y, r.end.y):
-			for x in range(r.position.x, r.end.x):
-				var p := Vector2(x * Daten.ZELLE - halb, z * Daten.ZELLE - halb) - a
-				var t := clampf(p.dot(ab) / laenge2, 0.0, 1.0)
+		var r := _d.bereich_um(pfad[s - 1], weite).merge(_d.bereich_um(pfad[s], weite))
+		quadrate.append(maxf((pfad[s] - pfad[s - 1]).length_squared(), 0.000001))
+		laengste = maxf(laengste, pfad[s].distance_to(pfad[s - 1]))
+		if r.has_area():
+			gesamt = gesamt.merge(r) if gesamt.has_area() else r
+	for z in range(gesamt.position.y, gesamt.end.y):
+		var davor := 0
+		for x in range(gesamt.position.x, gesamt.end.x):
+			var ort := Vector2(x * Daten.ZELLE - halb, z * Daten.ZELLE - halb)
+			var i := z * n + x
+			# Beim Nachbarn liegt die naechste Strecke meist gleich nebenan. Weiter weg als dort kann sie nicht sein.
+			var grenze := weite
+			if davor == 0 and z > gesamt.position.y:
+				davor = strecke[i - n]
+			if davor:
+				var hin := pfad[davor] - pfad[davor - 1]
+				var von := ort - pfad[davor - 1]
+				grenze = minf(grenze, (von - hin * clampf(von.dot(hin) / quadrate[davor], 0.0, 1.0)).length())
+			var nah := weite
+			var erste := 0
+			var s := 1
+			while s < quadrate.size():
+				var a := pfad[s - 1]
+				var ab := pfad[s] - a
+				var p := ort - a
+				var t := clampf(p.dot(ab) / quadrate[s], 0.0, 1.0)
 				var e := (p - ab * t).length()
-				var i := z * n + x
-				if e < weite and e < abstaende[i]:
+				if erste == 0 and e < erreicht:
+					erste = s
+				if e < nah:
+					nah = e
 					abstaende[i] = e
 					strecke[i] = s
 					anteil[i] = t
-	return { bereich = gesamt, punkte = strecke.keys(), abstand = abstaende, strecke = strecke, anteil = anteil }
+				# Je Strecke kommt der Pfad hoechstens um ihre Laenge naeher. Alle bis dahin koennen nicht gewinnen.
+				s += 1 + int(maxf(e - (minf(nah, grenze) if erste else erreicht) - 0.001, 0.0) / laengste)
+			davor = strecke[i]
+			if davor == 0:
+				continue
+			if weiten and nah >= weiten[davor]:
+				abstaende[i] = INF
+			else:
+				zuerst[erste].append(i)
+	var punkte := PackedInt32Array()
+	for liste in zuerst:
+		punkte.append_array(liste)
+	return { bereich = gesamt, punkte = punkte, abstand = abstaende, strecke = strecke, anteil = anteil }
 
 #endregion
 

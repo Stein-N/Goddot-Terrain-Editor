@@ -12,6 +12,7 @@ func _laufe() -> void:
 	_pruefe_faelle()
 	_pruefe_kantenuebergang()
 	_pruefe_uebergang()
+	_pruefe_fallrand()
 	await _pruefe_felsen()
 	_pruefe_kante()
 	_pruefe_dateien()
@@ -578,6 +579,79 @@ func _pruefe_uebergang() -> void:
 	t.aktualisiere(Rect2i(120, 120, 2, 2), TerrainDaten.Ebene.WASSER)
 	_pruefe(t._faelle.mesh == null and _stroemung(t, 0).all(func(w: Array) -> bool: return w[3] == 0.0), "Ohne Wasserfall fliesst alles wieder ruhig")
 	t.free()
+
+
+## Traegt ein, wo auf den letzten Metern vor der Kante Wasser zu sehen ist. Zeilen in Fliessrichtung, 10 cm auseinander,
+## Spalten quer, 5 cm auseinander.
+func _umriss(t: TerrainWelt, f: Dictionary, spalten: int) -> Array[PackedByteArray]:
+	var bild: Array[PackedByteArray] = []
+	for z in 17:
+		bild.append(PackedByteArray())
+		bild[z].resize(spalten)
+	var laengs := Vector2(f.vorn.y, -f.vorn.x)
+	var flaechen: Array[Array] = [[t._faelle.mesh, Mesh.ARRAY_TEX_UV2]]
+	for w in t._wasser:
+		if w.mesh:
+			flaechen.append([w.mesh, Mesh.ARRAY_TEX_UV])
+	for flaeche in flaechen:
+		var felder: Array = flaeche[0].surface_get_arrays(0)
+		var orte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
+		var ecken: PackedInt32Array = felder[Mesh.ARRAY_INDEX]
+		for i in range(0, ecken.size(), 3):
+			if absf(orte[ecken[i]].y - f.oben) > 0.6:
+				continue
+			var p := PackedVector2Array() # x Spalte, y Zeile
+			for k in 3:
+				var ab := Vector2(orte[ecken[i + k]].x, orte[ecken[i + k]].z) - f.mitte as Vector2
+				p.append(Vector2(ab.dot(laengs) / 0.05 + spalten * 0.5, (ab.dot(f.vorn) + 1.4) / 0.1))
+			var von := p[0].min(p[1]).min(p[2]).ceil().max(Vector2.ZERO)
+			var bis := p[0].max(p[1]).max(p[2]).floor().min(Vector2(spalten - 1, 16))
+			var flach := (p[1] - p[0]).cross(p[2] - p[0])
+			if absf(flach) < 0.0001:
+				continue
+			for z in range(int(von.y), int(bis.y) + 1):
+				for x in range(int(von.x), int(bis.x) + 1):
+					var ab := Vector2(x, z) - p[0]
+					var s := ab.cross(p[2] - p[0]) / flach
+					var r := (p[1] - p[0]).cross(ab) / flach
+					if s < -0.001 or r < -0.001 or s + r > 1.001:
+						continue
+					var o := orte[ecken[i]] * (1.0 - s - r) + orte[ecken[i + 1]] * s + orte[ecken[i + 2]] * r
+					var tief: float = felder[flaeche[1]][ecken[i]].x * (1.0 - s - r) + felder[flaeche[1]][ecken[i + 1]].x * s + felder[flaeche[1]][ecken[i + 2]].x * r
+					if tief > 0.02 and o.y > t.daten.hoehe_bei(Vector2(o.x, o.z)) - 0.01:
+						bild[z][x] = 1
+	return bild
+
+
+## An der Kante bricht das Ufer weg. Trotzdem muss der Rand des Wassers dort ohne Luecken und Zacken durchlaufen, egal
+## wie schraeg Fluss und Klippe zueinander stehen.
+func _pruefe_fallrand() -> void:
+	print("Rand des Wassers vor dem Wasserfall")
+	# Neigung der Klippe, Neigung des Flusses, Radius, Hoehe und Breite der Klippe.
+	for fall: Array in [[0.0, 0.0, 2.5, 4.0, 0.0], [0.0, -0.6, 2.5, 4.0, 0.0], [0.5, 0.0, 2.5, 4.0, 0.0], [0.8, 0.0, 3.0, 4.0, 0.0], [-0.5, 0.4, 2.0, 3.0, 0.0], [0.3, -0.3, 3.5, 6.0, 0.0], [-0.8, -0.3, 2.5, 2.0, 0.0], [0.4, 0.3, 2.5, 9.0, 7.0]]:
+		var d := TerrainDaten.neu(64)
+		for i in d.hoehen.size():
+			var weg := (i % 129) * 0.5 - 32.0 + ((i / 129) * 0.5 - 32.0) * fall[0] as float
+			d.hoehen[i] = fall[3] * (1.0 - clampf(weg / fall[4], 0.0, 1.0)) if fall[4] > 0.0 else fall[3] if weg < 0.0 else 0.0
+		_ziehe(_pinsel(W.FLUSS, fall[2]), d, Vector2(-22, -22 * fall[1]), Vector2(22, 22 * fall[1]))
+		var t := TerrainWelt.new()
+		t.daten = d
+		root.add_child(t)
+		var luecken := 0
+		var sprung := 0.0
+		for f in t._fall_liste:
+			var spalten := int((f.a.distance_to(f.b) + 3.0) / 0.05)
+			var davor := [-1, -1]
+			for zeile in _umriss(t, f, spalten):
+				var raender := [zeile.find(1), zeile.rfind(1)]
+				luecken += raender[1] - raender[0] + 1 - zeile.count(1)
+				for s in 2:
+					# Laeuft das Wasser seitlich aus dem Bild, gibt es dort keinen Rand.
+					if davor[s] > 0 and davor[s] < spalten - 1 and raender[s] > 0 and raender[s] < spalten - 1:
+						sprung = maxf(sprung, absi(raender[s] - davor[s]) * 0.05)
+				davor = raender
+		_pruefe(t._fall_liste.size() > 0 and luecken <= 2 and sprung < 0.26, "Klippe %.1f, Fluss %.1f, %d Faelle: keine Luecken (%d), groesster Sprung im Rand %.2f m" % [fall[0], fall[1], t._fall_liste.size(), luecken, sprung])
+		t.free()
 
 
 ## Lagen aller Felsen am Wasserfall, zum Vergleichen gerundet.

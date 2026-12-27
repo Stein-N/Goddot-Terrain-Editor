@@ -67,9 +67,11 @@ var _naechste_vorschau := 0
 var _pfad := PackedVector2Array() ## Verlauf einer Linie, die gerade gezogen wird.
 var _gerade := false
 var _winkel := false
-var _band: MeshInstance3D
-var _band_material := StandardMaterial3D.new()
 var _band_neu := false
+var _linie_fertig := false ## Losgelassen, gerechnet wird im naechsten Bild. Bis dahin ist die ganze Spur zu sehen.
+var _linie_gezeigt := false ## Sie steht schon im Bild, es fehlt nur die Nacharbeit.
+var _kleber_offen := {} ## Schritt, dem die Aufkleber erst im naechsten Bild folgen. Auf Mauern dauert das Abtasten.
+var _rueckstand := PackedStringArray() ## Nachrichten, die erst danach an der Reihe sind.
 var _treffer := {} ## Flaeche unter dem Zeiger beim Bekleben.
 var _letzter_treffer := {}
 var _form_textur: ImageTexture
@@ -91,16 +93,17 @@ var _gesendet_bei := 0
 var _ungesendet := false
 var _alte_fassung := PackedByteArray() ## Nicht gesendete Aenderungen, ueber die noch zu entscheiden ist.
 
+var _schaerfe_min := 0.0 ## So grob darf das 3D-Bild werden, 0: nicht mehr anpassen.
+var _schaerfe_davor := 0.0 ## Vor der letzten Stufe, 0: keine in der Probe.
+var _tempo_davor := 0.0 ## Sekunden je Bild vor ihr.
+var _messung := Vector2.ZERO ## Sekunden und Bilder seit der letzten Pruefung.
+var _bild_um := 0
+
 var _sichern_in := -1.0
 var _melden_in := 0.0
 
 
 func _enter_tree() -> void:
-	_band_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_band_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_band_material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_band_material.no_depth_test = true
-	_band_material.albedo_color = Color(FARBE, 0.45)
 	# Beides muss stehen, bevor das Terrain sich aufbaut.
 	_katalog = Katalog.new()
 	var t: TerrainWelt = $TerrainWelt
@@ -140,9 +143,10 @@ func _ready() -> void:
 		_linien.skala = dichte
 		# Hochaufgeloeste Tablets muessten sonst bis zu viermal so viele Bildpunkte rechnen.
 		get_viewport().scaling_3d_scale = clampf(1.4 / dichte, 0.5, 1.0)
+		_schaerfe_min = minf(0.8 / dichte, 1.0)
 	_stelle_kamera()
 	if _web:
-		await Vorwaermen.laufe(_kamera, _katalog, _band_material)
+		await Vorwaermen.laufe(_kamera, _katalog)
 		_web.bereit(_katalog.als_json(), _godot.get("name", ""))
 		if _godot:
 			_web.ungesendet(_ungesendet)
@@ -152,16 +156,28 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _kleber_offen: # Vor allem anderen, denn die naechste Nachricht kann die Karte schon wieder aendern.
+		_bild.aktualisiere(_wo_boden(_kleber_offen.nachher), wo_objekte(_kleber_offen.vorher, _kleber_offen.nachher))
+		_kleber_offen = {}
+	if _linie_fertig:
+		if _linie_gezeigt:
+			_beende_strich()
+		else:
+			_zeige_linie()
 	if _web:
-		var post := String(_web.nimm())
-		if post:
-			for zeile in post.split("\n", false):
-				_verarbeite(zeile)
+		_rueckstand.append_array(String(_web.nimm()).split("\n", false))
+		var i := 0
+		while i < _rueckstand.size() and not _linie_fertig:
+			if not _ist_ueberholt(i):
+				_verarbeite(_rueckstand[i])
+			i += 1
+		_rueckstand = _rueckstand.slice(i)
 	if _maler >= 0 and _tut == Tut.MALT:
 		_male_weiter(minf(delta, 0.1))
 	if _band_neu:
 		_band_neu = false
 		_zeige_band()
+		_zeige_pinsel()
 	if _sichern_in > 0.0 and _maler < 0:
 		_sichern_in -= delta
 		if _sichern_in <= 0.0:
@@ -169,13 +185,49 @@ func _process(delta: float) -> void:
 				ResourceSaver.save(_terrain.daten, SICHERUNG, ResourceSaver.FLAG_COMPRESS)
 			else:
 				_schreibe(UNGESENDET, _antwort())
+	_miss_tempo()
 	_melden_in -= delta
 	if _melden_in <= 0.0:
 		_melden_in = 0.2
 		_melde_stand()
 
 
+## Schafft das Geraet keine 45 Bilder je Sekunde, wird das 3D-Bild stufenweise groeber. Bringt das nichts, weil etwa der
+## Stromsparmodus bei 30 Bildern bremst, bleibt es scharf.
+func _miss_tempo() -> void:
+	var jetzt := Time.get_ticks_usec()
+	var dauer := (jetzt - _bild_um) / 1000000.0
+	_bild_um = jetzt
+	if _schaerfe_min <= 0.0 or dauer > 0.15: # Dann wurde gerechnet oder die Seite lag im Hintergrund.
+		return
+	_messung += Vector2(dauer, 1.0)
+	if _messung.x < 1.5:
+		return
+	var je_bild := _messung.x / _messung.y
+	_messung = Vector2.ZERO
+	var bild := get_viewport()
+	if _schaerfe_davor > 0.0 and je_bild > _tempo_davor * 0.93:
+		bild.scaling_3d_scale = _schaerfe_davor
+		_schaerfe_min = 0.0
+	elif je_bild > 1.0 / 45.0 and bild.scaling_3d_scale > _schaerfe_min + 0.01:
+		_schaerfe_davor = bild.scaling_3d_scale
+		_tempo_davor = je_bild
+		bild.scaling_3d_scale = maxf(_schaerfe_davor * 0.8, _schaerfe_min)
+	else:
+		_schaerfe_davor = 0.0
+
+
 #region Nachrichten aus dem Browser
+
+## Ein Stift meldet sich bis zu viermal je Bild. Nur gezogene Linien und Aufkleber brauchen jeden Punkt, sonst zaehlt der letzte.
+func _ist_ueberholt(i: int) -> bool:
+	if i + 1 >= _rueckstand.size() or not _rueckstand[i].begins_with("z|zieht|"):
+		return false
+	var nr := _rueckstand[i].get_slice("|", 2)
+	if nr.to_int() == _maler and _tut in [Tut.ZIEHT_LINIE, Tut.KLEBT]:
+		return false
+	return _rueckstand[i + 1].begins_with("z|zieht|%s|" % nr)
+
 
 func _verarbeite(zeile: String) -> void:
 	var t := zeile.split("|")
@@ -297,7 +349,12 @@ func _nimm_zeiger(vorgang: String, nr: int, art: String, ort: Vector2, druck: fl
 			if nr == _maler:
 				if vorgang == "auf" and _tut != Tut.KLEBT:
 					_ziehe(ort)
-				_beende_strich()
+				if _tut == Tut.ZIEHT_LINIE:
+					_linie_fertig = true
+				else:
+					_beende_strich()
+			elif _maler < 0:
+				_entferne_band() # Der Browser zeichnet schon, bevor hier feststeht, ob eine Linie daraus wird.
 			_zeiger.erase(nr)
 			if art == "touch" and _zeiger.is_empty():
 				_ort = Vector2.INF
@@ -402,8 +459,7 @@ func _ziehe(bild: Vector2) -> void:
 			if _winkel:
 				var ab := _ort - _pfad[0]
 				_ort = _pfad[0] + Vector2.from_angle(snappedf(ab.angle(), PI / 4.0)) * ab.length()
-			_band_neu = true
-			_zeige_pinsel()
+			_band_neu = true # Damit wandert auch der Pinselkreis, einmal je Bild.
 		_:
 			_finde_ort(bild)
 			_zeige_pinsel()
@@ -636,7 +692,21 @@ func _beende_alles() -> void:
 		_beende_strich()
 
 
+## Zeigt eine losgelassene Linie, so frueh es geht. Rueckgaengig, das Flussnetz und die Umgebung folgen ein Bild spaeter.
+func _zeige_linie() -> void:
+	_linie_gezeigt = true
+	_pinsel.netz_spaeter = true
+	_pinsel.linie(_linie())
+	_pinsel.netz_spaeter = false
+	_terrain.vorschau(_pinsel.bereich, _pinsel.ebenen)
+	if not _pinsel.ebenen & TerrainDaten.Ebene.KANTEN: # Kanten fehlen in der Vorschau, sie loesen die Spur gleich selbst ab.
+		_entferne_band()
+
+
 func _beende_strich() -> void:
+	_linie_fertig = false
+	var gezeigt := _linie_gezeigt
+	_linie_gezeigt = false
 	match _tut:
 		Tut.ZIEHT_PUNKT:
 			_maler = -1
@@ -649,16 +719,17 @@ func _beende_strich() -> void:
 			_pinsel.beginne(_terrain.daten, _ort)
 			_pinsel.tupfe(_ort)
 		Tut.ZIEHT_LINIE:
-			_pinsel.linie(_linie())
+			if not gezeigt:
+				_pinsel.linie(_linie())
 		Tut.MALT:
 			if _zuletzt != _ort:
 				_male_weiter(0.016)
 	_maler = -1
-	_entferne_band()
 	var strich := _pinsel.beende()
 	if strich:
 		_terrain.aktualisiere(_pinsel.bereich, _pinsel.ebenen)
 		_merke(strich, _pinsel.ebenen)
+	_entferne_band() # Erst jetzt ist das Ergebnis an seiner Stelle.
 	if _tut == Tut.STEMPELT and _e.form_wuerfelt:
 		_e.form_drehung = float(randi_range(0, 359))
 		_web.wert("form_drehung", _e.form_drehung)
@@ -666,6 +737,7 @@ func _beende_strich() -> void:
 
 
 func _verwirf_strich() -> void:
+	_linie_fertig = false
 	_maler = -1
 	_entferne_band()
 	if _tut == Tut.ZIEHT_PUNKT:
@@ -683,7 +755,7 @@ func _merke(schritt: Dictionary, ebenen: int) -> void:
 		_zurueck.pop_front()
 	_vor.clear()
 	if ebenen & (TerrainDaten.Ebene.HOEHE | TerrainDaten.Ebene.AUFKLEBER | TerrainDaten.Ebene.OBJEKTE):
-		_bild.aktualisiere(_wo_boden(schritt.nachher), wo_objekte(schritt.vorher, schritt.nachher))
+		_kleber_offen = schritt
 	_geaendert()
 
 
@@ -757,24 +829,15 @@ func _linie() -> PackedVector2Array:
 	return PackedVector2Array([_pfad[0], _ort]) if _gerade else Pinsel.glaette_pfad(_pfad)
 
 
-## Zeigt die gezogene Linie als farbiges Band auf dem Boden.
+## Zeigt die gezogene Linie als farbiges Band. Es liegt als eigene Ebene ueber dem Bild und nicht im 3D-Raum: So steht es
+## auch dann noch da, wenn Godot nach dem Loslassen rechnet. Die Kamera ruht dabei, darum passt es immer zum Boden.
 func _zeige_band() -> void:
-	if _maler < 0 or _tut != Tut.ZIEHT_LINIE:
+	if _web == null or _maler < 0 or _tut != Tut.ZIEHT_LINIE:
 		return
-	if _band == null:
-		_band = MeshInstance3D.new()
-		_band.mesh = ImmediateMesh.new()
-		_band.material_override = _band_material
-		_band.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		_terrain.add_child(_band, false, Node.INTERNAL_MODE_BACK)
-	var mesh := _band.mesh as ImmediateMesh
-	mesh.clear_surfaces()
 	var pfad := _linie()
 	if pfad.size() < 2 or (pfad.size() == 2 and pfad[0].distance_to(pfad[-1]) < 0.05):
 		return
-	var ende := pfad[-1]
-	pfad = Pinsel.verteile(pfad, 0.5)
-	pfad.append(ende + Vector2(0.001, 0.0))
+	pfad = Pinsel._mit_ende(Pinsel.verteile(pfad, maxf(0.5, _abstand * 0.01)), pfad[-1])
 	var halb := _pinsel.radius
 	if _pinsel.werkzeug == W.REIHE:
 		halb = 0.3
@@ -782,30 +845,35 @@ func _zeige_band() -> void:
 			halb = maxf(0.3, (_pinsel.reihen - 1) * _pinsel.abstand * 0.5)
 	elif _pinsel.werkzeug == W.KANTE:
 		halb = 0.15
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
-	for i in pfad.size():
-		var richtung := (pfad[mini(i + 1, pfad.size() - 1)] - pfad[maxi(i - 1, 0)]).normalized()
-		for seite: float in [-1.0, 1.0]:
-			var p := pfad[i] + richtung.orthogonal() * halb * seite
-			mesh.surface_add_vertex(Vector3(p.x, _terrain.daten.hoehe_bei(p) + 0.05, p.y))
-	mesh.surface_end()
-	if _pinsel.werkzeug != W.KANTE:
-		return
-	# Pfeile in Sprungrichtung, einer je zwei Meter.
-	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in range(1, pfad.size(), 4):
-		var a := pfad[i - 1]
-		var laengs := (pfad[i] - a).normalized()
-		var vorn := TerrainDaten.sprungrichtung(a, pfad[i]) * (-1.0 if _pinsel.umkehren else 1.0)
-		for p: Vector2 in [a - laengs * 0.45 + vorn * 0.4, a + laengs * 0.45 + vorn * 0.4, a + vorn * 1.4]:
-			mesh.surface_add_vertex(Vector3(p.x, _terrain.daten.hoehe_bei(p) + 0.05, p.y))
-	mesh.surface_end()
+	var formen := PackedStringArray([_als_form(Pinsel._versetze(pfad, halb), Pinsel._versetze(pfad, -halb))])
+	if _pinsel.werkzeug == W.KANTE:
+		# Pfeile in Sprungrichtung, einer je zwei Meter.
+		pfad = Pinsel.verteile(pfad, 0.5)
+		for i in range(1, pfad.size(), 4):
+			var a := pfad[i - 1]
+			var laengs := (pfad[i] - a).normalized()
+			var vorn := TerrainDaten.sprungrichtung(a, pfad[i]) * (-1.0 if _pinsel.umkehren else 1.0)
+			formen.append(_als_form(PackedVector2Array([a - laengs * 0.45 + vorn * 0.4, a + laengs * 0.45 + vorn * 0.4, a + vorn * 1.4])))
+	var bild := get_viewport().get_visible_rect().size
+	_web.spur("".join(formen), bild.x, bild.y, "wasser" if _pinsel.werkzeug == W.FLUSS else "")
+
+
+## Umriss aus Punkten auf dem Boden, "zurueck" laeuft rueckwaerts, als Pfad fuer SVG.
+func _als_form(hin: PackedVector2Array, zurueck := PackedVector2Array()) -> String:
+	zurueck.reverse()
+	var aus := PackedStringArray()
+	for p in hin + zurueck:
+		var ort := _terrain.to_global(Vector3(p.x, _terrain.daten.hoehe_bei(p) + 0.05, p.y))
+		if not _kamera.is_position_behind(ort):
+			var auf := _kamera.unproject_position(ort)
+			aus.append("%.1f %.1f" % [auf.x, auf.y])
+	return "M" + "L".join(aus) + "Z" if aus.size() > 2 else ""
 
 
 func _entferne_band() -> void:
 	_band_neu = false
-	if _band:
-		(_band.mesh as ImmediateMesh).clear_surfaces()
+	if _web:
+		_web.spur("", 1.0, 1.0, "")
 
 #endregion
 

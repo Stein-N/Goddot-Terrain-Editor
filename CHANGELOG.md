@@ -2,6 +2,14 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 1.5.1
+
+- Tablet: Flüsse, Straßen, Reihen und Sprungkanten zeigen beim Ziehen wieder ihre Spur, Flüsse gleich in Wasserfarbe. Sie bleibt stehen, bis das Ergebnis da ist
+- Tablet: Das Wasser ist nach dem Loslassen deutlich früher zu sehen, Strömung und Umgebung folgen kurz danach
+- Tablet: Auf langsamen Geräten wird das 3D-Bild von selbst etwas gröber, damit es flüssig bleibt
+- Lange Flüsse sind auch in Godot schneller fertig
+- Behoben: An Wasserfällen standen neben der Kante weiße Zacken und Streifen ab, vor allem bei schrägen Flüssen und am Berg
+
 ## 1.5.0
 
 - Karten auf dem Tablet zeichnen: *Auf dem Tablet bearbeiten* öffnet die Karte per QR-Code im Browser, etwa auf dem iPad mit Stift. *An Godot senden* bringt die Änderungen zurück, mit Strg + Z rücknehmbar. Eigene Texturen kommen mit, eigene Modelle erscheinen dort als Box

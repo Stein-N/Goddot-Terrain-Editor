@@ -66,6 +66,7 @@ const WAND := 2.5 ## Hoehe der unsichtbaren Waende ueber Wasser und Sprungkanten
 const KEIN_WASSER := TerrainDaten.KEIN_WASSER
 ## So weit vor der Kante beginnt das Wasser zu ziehen, so weit hinter dem Aufprall beruhigt es sich.
 const FALL_VORLAUF := 6.0
+const UFER_VOR_KANTE := 0.8 ## So weit vor der Kante steht das Ufer noch, naeher bricht es schon mit ihr weg.
 const FALL_AUSLAUF := 5.0
 const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 
@@ -160,6 +161,7 @@ var _gras: Array[MultiMeshInstance3D] = []
 var _objekte: Array[Node3D] = []
 var _gesetzt := {} ## Block -> was in _objekte steht. Bleibt es gleich, bleibt auch der Node.
 var _wasser: Array[MeshInstance3D] = []
+var _wasser_stand := {} ## Block -> Fingerabdruck von allem, woraus seine Wasserflaeche entstand.
 var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
 var _kanten_sperre: StaticBody3D
 var _kanten: MeshInstance3D
@@ -962,6 +964,7 @@ func _raeume_auf() -> void:
 	_objekte.clear()
 	_gesetzt.clear()
 	_wasser.clear()
+	_wasser_stand.clear()
 	_spawner = null
 	_foliage = null
 	_aufkleber = null
@@ -1605,15 +1608,33 @@ func _baue_gras(block: int) -> void:
 ## Baut die Wasserflaeche eines Blocks, nur dort, wo der Spiegel ueber dem Grund liegt.
 func _baue_wasser(block: int) -> void:
 	var anzeige := _wasser[block]
-	anzeige.mesh = null
 	var w := daten.wasser
 	if w.is_empty():
+		anzeige.mesh = null
+		_wasser_stand.erase(block)
 		return
 	var h := daten.hoehen
 	var n := daten.punkte()
 	var je := roundi(raster_groesse / ZELLE)
 	var start := Vector2i(_kachel_start(block) / ZELLE)
 	var halb := daten.groesse * 0.5
+	var faelle := _faelle_bei(block)
+	# Ein Strich beruehrt oft Bloecke, in denen sich am Wasser nichts getan hat. Die bleiben stehen.
+	var nass := PackedByteArray() ## Je Zeile, ob dort Wasser gespeichert ist.
+	var stand := [faelle]
+	for z in range(start.y - 1, start.y + je + 2):
+		var zeile := clampi(z, 0, n - 1) * n
+		var von := zeile + maxi(start.x - 1, 0)
+		var bis := zeile + mini(start.x + je + 2, n)
+		var spiegel := w.slice(von, bis)
+		nass.append(int(spiegel.count(KEIN_WASSER) < spiegel.size()))
+		if nass[-1]:
+			stand.append_array([z, spiegel, h.slice(von, bis), daten.stroemung_x.slice(von, bis), daten.stroemung_z.slice(von, bis)])
+	var abdruck := hash(stand)
+	if _wasser_stand.get(block) == abdruck:
+		return
+	_wasser_stand[block] = abdruck
+	anzeige.mesh = null
 	var nummern := {}
 	var punkte := PackedVector3Array()
 	var tiefen := PackedVector2Array()
@@ -1622,9 +1643,11 @@ func _baue_wasser(block: int) -> void:
 	var davor := PackedFloat32Array()
 	var danach := PackedFloat32Array()
 	var fluss := PackedFloat32Array()
-	var faelle := _faelle_bei(block)
 	var indizes := PackedInt32Array()
+	const STILL: Array[float] = [0.0, 0.0, 0.0, 0.0]
 	for z in range(start.y, start.y + je):
+		if not nass[z - start.y + 1] and not nass[z - start.y + 2]:
+			continue
 		for x in range(start.x, start.x + je):
 			var i := z * n + x
 			if not (w[i] > h[i] or w[i + 1] > h[i + 1] or w[i + n] > h[i + n] or w[i + n + 1] > h[i + n + 1]):
@@ -1644,7 +1667,10 @@ func _baue_wasser(block: int) -> void:
 					var kz := k / n
 					punkte.append(Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb))
 					# Neben einem Wasserfall verdeckt kein Ufer die ergaenzte Ecke: dort laeuft das Wasser unsichtbar aus.
-					tiefen.append(Vector2(minf(y - h[k], INF if w[k] > KEIN_WASSER else -0.15), 0))
+					var tiefe := minf(y - h[k], INF if w[k] > KEIN_WASSER else -0.15)
+					for f in faelle:
+						tiefe = minf(tiefe, _platz_am_fall(f, punkte[-1]))
+					tiefen.append(Vector2(tiefe, 0))
 					var g := Vector2.ZERO
 					if kx > 0 and kx < n - 1 and absf(w[k - 1] - w[k]) < STUFE and absf(w[k + 1] - w[k]) < STUFE:
 						g.x = w[k - 1] - w[k + 1]
@@ -1652,7 +1678,11 @@ func _baue_wasser(block: int) -> void:
 						g.y = w[k - n] - w[k + n]
 					gefaelle.append(g / (2.0 * ZELLE))
 					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
-					_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
+					if faelle:
+						_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
+					else:
+						davor.append_array(STILL)
+						danach.append_array(STILL)
 					var v := daten.stroemung_an(k)
 					fluss.append(v.x)
 					fluss.append(v.y)
@@ -1855,7 +1885,7 @@ func _suche_faelle() -> PackedInt32Array:
 		while becken < weit + 0.6 and daten.wasser_bei(mitte + vorn * becken) > unten - STUFE:
 			becken += 0.1
 		weit = clampf(becken - 0.6, minf(weit, 1.0), weit)
-		_fall_liste.append({ frei = frei, a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten, dick = dick, weit = weit })
+		_fall_liste.append({ ufer = [_letztes_ufer(mitte, vorn, -laengs, oben, (links + rechts) * 0.5), _letztes_ufer(mitte, vorn, laengs, oben, (links + rechts) * 0.5)], a = a, b = b, vorn = vorn, mitte = mitte, oben = oben, unten = unten, dick = dick, weit = weit })
 	var aus := PackedInt32Array()
 	for f in vorher + _fall_liste:
 		if f in vorher and f in _fall_liste:
@@ -1868,11 +1898,35 @@ func _suche_faelle() -> PackedInt32Array:
 
 ## Abstand von der Mitte des Falls bis zum Ufer des Flusses, gemessen kurz vor der Kante und bis zu ihr verlaengert.
 func _ufer_an_kante(mitte: Vector2, vorn: Vector2, seite: Vector2, spiegel: float, weite: float) -> float:
-	var nah := _bis_zum_ufer(mitte - vorn * 0.8, seite, spiegel, weite)
-	var fern := _bis_zum_ufer(mitte - vorn * 1.6, seite, spiegel, weite)
+	var nah := _bis_zum_ufer(mitte - vorn * UFER_VOR_KANTE, seite, spiegel, weite)
+	var fern := _bis_zum_ufer(mitte - vorn * UFER_VOR_KANTE * 2.0, seite, spiegel, weite)
 	# Steht das Ufer direkt an der Kante noch enger, gilt das.
 	var kante := minf(_bis_zum_ufer(mitte - vorn * 0.4, seite, spiegel, weite), _bis_zum_ufer(mitte - vorn * 0.1, seite, spiegel, weite))
 	return clampf(minf(nah + clampf(nah - fern, -0.5, 0.5), kante), 0.0, weite)
+
+
+## Letzte Stelle vor der Kante, an der auf dieser Seite noch ein Ufer steht: x Abstand von der Mitte, y Weg bis zur
+## Kante. Am Steilhang bricht es frueher weg. Steht nirgends eines, ist der Fluss so breit wie der Fall.
+func _letztes_ufer(mitte: Vector2, vorn: Vector2, seite: Vector2, spiegel: float, halb: float) -> Vector2:
+	for k in 9:
+		var weg := UFER_VOR_KANTE + k * 0.2
+		var quer := _bis_zum_nassen_ufer(mitte - vorn * weg, seite, spiegel, halb + 1.0)
+		if quer < INF:
+			return Vector2(minf(quer, halb + 0.6), weg)
+	return Vector2(halb, UFER_VOR_KANTE)
+
+
+## Wie _bis_zum_ufer(), aber INF, wenn das Wasser schon vorher endet: Dann ist es nur der naechste Buckel im Hang.
+func _bis_zum_nassen_ufer(von: Vector2, seite: Vector2, spiegel: float, weite: float) -> float:
+	var quer := _bis_zum_ufer(von, seite, spiegel, weite)
+	return quer if quer < weite and daten.wasser_bei(von + seite * maxf(quer - 0.35, 0.0)) > KEIN_WASSER else INF
+
+
+## Uferlinie auf dem Stueck danach: Abstand von der Mitte des Falls, gerade weitergefuehrt bis zu seinem Rand an der
+## Kante. Dort ist der Boden schon weggebrochen, Fluss und Tuch muessen sich trotzdem am selben Rand treffen.
+static func _ufer_bei(f: Dictionary, quer: float, weg: float) -> float:
+	var ufer: Vector2 = f.ufer[int(quer > 0.0)]
+	return lerpf(ufer.x, f.a.distance_to(f.b) * 0.5, clampf(weg / ufer.y + 1.0, 0.0, 1.0))
 
 
 func _bis_zum_ufer(von: Vector2, seite: Vector2, spiegel: float, weite: float) -> float:
@@ -1931,6 +1985,18 @@ static func _fuege_stroemung_an(davor: PackedFloat32Array, danach: PackedFloat32
 				n = PackedFloat32Array([clampf(quer, -halb, halb) + bogen + f.mitte.y, 0.01 + d / 1.6 + d * d * 0.09, naehe, 0])
 	davor.append_array(v)
 	danach.append_array(n)
+
+
+## Abstand eines Wasserpunkts zum Rand des Falls, negativ daneben und ab der Kante. An der Kante haelt den Fluss kein Ufer mehr, seine
+## Ecken hingen sonst neben dem Tuch in der Luft.
+static func _platz_am_fall(f: Dictionary, punkt: Vector3) -> float:
+	var ab := Vector2(punkt.x, punkt.z) - f.mitte as Vector2
+	var weg := ab.dot(f.vorn)
+	var quer := ab.dot(Vector2(f.vorn.y, -f.vorn.x))
+	if weg < -f.ufer[int(quer > 0.0)].y or absf(quer) > f.a.distance_to(f.b) * 0.5 + 2.0 or not _vor_kante(f, weg, punkt.y):
+		return INF
+	# Das letzte Stueck traegt allein das Tuch, dort laeuft die Flaeche in Stufen aus.
+	return minf(_ufer_bei(f, quer, weg) - absf(quer), -0.1 - weg)
 
 
 ## Hoehe der sichtbaren Wasserflaeche vor der Kante, x nach vorn und quer in Metern. Neben dem Wasser gilt die naechste
@@ -2038,8 +2104,18 @@ func _baue_faelle() -> void:
 			var folge := schnitt[mini(z + 1, schnitt.size() - 1)]
 			var hang := (folge - davor).normalized()
 			# Auf dem Fluss reicht das Tuch bis unter die Boeschung, die schneidet es passend zu.
-			var ueber := (0.0 if f.frei else 0.9) * (1.0 - smoothstep(-1.2, -0.3, p.x))
-			var halb := breite * 0.5 + ueber
+			var halb := breite * 0.5 + 0.9 * (1.0 - smoothstep(-1.2, -0.3, p.x))
+			# Bis hierher reicht das Wasser auf beiden Seiten. Hinter einem schmalen Ufer kann es wieder hinabgehen.
+			var ufer := [0.0, 0.0]
+			for s in 2:
+				var letztes: Vector2 = f.ufer[s]
+				ufer[s] = _ufer_bei(f, s - 0.5, p.x)
+				if p.x <= -letztes.y:
+					var reihe: Vector2 = f.mitte + vorn * p.x
+					var seite := laengs * (s * 2 - 1)
+					ufer[s] = _bis_zum_nassen_ufer(reihe, seite, _spiegel_vor_kante(f, 0.0, p.x), breite * 0.5 + 1.0)
+					if ufer[s] == INF and daten.wasser_bei(reihe + seite * (breite * 0.5 + 0.5)) == KEIN_WASSER:
+						ufer[s] = breite * 0.5
 			for t in teile + 1:
 				# Zu den Seiten hin dichter, damit sie rund werden.
 				var anteil := t / float(teile) * 2.0 - 1.0
@@ -2050,9 +2126,12 @@ func _baue_faelle() -> void:
 				var spiegel := _spiegel_vor_kante(f, q, minf(p.x, -0.8)) if p.x < LIPPE else oben
 				orte.append(Vector3(ort.x, p.y + (spiegel - oben) * (1.0 - smoothstep(0.0, LIPPE, p.x)), ort.y))
 				uvs.append(Vector2(q + f.mitte.x, zeit))
-				# Die Tiefe kurz vor der Kante gilt auch dahinter, dort ist der Boden ja weg.
-				var grund: Vector2 = f.mitte + laengs * q + vorn * minf(p.x, -1.0)
-				masse.append(Vector2(lerpf(spiegel - daten.hoehe_bei(grund), 1.0, smoothstep(0.0, LIPPE, p.x)), maxf(p.y - unten, 0.0)))
+				# Die Tiefe kurz vor der Kante gilt auch dahinter, dort ist der Boden ja weg. Laeuft das Ufer schraeg auf
+				# die Kante zu, rueckt sie mit ihm nach aussen oder innen, sonst waere das Tuch schmaler als der Fluss.
+				var letztes: Vector2 = f.ufer[int(q > 0.0)]
+				var platz: float = ufer[int(q > 0.0)]
+				var grund: Vector2 = f.mitte + laengs * q * (letztes.x / maxf(platz, 0.1) if p.x > -letztes.y else 1.0) + vorn * minf(p.x, -letztes.y)
+				masse.append(Vector2(lerpf(minf(spiegel - daten.hoehe_bei(grund), platz - absf(q)), 1.0, smoothstep(0.0, LIPPE, p.x)), maxf(p.y - unten, 0.0)))
 				farben.append(Color(smoothstep(-anlauf, -anlauf * 0.4, p.x), lerpf(0.45, 0.62, smoothstep(0.0, 0.6, gefallen)) if p.x > 0.0 else (1.0 - smoothstep(0.0, 3.0, -p.x)) * 0.45,
 						gefallen, clampf((halb - absf(q)) / 0.6, 0.0, 1.0)))
 				normalen.append(v3 * -hang.y + Vector3.UP * hang.x)
@@ -2063,7 +2142,8 @@ func _baue_faelle() -> void:
 				var dick: float = f.dick * smoothstep(-0.4, LIPPE, p.x) * maxf(duenner, 0.62) * (1.0 + 0.35 * smoothstep(0.8, 1.0, gefallen))
 				# Die Straehnen woelben sich erst im Fallen, an der Kante bleibt die Flaeche ruhig.
 				var wulst := minf(dick * 0.45, 0.34) * (0.2 + 0.8 * smoothstep(0.0, minf(1.6 / fall, 0.6), gefallen)) * rund
-				orte[-1] -= normalen[-1] * dick * 0.5 * (1.0 - rund)
+				# Der Rand sinkt erst hinter der Kante, davor schaute sonst die Wasserflaeche darueber hinaus.
+				orte[-1] -= normalen[-1] * dick * 0.5 * (1.0 - rund) * smoothstep(0.0, LIPPE, p.x)
 				rueckseite.append(orte[-1] - normalen[-1] * dick * rund)
 				koerper.append_array(PackedFloat32Array([laengs.x, laengs.y, wulst, 1.0]))
 				if z > 0 and t > 0:

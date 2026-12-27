@@ -14,6 +14,7 @@ const GEFAELLE := 0.03 ## Ab hier entscheidet das Gefaelle und nicht das Netz.
 var _d: TerrainDaten
 var _n: int
 var _schritte: Array[Vector2i]
+var _gemerkte := {} ## Punkt -> seine Nachbarn im Wasser.
 var _abstand := PackedInt32Array() ## Weg zur Wurzel des Netzes, -1 ausserhalb.
 var _knoten := PackedInt32Array() ## Nummer des Abschnitts, -1 ausserhalb.
 var _zellen: Array[PackedInt32Array] = [] ## Je Abschnitt seine Punkte, von der Wurzel weg geordnet.
@@ -51,15 +52,23 @@ func _ist_fluss(i: int) -> bool:
 	return _d.wasser[i] > _d.hoehen[i] and _d.wasser_art[i] == Daten.Wasserart.FLUSS
 
 
+## Hoehen und Wasser bleiben beim Ordnen, wie sie sind. Darum wird jeder Punkt nur einmal gerechnet und dann nachgeschlagen.
 func _nachbarn(i: int) -> PackedInt32Array:
+	var gemerkt: Variant = _gemerkte.get(i)
+	if gemerkt != null:
+		return gemerkt
 	var aus := PackedInt32Array()
 	var x := i % _n
 	var z := i / _n
+	var wasser := _d.wasser
+	var hoehen := _d.hoehen
+	var hier := wasser[i]
 	for s in _schritte:
 		if x + s.x >= 0 and x + s.x < _n and z + s.y >= 0 and z + s.y < _n:
 			var k := i + s.y * _n + s.x
-			if _d.wasser[k] > _d.hoehen[k] and absf(_d.wasser[k] - _d.wasser[i]) < STUFE:
+			if wasser[k] > hoehen[k] and absf(wasser[k] - hier) < STUFE:
 				aus.append(k)
+	_gemerkte[i] = aus
 	return aus
 
 
@@ -332,7 +341,9 @@ func _ordne_netz(liste: PackedInt32Array, striche: PackedVector2Array, radius: f
 	for nr in _zellen.size():
 		for i in _zellen[nr]:
 			var v := _d.stroemung_an(i)
-			if v == Vector2.ZERO or absf(_faellt(i, v)) > GEFAELLE:
+			if v == Vector2.ZERO or not (gemeinsam[nr] == Vector2.ZERO or muendung.has(nr) or v.dot(gemeinsam[nr]) < 0.0):
+				continue # Fliesst schon richtig.
+			if absf(_faellt(i, v)) > GEFAELLE:
 				continue
 			if gemeinsam[nr] == Vector2.ZERO:
 				neu[i] = v * 0.15

@@ -11,6 +11,14 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2024; color: var(--text); font: 15px/1.35 -apple-system, "Segoe UI", system-ui, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
 #canvas { display: block; touch-action: none; outline: none; }
+#spur { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#spur path { fill: rgba(255, 242, 102, .45); }
+#spur.wasser path { fill: rgba(58, 150, 235, .7); }
+#spur polyline { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .85; vector-effect: non-scaling-stroke; }
+/* Laeuft auch weiter, waehrend Godot rechnet und die Seite sonst stillsteht. */
+#spur.rechnet { will-change: opacity; animation: rechnet .5s .15s ease-in-out infinite alternate; }
+@keyframes rechnet { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { #spur.rechnet { animation: none; } }
 [hidden] { display: none !important; }
 button, select, input { font: inherit; color: inherit; touch-action: manipulation; }
 button { min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; white-space: nowrap; }
@@ -95,6 +103,7 @@ $GODOT_HEAD_INCLUDE
 </head>
 <body>
 <canvas id="canvas" tabindex="0">Dieser Browser kann die Karte nicht zeichnen.</canvas>
+<svg id="spur" aria-hidden="true"><svg id="s_band" width="100%" height="100%" preserveAspectRatio="none"><path/></svg><polyline id="s_tinte"/></svg>
 
 <div id="bedienung" hidden>
 	<nav id="leiste" class="tafel" aria-label="Werkzeuge"><div id="gruppen"></div><div id="werkzeuge"></div></nav>
@@ -248,13 +257,34 @@ window.terrainWeb = {
 	},
 };
 
+// Spur der Linie, die gerade gezogen wird. Die duenne Mittellinie entsteht sofort hier, das Band in voller Breite schickt
+// Godot mit dem naechsten Bild. Beide bleiben stehen, bis das Ergebnis da ist.
+let tinte = null; // { nr, orte }
+function zeichneTinte() {
+	$('s_tinte').setAttribute('points', !tinte || G.winkel ? '' : (G.gerade || werkzeug === 'rampe' ? [tinte.orte[0], tinte.orte.at(-1)] : tinte.orte).join(' '));
+}
+function beginneTinte(e) {
+	const malt = e.pointerType === 'pen' || (e.pointerType === 'mouse' && e.button === 0) || (e.pointerType === 'touch' && G.finger);
+	if (!malt || tinte || !(T[werkzeug].linie || werkzeug === 'rampe')) return;
+	tinte = { nr: e.pointerId, orte: [e.clientX + ',' + e.clientY] };
+}
+terrainWeb.spur = (form, breit, hoch, art) => {
+	const s = $('spur');
+	s.classList.toggle('wasser', art === 'wasser');
+	$('s_band').setAttribute('viewBox', '0 0 ' + breit + ' ' + hoch);
+	$('s_band').firstElementChild.setAttribute('d', form);
+	if (!form) { tinte = null; zeichneTinte(); s.classList.remove('rechnet'); }
+};
+
 // Zeiger. Nur hier ist zu erkennen, ob ein Stift oder ein Finger das Bild beruehrt.
 const gemeldeteArt = {};
-function zeiger(vorgang, e) {
+// "wer" ist das Ereignis, zu dem ein nachgereichter Punkt gehoert. Nummer und Art stehen nur dort in jedem Browser richtig.
+function zeiger(vorgang, e, wer = e) {
 	const r = canvas.getBoundingClientRect();
 	const x = ((e.clientX - r.left) / r.width).toFixed(5);
 	const y = ((e.clientY - r.top) / r.height).toFixed(5);
-	sende('z', vorgang, e.pointerId, e.pointerType || 'mouse', x, y, e.pressure.toFixed(3), e.button, e.shiftKey ? 1 : 0, e.ctrlKey || e.metaKey ? 1 : 0);
+	if (tinte && tinte.nr === wer.pointerId && vorgang !== 'ab') tinte.orte.push(e.clientX + ',' + e.clientY);
+	sende('z', vorgang, wer.pointerId, wer.pointerType || 'mouse', x, y, e.pressure.toFixed(3), e.button, e.shiftKey ? 1 : 0, e.ctrlKey || e.metaKey ? 1 : 0);
 	if (vorgang === 'ab' && !gemeldeteArt[e.pointerType]) {
 		gemeldeteArt[e.pointerType] = true;
 		melde('Erste Eingabe mit: ' + e.pointerType + ', Druck ' + e.pressure);
@@ -264,15 +294,21 @@ canvas.addEventListener('pointerdown', (e) => {
 	e.preventDefault();
 	schliesseMenues();
 	try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* Schon wieder losgelassen. */ }
+	beginneTinte(e);
 	zeiger('ab', e);
 });
 canvas.addEventListener('pointermove', (e) => {
 	// Der Stift liefert mehr Punkte als Bilder, damit werden schnelle Striche rund.
 	const alle = e.pointerType === 'pen' && e.buttons && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-	if (alle.length > 1) alle.forEach((p) => zeiger('zieht', p)); else zeiger('zieht', e);
+	if (alle.length > 1) alle.forEach((p) => zeiger('zieht', p, e)); else zeiger('zieht', e);
+	if (tinte) zeichneTinte();
 });
-canvas.addEventListener('pointerup', (e) => zeiger('auf', e));
-canvas.addEventListener('pointercancel', (e) => zeiger('weg', e));
+function lasseLos(vorgang, e) {
+	zeiger(vorgang, e);
+	if (tinte && tinte.nr === e.pointerId) { zeichneTinte(); $('spur').classList.add('rechnet'); }
+}
+canvas.addEventListener('pointerup', (e) => lasseLos('auf', e));
+canvas.addEventListener('pointercancel', (e) => lasseLos('weg', e));
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); sende('r', e.deltaMode ? e.deltaY * 30 : e.deltaY); }, { passive: false });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 for (const was of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(was, (e) => e.preventDefault(), { passive: false });

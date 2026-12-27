@@ -19,6 +19,8 @@ func _init() -> void:
 func _laufe() -> void:
 	_pruefe_wo_objekte()
 	await _pruefe_striche()
+	_pruefe_netz_spaeter()
+	await _pruefe_editor()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
 
@@ -142,3 +144,63 @@ func _wo_boden(d: TerrainDaten, zustand: Dictionary) -> Rect2:
 	if not zustand.has("hoehen"):
 		return Rect2()
 	return Rect2(Vector2(zustand.bereich.position) * TerrainDaten.ZELLE - Vector2.ONE * d.groesse * 0.5, Vector2(zustand.bereich.size) * TerrainDaten.ZELLE)
+
+
+func _fluss(d: TerrainDaten, pfad: PackedVector2Array, spaeter: bool) -> void:
+	var p := Pinsel.new()
+	p.werkzeug = W.FLUSS
+	p.radius = 2.5
+	p.netz_spaeter = spaeter
+	p.beginne(d, pfad[0])
+	p.linie(pfad)
+	p.beende()
+
+
+func _pruefe_netz_spaeter() -> void:
+	print("Fluss zeigen, bevor das Flussnetz geordnet ist")
+	var karten: Array[TerrainDaten] = []
+	for spaeter: bool in [false, true]:
+		var d := TerrainDaten.neu(128)
+		_fluss(d, PackedVector2Array([Vector2(-40, 0), Vector2(0, 4), Vector2(40, 0)]), spaeter)
+		_fluss(d, PackedVector2Array([Vector2(0, 45), Vector2(4, 20), Vector2(0, 4)]), spaeter) # Muendet, also ordnet das Netz um.
+		karten.append(d)
+	var gleich := func(was: StringName) -> bool: return karten[0].get(was) == karten[1].get(was)
+	_pruefe([&"hoehen", &"wasser", &"boden_a", &"stroemung_x", &"stroemung_z"].all(gleich), "Am Ende steht dieselbe Karte da")
+
+
+func _pruefe_editor() -> void:
+	print("Bedienung")
+	var e: Node = load("res://web/web_editor.tscn").instantiate()
+	root.add_child(e)
+	await process_frame
+	e._stelle_ein("werkzeug", "fluss")
+	var stift := func(vorgang: String, x: float) -> String: return "z|%s|7|pen|%.3f|0.6|0.5|0|0|0" % [vorgang, x]
+	e._rueckstand = PackedStringArray([stift.call("ab", 0.4), stift.call("zieht", 0.45), stift.call("zieht", 0.5), stift.call("zieht", 0.55)])
+	_pruefe(e._ist_ueberholt(1) and not e._ist_ueberholt(3) and not e._ist_ueberholt(0), "Vom schwebenden Stift zaehlt nur der letzte Punkt")
+	e._verarbeite(e._rueckstand[0])
+	_pruefe(e._maler == 7 and not e._ist_ueberholt(1), "Eine Linie bekommt jeden Punkt")
+	for i in [1, 2, 3]:
+		e._verarbeite(e._rueckstand[i])
+	e._rueckstand.clear()
+	e._verarbeite(stift.call("auf", 0.6))
+	var d: TerrainDaten = e._terrain.daten
+	_pruefe(e._linie_fertig and d.wasser.count(TerrainDaten.KEIN_WASSER) == d.wasser.size(), "Beim Loslassen steht erst die Spur im Bild")
+	e._process(0.016)
+	_pruefe(d.wasser.count(TerrainDaten.KEIN_WASSER) < d.wasser.size() and e._terrain._wasser.any(func(m: MeshInstance3D) -> bool: return m.mesh != null) and e._zurueck.is_empty(), "Im naechsten das Wasser")
+	e._process(0.016)
+	_pruefe(e._zurueck.size() == 1 and e._maler == -1 and not e._linie_fertig, "Dann die Nacharbeit")
+	e._befiehl("zurueck", "")
+	_pruefe(d.wasser.count(TerrainDaten.KEIN_WASSER) == d.wasser.size() and e._terrain._wasser.all(func(m: MeshInstance3D) -> bool: return m.mesh == null), "Rueckgaengig nimmt ihn ganz weg")
+	var bild := root.get_viewport()
+	for fall: Array in [["Zu langsam: das Bild wird groeber", 0.04, 0.02, true], ["Bringt es nichts, bleibt es scharf", 0.04, 0.04, false]]:
+		bild.scaling_3d_scale = 0.7
+		e._schaerfe_min = 0.4
+		e._schaerfe_davor = 0.0
+		e._messung = Vector2.ZERO
+		for dauer: float in [fall[1], fall[2]]:
+			for i in ceili(1.6 / dauer):
+				e._bild_um = Time.get_ticks_usec() - int(dauer * 1000000.0)
+				e._miss_tempo()
+		_pruefe((bild.scaling_3d_scale < 0.69) == fall[3], "%s (%.2f)" % [fall[0], bild.scaling_3d_scale])
+	bild.scaling_3d_scale = 1.0
+	e.free()
