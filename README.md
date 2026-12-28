@@ -382,7 +382,7 @@ Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem 
 
 Dieselbe Bedienung gibt es als native App. Sie zeichnet mit Metal statt im Browser und zeigt **eigene Modelle so, wie sie sind**, nicht als Box. Modelle und Texturen bleiben auf dem Gerät gespeichert, beim nächsten Mal lädt sie nur, was sich geändert hat. Mit *Letzte Karte ohne Verbindung öffnen* geht es auch unterwegs weiter, gesendet wird dann später.
 
-1. Auf GitHub unter **Actions → App** den neuesten Lauf öffnen und *TerrainEditor-unsigniert* herunterladen. Darin steckt `TerrainEditor.ipa`.
+1. `TerrainEditor.ipa` vom [neuesten Release](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest) herunterladen. Sie erscheint dort ein paar Minuten nach dem Addon.
 2. Die Datei mit einem Werkzeug wie Sideloadly oder AltStore und deiner Apple-ID aufspielen. Mit einer kostenlosen Apple-ID gilt sie sieben Tage und muss dann erneuert werden, mit einem Entwicklerkonto ein Jahr. Auf dem Gerät muss dafür der Entwicklermodus an sein.
 3. In Godot wie oben auf **Auf dem Tablet bearbeiten** klicken und in der App **QR-Code scannen** wählen. Beim ersten Mal fragt iOS nach der Kamera und dem lokalen Netzwerk, beides braucht sie.
 

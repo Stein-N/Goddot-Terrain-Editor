@@ -1,10 +1,12 @@
 # Baut die App fuer iPad und iPhone auf einem Mac von GitHub. Ergebnis ist eine unsignierte .ipa als Artefakt am Lauf.
+# Bei einem Tag wie v1.2.3 haengt sie danach auch am Release. Den legt addon.yml an und wartet dafuer nicht auf einen Mac.
 # Installieren: README, Abschnitt "App fuer iPad und iPhone". Zum Signieren braucht es eine Apple-ID, die hier nie auftaucht.
 name: App
 
 on:
   push:
     branches: [main, ios-app]
+    tags: ["v*"] # Fuer Tags gilt der Filter darunter nicht.
     paths: ["app/**", "web/**", "addons/**", "export_presets.cfg", "project.godot", ".github/workflows/app.yml"]
   workflow_dispatch:
 
@@ -107,3 +109,32 @@ jobs:
           { grep -iE 'error|undefined symbol|not found|failed' "$log" | grep -v 'resources still in use' | head -25; echo '--- Ende des Protokolls'; tail -25 "$log"; } > "$RUNNER_TEMP/kurz.txt" || true
           text=$(cut -c1-300 "$RUNNER_TEMP/kurz.txt" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
           echo "::error title=App::$text"
+
+  anhaengen:
+    name: An den Release haengen
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: bauen
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: TerrainEditor-unsigniert
+
+      - name: Auf den Release warten und hochladen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          for i in $(seq 1 60); do
+            if gh release view "$TAG" > /dev/null 2>&1; then
+              gh release upload "$TAG" TerrainEditor.ipa --clobber
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "::error::Den Release $TAG gibt es nicht. Ist der Lauf Addon fehlgeschlagen?"
+          exit 1
