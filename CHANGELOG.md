@@ -5,9 +5,14 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 ## 2.0.0
 
 - App: *Alle Modelle laden* auf dem Startbildschirm holt auch die Modelle von allem, was du selbst in die Szene gestellt hast. Häuser und Figuren sehen dann aus wie in Godot. Ausgeschaltet stehen dort wie bisher graue Boxen
+- Browser: *Alle Modelle laden* gibt es auch dort, unter *Karte → Neu aus Godot holen* oder direkt beim Werkzeug *Bewegen*. Der Browser merkt sich die Wahl. Ihre Texturen sind dort kleiner als in der App
 - Tablet: Objekte aus der Szene lassen sich auf allen drei Achsen verschieben und um alle drei drehen, mit farbigen Pfeilen und Ringen wie in Godot, auf Wunsch eingerastet. *Auf den Boden stellen* setzt sie wieder ab
 - Tablet: Das Werkzeug heißt jetzt *Bewegen* und zeigt Ort und Drehung in der Statuszeile
 - App und Addon müssen beide Version 2.0.0 haben
+- Tablet: Nach Strichen am Wasser hängt der Editor kaum noch. Das Meer wird nur neu gemessen, wenn es die Änderung etwas angeht, und in der App im Hintergrund
+- Tablet: App und Browser zeichnen höchstens 60 Bilder je Sekunde, nach 15 Sekunden ohne Eingabe 30 und nach 60 Sekunden 10. Die nächste Berührung weckt sie sofort. Das spart Akku und hält das Gerät kühler
+- Seen und Meer: Das Loslassen geht deutlich schneller, auch in Godot, und Rückgängig braucht weniger Speicher
+- Behoben: *Ufer bleibt begehbar* flachte auch fremde Ufer in bis zu 50 m Entfernung ab. Jetzt ändert ein Strich nur noch sein eigenes Gewässer
 
 ## 1.9.0
 

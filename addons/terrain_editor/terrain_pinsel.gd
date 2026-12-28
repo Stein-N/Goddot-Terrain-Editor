@@ -1555,7 +1555,7 @@ func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe :=
 ## Legt nach einem Strich den endgueltigen Grund: Je weiter das Ufer weg ist, desto tiefer darf es werden.
 ## Aeltere Stellen gleiten weich in die neue Form, von Hand geformter Grund behaelt seine Huegel.
 func _forme_grund() -> void:
-	var zone_ := bereich.grow(EINFLUSS).intersection(_d.alles())
+	var zone_ := _zone_am_ufer()
 	var neu := _uferabstand(_d.wasser, zone_)
 	var alt := _uferabstand(_alt_w, zone_)
 	var n := _d.punkte()
@@ -1563,22 +1563,33 @@ func _forme_grund() -> void:
 	var rand := _boeschung()
 	const VERSATZ := 0.75 # Vom letzten trockenen Punkt bis zur Uferlinie.
 	var geaendert := bereich
-	var k := -1
+	var wasser := _d.wasser
+	var arten := _d.wasser_art
+	var hoehen := _d.hoehen
+	var breit := zone_.size.x
+	var darf := PackedByteArray() # Wo dieser Strich etwas mit dem Ufer zu tun hat. Fremde Gewaesser bleiben, wie sie sind.
+	darf.resize(breit * zone_.size.y)
 	for z in range(zone_.position.y, zone_.end.y):
+		var von := z * n + zone_.position.x
+		if wasser.slice(von, von + breit).count(Daten.KEIN_WASSER) == breit:
+			continue
+		var k := (z - zone_.position.y) * breit - 1
 		for x in range(zone_.position.x, zone_.end.x):
 			k += 1
 			var i := z * n + x
-			var spiegel := _d.wasser[i]
-			var art := _d.wasser_art[i]
+			var spiegel := wasser[i]
+			var art := arten[i]
 			if spiegel == Daten.KEIN_WASSER or art == Daten.Wasserart.FLUSS:
 				continue
 			var naehe := _maske[i] - rand
+			if naehe > 0.0 or absf(neu[k] - alt[k]) >= 0.01 or _alt_w[i] != spiegel:
+				darf[k] = 1
 			if naehe > 0.0 and not umkehren:
 				_d.wasser_soll[i] = zieltiefe(Vector2(x, z) * Daten.ZELLE - halb)
 			var grund := _d.wasser_soll[i] + UFER
 			if naehe > 0.0 and not umkehren:
 				# Nahe am Ufer zaehlt der glatte Pinselrand, weiter draussen der Abstand zum naechsten Land.
-				_d.hoehen[i] = spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, naehe), art, ufer_begehbar), grund)
+				hoehen[i] = spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, naehe), art, ufer_begehbar), grund)
 				continue
 			if _alt_w[i] == Daten.KEIN_WASSER or absf(neu[k] - alt[k]) < 0.01:
 				continue
@@ -1589,29 +1600,101 @@ func _forme_grund() -> void:
 				var rest := _alt_h[i] - form_alt
 				if absf(rest) < 0.8:
 					rest *= 1.0 - smoothstep(0.0, 2.0, absf(neu[k] - alt[k]))
-				_d.hoehen[i] = form_neu + rest
+				hoehen[i] = form_neu + rest
 				geaendert = geaendert.expand(Vector2i(x, z)).expand(Vector2i(x + 1, z + 1))
 	bereich = geaendert
 	if ufer_begehbar:
-		_begrenze_neigung(zone_)
+		_begrenze_neigung(zone_, darf)
 
 
-## Fuellt den Grund auf, wo er steiler als begehbar abfaellt. Zwei Durchgaenge ueber das Raster genuegen dafuer.
-func _begrenze_neigung(r: Rect2i) -> void:
+## Der Bereich, in dem ein neues Ufer etwas aendern kann: So weit, bis ringsum alles trocken ist, hoechstens EINFLUSS.
+func _zone_am_ufer() -> Rect2i:
+	const STUECK := 8
+	var ganz := bereich.grow(EINFLUSS).intersection(_d.alles())
+	var r := bereich.grow(1).intersection(ganz)
+	while true:
+		var davor := r
+		if _ist_nass(Rect2i(r.position.x, r.position.y, r.size.x, 1)): r = r.grow_side(SIDE_TOP, STUECK)
+		if _ist_nass(Rect2i(r.position.x, r.end.y - 1, r.size.x, 1)): r = r.grow_side(SIDE_BOTTOM, STUECK)
+		if _ist_nass(Rect2i(r.position.x, r.position.y, 1, r.size.y).intersection(ganz)): r = r.grow_side(SIDE_LEFT, STUECK)
+		if _ist_nass(Rect2i(r.end.x - 1, r.position.y, 1, r.size.y).intersection(ganz)): r = r.grow_side(SIDE_RIGHT, STUECK)
+		r = r.intersection(ganz)
+		if r == davor:
+			break
+	return r
+
+
+## Ist hier irgendwo Wasser, oder war vor dem Strich welches?
+func _ist_nass(r: Rect2i) -> bool:
+	var n := _d.punkte()
+	for feld: PackedFloat32Array in [_d.wasser, _alt_w]:
+		for z in range(r.position.y, r.end.y):
+			var i := z * n + r.position.x
+			if r.size.x == 1:
+				if feld[i] != Daten.KEIN_WASSER:
+					return true
+			elif feld.slice(i, i + r.size.x).count(Daten.KEIN_WASSER) != r.size.x:
+				return true
+	return false
+
+
+## Fuellt den Grund auf, wo er durch diesen Strich steiler als begehbar abfaellt: wo "darf" es sagt und wo ein neues Ufer naeher
+## gerueckt ist. Was vorher schon steil war, hat jemand so gewollt.
+func _begrenze_neigung(r: Rect2i, darf: PackedByteArray) -> void:
+	var n := _d.punkte()
+	var b := r.size.x
+	var wasser := _d.wasser
+	var hoehen := _d.hoehen
+	var arten := _d.wasser_art
+	var tiefen := _begehbare_tiefe(wasser, hoehen, r)
+	var davor := PackedFloat32Array() # Erst wenn es gebraucht wird, meistens ist schon alles flach genug.
+	var geaendert := bereich
+	for z in r.size.y:
+		var i := (z + r.position.y) * n + r.position.x
+		if wasser.slice(i, i + b).count(Daten.KEIN_WASSER) == b:
+			continue
+		var k := z * b
+		for x in b:
+			var w := wasser[i + x]
+			if w == Daten.KEIN_WASSER:
+				continue
+			var hoehe := w + UFER - tiefen[k + x]
+			if hoehe <= hoehen[i + x] + 0.001 or arten[i + x] == Daten.Wasserart.FLUSS:
+				continue
+			if not darf[k + x]:
+				if davor.is_empty():
+					davor = _begehbare_tiefe(_alt_w, _alt_h, r)
+				if tiefen[k + x] > davor[k + x] - 0.001:
+					continue
+			hoehen[i + x] = hoehe
+			var p := Vector2i(x, z) + r.position
+			geaendert = geaendert.expand(p).expand(p + Vector2i.ONE)
+	bereich = geaendert
+
+
+## Wie tief jeder Punkt unter der Uferhoehe hoechstens liegen kann, damit man ueberall hinauskommt. Zwei Durchgaenge ueber das
+## Raster genuegen dafuer.
+func _begehbare_tiefe(wasser: PackedFloat32Array, hoehen: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
 	var n := _d.punkte()
 	var b := r.size.x
 	const GERADE := UFER_STEIGUNG * 0.5
 	const SCHRAEG := UFER_STEIGUNG * 0.7071
 	var tiefen := PackedFloat32Array()
 	tiefen.resize(b * r.size.y)
+	var trocken := PackedByteArray() # Je Zeile.
+	trocken.resize(r.size.y)
 	var k := 0
 	for z in r.size.y:
 		var i := (z + r.position.y) * n + r.position.x
+		if wasser.slice(i, i + b).count(Daten.KEIN_WASSER) == b:
+			trocken[z] = 1 # Dort bleibt es bei 0.
+			k += b
+			continue
 		for x in b:
-			var w := _d.wasser[i + x]
+			var w := wasser[i + x]
 			var t := 0.0
 			if w > Daten.KEIN_WASSER:
-				t = w + UFER - _d.hoehen[i + x]
+				t = w + UFER - hoehen[i + x]
 				if x > 0: t = minf(t, tiefen[k - 1] + GERADE)
 				if z > 0:
 					t = minf(t, tiefen[k - b] + GERADE)
@@ -1619,13 +1702,14 @@ func _begrenze_neigung(r: Rect2i) -> void:
 					if x < b - 1: t = minf(t, tiefen[k - b + 1] + SCHRAEG)
 			tiefen[k] = t
 			k += 1
-	var geaendert := bereich
 	for z in range(r.size.y - 1, -1, -1):
+		if trocken[z]:
+			k -= b
+			continue
 		var i := (z + r.position.y) * n + r.position.x
 		for x in range(b - 1, -1, -1):
 			k -= 1
-			var w := _d.wasser[i + x]
-			if w == Daten.KEIN_WASSER:
+			if wasser[i + x] == Daten.KEIN_WASSER:
 				continue
 			var t := tiefen[k]
 			if x < b - 1: t = minf(t, tiefen[k + 1] + GERADE)
@@ -1634,12 +1718,7 @@ func _begrenze_neigung(r: Rect2i) -> void:
 				if x < b - 1: t = minf(t, tiefen[k + b + 1] + SCHRAEG)
 				if x > 0: t = minf(t, tiefen[k + b - 1] + SCHRAEG)
 			tiefen[k] = t
-			var hoehe := w + UFER - t
-			if hoehe > _d.hoehen[i + x] + 0.001 and _d.wasser_art[i + x] != Daten.Wasserart.FLUSS:
-				_d.hoehen[i + x] = hoehe
-				var p := Vector2i(x, z) + r.position
-				geaendert = geaendert.expand(p).expand(p + Vector2i.ONE)
-	bereich = geaendert
+	return tiefen
 
 
 ## Abstand jedes Punkts zum naechsten trockenen in Metern. Der Kartenrand gilt nicht als Ufer.
@@ -1651,8 +1730,14 @@ func _uferabstand(wasser: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
 	const GERADE := 0.5
 	const SCHRAEG := 0.7071
 	var k := 0
+	var trocken := PackedByteArray() # Je Zeile.
+	trocken.resize(r.size.y)
 	for z in r.size.y:
 		var i := (z + r.position.y) * n + r.position.x
+		if wasser.slice(i, i + b).count(Daten.KEIN_WASSER) == b:
+			trocken[z] = 1 # Dort bleibt es bei 0.
+			k += b
+			continue
 		for x in b:
 			if wasser[i + x] == Daten.KEIN_WASSER:
 				aus[k] = 0.0
@@ -1666,6 +1751,9 @@ func _uferabstand(wasser: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
 				aus[k] = w
 			k += 1
 	for z in range(r.size.y - 1, -1, -1):
+		if trocken[z]:
+			k -= b
+			continue
 		for x in range(b - 1, -1, -1):
 			k -= 1
 			var w := aus[k]

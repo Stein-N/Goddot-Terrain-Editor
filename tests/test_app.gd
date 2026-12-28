@@ -166,6 +166,13 @@ func _pruefe_paket() -> void:
 	var neu: TerrainObjektTyp = p.karten[0].daten.typen[0]
 	_pruefe(neu.name == "Eigener Turm" and neu.szenen.size() == 1 and Vorlage.new(neu.szenen[0]).dreiecke() == Vorlage.new(turm.szenen[0]).dreiecke(), "Das echte Modell statt einer Box")
 	_pruefe(p.karten[0].daten.foliage_typen[0].bilder[0] is Texture2D and p.karten[0].aussehen.lies(TerrainDaten.Boden.ERDE, &"textur") is Texture2D, "Bilder von Bewuchs und Boden sind da")
+	# Der Browser kann nichts nachladen, dort steckt alles im Paket.
+	var web_lager := Lager.new()
+	web_lager.kante = 32
+	var objekte := [{ id = "Haus", name = "Haus", lage = Transform3D.IDENTITY, box = AABB(Vector3.ZERO, Vector3.ONE), modell = web_lager.lege_modell(turm.szenen[0]) }]
+	var am_stueck := Paket.entpacke(Paket.packe(welten, {}, web_lager, objekte, true))
+	_pruefe(am_stueck.fehler == "" and Vorlage.new(am_stueck.karten[0].daten.typen[0].szenen[0]).dreiecke() == Vorlage.new(turm.szenen[0]).dreiecke() and am_stueck.objekte[0].szene is PackedScene, "Fuer den Browser reisen echte Modelle im Paket mit %s" % am_stueck.fehler)
+	_pruefe(am_stueck.karten[0].daten.foliage_typen[0].bilder[0] is Texture2D and web_lager.lege_bild(_textur(Color.RED, 64)) != "" and Paket._bild_aus(web_lager.inhalt[web_lager.lege_bild(_textur(Color.RED, 64))]).get_width() == 32, "Mit kleineren Modelltexturen")
 	var antwort := Paket.lies_antwort(Paket.packe_antwort([{ daten = p.karten[0].daten, karte = "a|b", stand = "", ersetzt = false }] as Array[Dictionary]), Paket.alle_typen([d] as Array[TerrainDaten], true))
 	_pruefe(antwort.fehler == "" and antwort.karten[0].daten.typen[0] == turm, "Zurueck kommt nur der Schluessel, in Godot bleibt das Original %s" % antwort.fehler)
 	t.free()

@@ -188,6 +188,8 @@ var vorrat := {} ## Dazu fertig zerlegte Modelle: Szene -> Vorlage. Mehrere Kart
 var meer_spaeter := false ## Fuer den Editor auf dem Tablet: Nach einem Strich folgen die Wellen erst mit hole_meer_nach().
 var _meer_offen := Rect2i() ## Dort hat sich seitdem etwas getan, wovon die Wellen abhaengen.
 var _meer_ganz := false ## Auf einer Karte daneben ist ein neues Ufer, alles muss neu gemessen werden.
+var meer_im_hintergrund := OS.has_feature("threads") ## Sonst geht es Schritt fuer Schritt, etwa im Browser.
+var _meer_lauf := {} ## Eine laufende Messung: { messung, bereich, ganz, nr }. nr ist -1, wenn es Schritt fuer Schritt geht.
 var _meer_bloecke := PackedInt32Array() ## Ihre Wasserflaeche fehlt noch.
 var _meer_nebenan: Array[TerrainWelt] = [] ## Karten, deren Ufer dabei mitzaehlt.
 var _textur_feuchte: ImageTexture
@@ -1218,6 +1220,7 @@ func _raeume_auf() -> void:
 	_gesetzt.clear()
 	_wasser.clear()
 	_wasser_stand.clear()
+	_verwirf_messung()
 	_meer_offen = Rect2i()
 	_meer_ganz = false
 	_meer_bloecke.clear()
@@ -2058,13 +2061,32 @@ func _zeige_grasmodelle(g: MultiMeshInstance3D, modell: Dictionary) -> void:
 
 #region Wasser
 
+## "ganz": Eine Karte daneben hat Bescheid gesagt. Dann darf es nicht wieder zurueckgehen, sonst hoert es nie auf.
+func _merke_meer_bloecke(bereich: Rect2i, ganz: bool, gibt_es: bool) -> void:
+	if not gibt_es:
+		return
+	for i in _bloecke_in(bereich) if ganz else _bloecke_am_meer(bereich):
+		if i not in _meer_bloecke:
+			_meer_bloecke.append(i)
+
+
+## Wartet eine laufende Messung ab, ihr Ergebnis zaehlt nicht mehr.
+func _verwirf_messung() -> void:
+	if _meer_lauf and _meer_lauf.nr >= 0:
+		WorkerThreadPool.wait_for_task_completion(_meer_lauf.nr)
+	_meer_lauf = {}
+
+
 ## Misst nach einer Aenderung das Meer neu, wenn es sie etwas angeht. Liefert die Bloecke, deren Wasserflaeche danach nicht
 ## mehr stimmt: Eine neue Uferlinie veraendert die Wellen auch weiter draussen.
 func _miss_meer(bereich: Rect2i) -> PackedInt32Array:
 	if _meer and not _meer.betrifft(daten, bereich.grow(1).intersection(daten.alles())):
 		return PackedInt32Array()
-	if not _pruefe_meer():
-		return PackedInt32Array()
+	return _bloecke_am_meer(bereich) if _pruefe_meer() else PackedInt32Array()
+
+
+## Die Bloecke, deren Wellen sich mit diesem Bereich geaendert haben. Sagt auch den Karten daneben Bescheid.
+func _bloecke_am_meer(bereich: Rect2i) -> PackedInt32Array:
 	var rand := roundi(Meer.WEIT / ZELLE) + 2
 	# Beim Malen am Rand sollen auch die Wellen nebenan stimmen. Weiter innen aendert sich dort nichts.
 	if (Engine.is_editor_hint() or nur_zeichnen) and not daten.alles().encloses(bereich.grow(rand)):
@@ -2080,18 +2102,38 @@ func _miss_meer(bereich: Rect2i) -> PackedInt32Array:
 ## Holt einen Teil dessen nach, was meer_spaeter aufgeschoben hat, hoechstens ein paar Millisekunden je Aufruf. Falsch, wenn
 ## nichts mehr offen ist.
 func hole_meer_nach() -> bool:
+	if _meer_lauf:
+		if _meer_lauf.nr >= 0:
+			if not WorkerThreadPool.is_task_completed(_meer_lauf.nr):
+				return true
+			WorkerThreadPool.wait_for_task_completion(_meer_lauf.nr)
+		else:
+			var bis := Time.get_ticks_usec() + 4000
+			while _meer_lauf.messung.weiter():
+				if Time.get_ticks_usec() > bis:
+					return true
+		var lauf := _meer_lauf
+		_meer_lauf = {}
+		_merke_meer_bloecke(lauf.bereich, lauf.ganz, _uebernimm_meer(lauf.messung))
+		return true
 	if _meer_offen.has_area() or _meer_ganz:
 		var bereich := daten.alles() if _meer_ganz else _meer_offen
-		var neu := PackedInt32Array()
-		if not _meer_ganz:
-			neu = _miss_meer(bereich)
-		elif _pruefe_meer():
-			neu = _bloecke_in(bereich)
+		var ganz := _meer_ganz
+		var noetig := ganz or _meer == null or _meer.betrifft(daten, bereich.grow(1).intersection(daten.alles()))
 		_meer_offen = Rect2i()
 		_meer_ganz = false
-		for i in neu:
-			if i not in _meer_bloecke:
-				_meer_bloecke.append(i)
+		if noetig:
+			# Gerechnet wird mit Kopien, denn bis das fertig ist, kann schon der naechste Strich beginnen.
+			var messung := _bereite_messung_vor(true)
+			if messung == null:
+				_merke_meer_bloecke(bereich, ganz, _uebernimm_meer(null))
+				return not _meer_bloecke.is_empty()
+			_meer_lauf = { messung = messung, bereich = bereich, ganz = ganz, nr = -1 }
+			if meer_im_hintergrund and not messung._quelle.nebenan.is_valid(): # Karten daneben fragen geht nur hier.
+				_meer_lauf.nr = WorkerThreadPool.add_task(func() -> void:
+					while messung.weiter():
+						pass)
+			return true
 		return not _meer_bloecke.is_empty()
 	var ende := Time.get_ticks_usec() + 4000
 	while _meer_bloecke and Time.get_ticks_usec() < ende:
@@ -2102,12 +2144,41 @@ func hole_meer_nach() -> bool:
 
 ## Misst das Meer neu. Liefert, ob es eines gibt oder gab.
 func _pruefe_meer() -> bool:
-	var davor := _meer
-	var nebenan := Callable()
+	_verwirf_messung() # Sonst kaeme spaeter ein aelterer Stand nach.
+	var messung := _bereite_messung_vor()
+	while messung and messung.weiter():
+		pass
+	return _uebernimm_meer(messung)
+
+
+## Beginnt eine Messung, null ohne Meer. Mit "kopie" darf sich die Karte aendern, bevor sie fertig ist.
+func _bereite_messung_vor(kopie := false) -> RefCounted:
 	_meer_nebenan = _karten_nebenan() if daten.wasser_art.count(TerrainDaten.Wasserart.MEER) else ([] as Array[TerrainWelt])
-	if _meer_nebenan:
-		nebenan = _boden_nebenan.bind(_meer_nebenan)
-	_meer = Meer.suche(daten, meer_wellenhoehe, nebenan)
+	var nachbarn: Array[Dictionary] = []
+	for t in _meer_nebenan:
+		var ab := global_transform.affine_inverse() * t.global_position + Vector3.ONE * (daten.groesse - t.daten.groesse) * 0.5
+		if t.global_basis.is_equal_approx(Basis.IDENTITY) and global_basis.is_equal_approx(Basis.IDENTITY) and is_equal_approx(ab.x, roundf(ab.x)) and is_equal_approx(ab.z, roundf(ab.z)):
+			nachbarn.append({ daten = _fuers_meer(t.daten) if kopie else t.daten, ab = Vector2i(roundi(ab.x), roundi(ab.z)) })
+	var d := _fuers_meer(daten) if kopie else daten
+	if nachbarn.size() == _meer_nebenan.size():
+		return Meer.beginne(d, meer_wellenhoehe, Callable(), nachbarn)
+	# Eine Karte daneben ist gedreht oder verrueckt. Dann muss jeder Punkt einzeln gefragt werden.
+	return Meer.beginne(d, meer_wellenhoehe, _boden_nebenan.bind(_meer_nebenan))
+
+
+## Eine Kopie mit nur dem, was die Messung braucht.
+static func _fuers_meer(d: TerrainDaten) -> TerrainDaten:
+	var aus := TerrainDaten.new()
+	aus.groesse = d.groesse
+	aus.hoehen = d.hoehen.duplicate()
+	aus.wasser = d.wasser.duplicate()
+	aus.wasser_art = d.wasser_art.duplicate()
+	return aus
+
+
+func _uebernimm_meer(neu: RefCounted) -> bool:
+	var davor := _meer
+	_meer = neu if neu and neu.ist_meer() else null
 	var hatte := _textur_feuchte != null
 	_textur_feuchte = null
 	if _meer and not ist_schnell() and not _wenig_texturen():
@@ -3848,6 +3919,9 @@ func ist_geteilt() -> bool:
 
 
 func _exit_tree() -> void:
+	if _meer_lauf:
+		_verwirf_messung()
+		_meer_ganz = true
 	if huegel_verdecken:
 		_schalte_culling(true)
 

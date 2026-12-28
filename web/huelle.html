@@ -111,7 +111,6 @@ dialog button, dialog a { border: 1px solid var(--linie); }
 #verbinden[hidden] { display: none; }
 #verbinden .hinweis { margin: -4px 0 0; text-align: left; }
 #ho_modelle { margin: 0 0 16px; }
-#ho_modelle[hidden] { display: none; }
 #verbinden button.schalter { min-height: 48px; margin-top: 8px; }
 #verbinden button:not(.schalter) { justify-content: center; min-height: 48px; border: 1px solid var(--linie); }
 #verbinden form { display: flex; gap: 8px; margin-top: 10px; }
@@ -164,7 +163,7 @@ $GODOT_HEAD_INCLUDE
 <dialog id="d_oeffnen"><h2>Karte öffnen</h2><p>Wähle eine Kartendatei mit der Endung .res. Die jetzige Karte wird dabei ersetzt.</p><div class="knoepfe"><button class="haupt" id="oe_los">Datei wählen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_neu"><h2>Neue Karte</h2><p>Die jetzige Karte wird dabei ersetzt. Exportiere sie vorher, wenn du sie behalten willst.</p><div class="knoepfe"><button data-neu="64">64 m</button><button data-neu="128">128 m</button><button data-neu="192">192 m</button><button data-neu="256">256 m</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_nachbar"><h2>Nachbarkarte beginnen</h2><p>Du bekommst eine leere Karte, deren Rand zu dieser passt. Die jetzige Karte wird dabei ersetzt, exportiere sie also vorher.</p><div class="knoepfe"><button class="haupt" id="na_los">Beginnen</button><button data-zu>Abbrechen</button></div></dialog>
-<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst alles so, wie es jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><button id="ho_modelle" class="schalter" hidden>Alle Modelle laden</button><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst alles so, wie es jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><button id="ho_modelle" class="schalter">Alle Modelle laden</button><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_fassung"><h2>Nicht gesendete Änderungen</h2><p>Auf diesem Gerät liegt noch eine Fassung dieser Karte, die nie in Godot angekommen ist. Die Karte dort sieht anders aus. Mit welcher willst du weitermachen?</p><div class="knoepfe"><button class="haupt" data-zu>Die aus Godot</button><button id="fa_alt">Die von diesem Gerät</button></div></dialog>
 <dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
 <dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
@@ -195,19 +194,36 @@ let exportUrl = '';
 // Kommt die Seite aus Godot, steht der Schluessel hinter dem # in der Adresse. Dieser Teil geht nie von selbst ins Netz.
 const schluessel = new URLSearchParams(location.hash.slice(1)).get('k') || '';
 let paketInhalt = '';
+// Echte Modelle statt grauer Boxen. In der App merkt sie sich das selbst, hier der Browser. Manche sperren seinen Speicher.
+let mitModellen = false;
+try { mitModellen = localStorage.getItem('modelle') === '1'; } catch (_) { /* Dann gilt es nur bis zum Neuladen. */ }
 const KEIN_GODOT = 'Godot ist nicht zu erreichen. Läuft es noch, ist der Server dort an und bist du im selben WLAN? Deine Änderungen bleiben auf diesem Gerät gespeichert.';
 // Godot antwortet nur, wenn es gerade Zeit hat. Beim Laden einer Szene kann das dauern.
-async function frageGodot(inhalt) {
+async function frageGodot(inhalt, weg = 'godot/karte') {
 	let antwort;
 	try {
-		antwort = await fetch('godot/karte', { method: inhalt ? 'POST' : 'GET', headers: { 'X-Schluessel': schluessel }, body: inhalt, cache: 'no-store', signal: AbortSignal.timeout(60000) });
+		antwort = await fetch(weg, { method: inhalt ? 'POST' : 'GET', headers: { 'X-Schluessel': schluessel }, body: inhalt, cache: 'no-store', signal: AbortSignal.timeout(60000) });
 	} catch (_) { throw new Error(KEIN_GODOT); }
 	if (antwort.status === 403) throw new Error('Dieser Link gilt nicht mehr. Scanne den QR-Code in Godot noch einmal.');
 	if (!antwort.ok) throw new Error((await antwort.json().catch(() => ({}))).text || 'Godot hat die Anfrage abgelehnt (' + antwort.status + ').');
 	return antwort;
 }
 async function holePaket() {
-	const blob = await (await frageGodot()).blob();
+	terrainWeb.fortschritt(mitModellen ? 'Godot packt Karte und Modelle …' : 'Hole die Karte aus Godot …', 0, 0);
+	const antwort = await frageGodot(undefined, mitModellen ? 'godot/karte/modelle' : 'godot/karte');
+	const alles = Number(antwort.headers.get('Content-Length')) || 0;
+	const teile = [];
+	let da = 0;
+	const mb = (v) => (v / 1048576).toFixed(1).replace('.', ',');
+	for (const leser = antwort.body.getReader(); ;) {
+		const { done, value } = await leser.read();
+		if (done) break;
+		teile.push(value);
+		da += value.length;
+		terrainWeb.fortschritt('Lade Karte' + (mitModellen ? ' und Modelle' : ''), da, alles);
+		$('start_zahl').textContent = mb(da) + ' von ' + mb(alles) + ' MB';
+	}
+	const blob = new Blob(teile);
 	paketInhalt = await new Promise((gut, schlecht) => { const l = new FileReader(); l.onload = () => gut(String(l.result).split(',')[1] || ''); l.onerror = () => schlecht(l.error); l.readAsDataURL(blob); });
 }
 function zuBytes(base64) {
@@ -229,7 +245,7 @@ window.addEventListener('unhandledrejection', (e) => melde('Fehler: ' + (e.reaso
 // Wird von web_editor.gd aufgerufen.
 let K = null; // Katalog aller Typen, siehe web_katalog.gd.
 let linie = { zahl: 0, punkt: -1, art: -1 };
-let objekte = { namen: [], nr: -1, name: '', bewegt: false }; // Was in Godot sonst noch in der Szene steht.
+let objekte = { namen: [], nr: -1, name: '', bewegt: false, modelle: false }; // Was in Godot sonst noch in der Szene steht.
 let haenge = { nr: -1, liste: [] }; // Die Abhaenge der gewaehlten Karte: nr, art, name.
 let karten = []; // Alle Karten aus Godot: name, groesse, sichtbar, gewaehlt.
 window.terrainWeb = {
@@ -291,7 +307,7 @@ window.terrainWeb = {
 	},
 	sendet(laeuft) { $('senden').disabled = laeuft; $('senden').textContent = laeuft ? 'Sende …' : 'An Godot senden'; },
 	gesendet(text) { $('senden').textContent = 'An Godot senden'; $('g_text').textContent = text; $('d_gesendet').showModal(); },
-	hinweis(text) { $('h_text').textContent = text; $('d_hinweis').showModal(); melde('Hinweis: ' + text); },
+	hinweis(text) { if (K) $('start').hidden = true; $('h_text').textContent = text; $('d_hinweis').showModal(); melde('Hinweis: ' + text); },
 	geoeffnet() { const i = dateiInhalt; dateiInhalt = ''; return i; },
 	exportiert(base64) {
 		const bytes = zuBytes(base64);
@@ -700,9 +716,21 @@ function optionenLinie() {
 	return aus;
 }
 // Dieselben Einstellungen stehen im Menue „Karten" und beim Werkzeug „Anschließen".
+// Derselbe Wert steht beim Neuholen und in der App auch auf dem Startbildschirm.
+function setzeModelle(an) {
+	mitModellen = an;
+	if (APP) sende('a', 'modelle', an ? 1 : 0);
+	else try { localStorage.setItem('modelle', an ? 1 : 0); } catch (_) { /* Gesperrt, siehe oben. */ }
+	zeigeModelle();
+}
+const zeigeModelle = () => ['v_modelle', 'ho_modelle'].forEach((id) => $(id).setAttribute('aria-pressed', mitModellen));
+for (const id of ['v_modelle', 'ho_modelle']) $(id).addEventListener('click', () => setzeModelle(!mitModellen));
+if (APP) mitModellen = !!APP.modelle;
+zeigeModelle();
 function optionenVerschieben() {
 	if (!objekte.namen.length) return [text('In dieser Szene steht nichts außer den Karten. Stell in Godot etwas hinein und hole die Karte neu.')];
 	const aus = [schalter('objekte', 'Objekte zeigen')];
+	if (!objekte.modelle) aus.push(knopf('Echte Modelle statt Boxen …', () => { setzeModelle(true); $('d_holen').showModal(); }, 'breit'));
 	const liste = el('div', { className: 'kacheln' });
 	objekte.namen.forEach((name, nr) => liste.append(druckknopf(name, nr === objekte.nr, () => sende('b', 'objekt', nr))));
 	aus.push(text('Tippe ein Objekt an oder spring aus der Liste hin.'), liste);
@@ -804,6 +832,8 @@ document.querySelectorAll('[data-menue]').forEach((k) => k.addEventListener('cli
 	k.setAttribute('aria-expanded', auf);
 	if (auf) k.style.backgroundColor = 'rgba(255, 255, 255, .14)';
 }));
+// Auch wer nur ein Menue aufklappt, soll wieder die volle Bildzahl sehen.
+for (const art of ['pointerdown', 'keydown']) document.addEventListener(art, () => sende('wach'), true);
 document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menue, [data-menue]')) schliesseMenues(); });
 $('o_kopf').addEventListener('click', () => $('o_kopf').setAttribute('aria-expanded', !$('optionen').classList.toggle('zu')));
 
@@ -839,7 +869,7 @@ $('holen').addEventListener('click', () => { schliesseMenues(); $('d_holen').sho
 $('ho_los').addEventListener('click', async () => {
 	$('d_holen').close();
 	if (APP) { terrainWeb.fortschritt('Verbinde mit Godot …', 0, 0); sende('a', 'hole', ''); return; }
-	try { await holePaket(); sende('b', 'geholt', ''); } catch (e) { terrainWeb.hinweis(e.message); }
+	try { await holePaket(); terrainWeb.fortschritt('Baue die Karte auf …', 0, 0); sende('b', 'geholt', ''); } catch (e) { terrainWeb.hinweis(e.message); }
 });
 $('fa_alt').addEventListener('click', () => { $('d_fassung').close(); sende('b', 'alte_fassung', ''); });
 $('neu').addEventListener('click', () => { schliesseMenues(); $('d_neu').showModal(); });
@@ -866,11 +896,6 @@ if (APP) {
 		// Laeuft der Editor schon, geht es mit der jetzigen Karte weiter.
 		fehler(text) { if (K) { $('start').hidden = true; terrainWeb.hinweis(text); } else zeige(text); },
 	};
-	// Steht auf dem Startbildschirm und beim Neuholen, beide zeigen denselben Wert.
-	const zeigeModelle = () => ['v_modelle', 'ho_modelle'].forEach((id) => $(id).setAttribute('aria-pressed', !!APP.modelle));
-	for (const id of ['v_modelle', 'ho_modelle']) $(id).addEventListener('click', () => { APP.modelle = !APP.modelle; zeigeModelle(); sende('a', 'modelle', APP.modelle ? 1 : 0); });
-	$('ho_modelle').hidden = false;
-	zeigeModelle();
 	$('v_wieder').hidden = !APP.adresse;
 	$('v_letzte').hidden = !APP.letzte;
 	$('v_adresse').value = APP.adresse;
@@ -891,7 +916,7 @@ if (APP) {
 	const fehlt = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED }).filter((f) => !f.startsWith('Secure Context'));
 	if (fehlt.length) { fehler(fehlt.join(', ')); return; }
 	GODOT_CONFIG.onPrintError = (...t) => { console.error(...t); melde('Godot: ' + t.join(' ')); };
-	(schluessel ? holePaket() : Promise.resolve()).then(() => new Engine(GODOT_CONFIG).startGame({
+	(schluessel ? holePaket() : Promise.resolve()).then(() => terrainWeb.fortschritt('Der Editor lädt …', 0, 0)).then(() => new Engine(GODOT_CONFIG).startGame({
 		onProgress(da, alles) { if (da > 0 && alles > 0) { $('start_balken').max = alles; $('start_balken').value = da; } },
 	})).catch((e) => fehler(e && e.message || e));
 }());

@@ -405,6 +405,8 @@ func _pruefe_server(t: TerrainWelt) -> void:
 	fragen[2][1].call(false)
 	_pruefe((await _hole(basis + "/godot/karte", mit, _antwort(web.daten, "woanders|.", web.stand))).code == 409, "Die Karte einer anderen Szene wird abgelehnt")
 	_pruefe((await _hole(basis + "/godot/karte", mit, "Unsinn, kein Paket".to_utf8_buffer())).code == 409, "Unsinn wird abgelehnt")
+	var modelle := Paket.entpacke((await _hole(basis + "/godot/karte/modelle", mit)).inhalt)
+	_pruefe(modelle.fehler == "" and modelle.karten[0].daten.typen[0].szenen[0] is PackedScene and (await _hole(basis + "/godot/karte/modelle")).code == 403 and (await _hole(basis + "/godot/sonstwas/modelle", mit)).code == 404, "Mit echten Modellen holt es der Browser an einer eigenen Adresse")
 	await _pruefe_mehrere(tablet, t, basis + "/godot/karte", mit, fragen)
 	tablet.beende()
 	_pruefe((await _hole(basis + "/")).code == 0, "Nach dem Beenden antwortet niemand mehr")

@@ -38,8 +38,9 @@ const BOXFARBE := Color(0.72, 0.68, 0.62)
 ## Alles, was der Web-Editor braucht. "welten" sind { terrain, name, karte, ort }: "karte" ist die Kennung, unter der sie
 ## zurueckkommt, "ort" ihr Platz neben den anderen. "formen" sind eigene Pinselformen: Name -> Bild.
 ## Mit einem Lager stehen darin statt Bildern und Boxen nur Pruefsummen, "teile" nennt alle mit ihrer Groesse.
-## "objekte" sind die aus der Szene, siehe terrain_szene.gd.
-static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null, objekte := []) -> PackedByteArray:
+## "objekte" sind die aus der Szene, siehe terrain_szene.gd. Der Browser hebt keine Teile auf, mit "am_stueck" reisen sie im
+## Paket mit.
+static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null, objekte := [], am_stueck := false) -> PackedByteArray:
 	var daten: Array[TerrainDaten] = []
 	var karten := []
 	var aussehen := [] ## Meist haben alle dasselbe, das reist dann nur einmal.
@@ -65,6 +66,10 @@ static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null, 
 	if lager:
 		inhalt.teile = {}
 		_sammle_teile(inhalt, lager, inhalt.teile)
+		if am_stueck:
+			inhalt.inhalte = {}
+			for name_: String in inhalt.teile:
+				inhalt.inhalte[name_] = lager.inhalt[name_]
 	return _schreibe(inhalt)
 
 
@@ -272,6 +277,9 @@ static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
+	if not teil.is_valid() and p.get("inhalte") is Dictionary:
+		var inhalte: Dictionary = p.inhalte
+		teil = func(name_: String) -> PackedByteArray: return inhalte.get(name_, PackedByteArray())
 	var texturen := _gebaut # Dasselbe Bild steckt oft in vielen Modellen.
 	var textur := func(wert: Variant) -> Texture2D:
 		if not wert is String:

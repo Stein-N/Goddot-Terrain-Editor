@@ -13,6 +13,7 @@ func _laufe() -> void:
 	_pruefe_bach()
 	_pruefe_linien()
 	_pruefe_besonderes()
+	_pruefe_fremde_ufer()
 	_miss()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -219,6 +220,44 @@ func _pruefe_besonderes() -> void:
 	for z in range(-6, 28):
 		rand += int(d.wasser[(z + 64) * 129 + 128] == LEER)
 	_pruefe(rand == 0, "Am Kartenrand bleibt der See offen (%d trocken)" % rand)
+
+
+## Ein neuer See macht nur sein eigenes Ufer begehbar.
+func _pruefe_fremde_ufer() -> void:
+	print("Fremde Ufer")
+	for abstand: float in [30.0, 14.0]:
+		var d := TerrainDaten.neu(128)
+		var steil := _pinsel(W.SEE, 6.0)
+		steil.ufer_begehbar = false
+		steil.tiefe = 4.0
+		_male(steil, d, [Vector2(-20, 0)])
+		var vorher := d.hoehen.duplicate()
+		var see := _pinsel(W.SEE, 5.0)
+		_male(see, d, [Vector2(-20 + abstand, 0), Vector2(-14 + abstand, 0)])
+		var n := d.punkte()
+		var fremd := 0
+		for i in vorher.size():
+			fremd += int((i % n) * 0.5 - 64.0 < -26.0 + abstand and i % n < 104 and vorher[i] != d.hoehen[i])
+		_pruefe(fremd == 0, "Ein steiler See %.0f m daneben bleibt, wie er ist (%d Punkte anders)" % [abstand, fremd])
+		_pruefe(see.bereich.size.x < 60, "Zurueckgenommen wird nur der eigene Bereich (%s)" % see.bereich.size)
+	# Kommt ein neues Ufer naeher, muss auch der alte Grund daneben flacher werden.
+	var d := TerrainDaten.neu(64)
+	var gross := _pinsel(W.SEE, 12.0)
+	gross.tiefe = 3.0
+	_male(gross, d, [Vector2.ZERO])
+	var weg := _pinsel(W.SEE, 4.0)
+	weg.umkehren = true
+	_male(weg, d, [Vector2(4, 0)])
+	var n := d.punkte()
+	var weit := 0.0
+	for z in range(1, n - 1):
+		for x in range(1, n - 1):
+			var i := z * n + x
+			if d.wasser[i] != LEER:
+				for j: int in [1, n]:
+					if d.wasser[i + j] != LEER:
+						weit = maxf(weit, absf(d.hoehen[i] - d.hoehen[i + j]) / 0.5)
+	_pruefe(weit < 0.75, "Wo Land in den See kommt, bleibt er begehbar (Steigung %.2f)" % weit)
 
 
 func _miss() -> void:

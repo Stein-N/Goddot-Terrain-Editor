@@ -197,6 +197,7 @@ func _pruefe_meer_spaeter() -> void:
 		var aufrufe := 0
 		while aufrufe < 500 and paar.any(func(t: TerrainWelt) -> bool: return t.hole_meer_nach()):
 			aufrufe += 1
+			OS.delay_msec(1) # Gemessen wird nebenher.
 		return aufrufe
 	var wasser := func(paar: Array[TerrainWelt]) -> Array:
 		return paar.map(func(t: TerrainWelt) -> Array: return t._wasser.map(func(m: MeshInstance3D) -> Array: return _abdruck(m).slice(1)))
@@ -272,4 +273,23 @@ func _pruefe_editor() -> void:
 				e._miss_tempo()
 		_pruefe((bild.scaling_3d_scale < 0.69) == fall[3], "%s (%.2f)" % [fall[0], bild.scaling_3d_scale])
 	bild.scaling_3d_scale = 1.0
+	var zaehle := func(ab: int, takt: float) -> float: # Etwas ungenau, wie ein echter Bildschirm.
+		var gezeichnet := 0
+		for i in roundi(takt * 4.0):
+			gezeichnet += int(e._ist_bild_faellig(ab + roundi(i * 1000000.0 / takt) + (i * 7919) % 1500))
+		return gezeichnet / 4.0
+	const START := 5000000
+	for fall: Array in [[60.0, 0, 60], [120.0, 0, 60], [40.0, 0, 40], [60.0, 10, 60], [60.0, 16, 30], [120.0, 55, 30], [60.0, 61, 10], [120.0, 600, 10]]:
+		e._aktiv_um = START
+		e._faellig = 0
+		var je_sekunde: float = zaehle.call(START + int(fall[1]) * 1000000, fall[0])
+		_pruefe(absf(je_sekunde - fall[2]) < 0.8, "Seit %d s keine Eingabe, Bildschirm mit %.0f Hz: %.1f Bilder je Sekunde" % [fall[1], fall[0], je_sekunde])
+	e._aktiv_um = START + 700000000
+	_pruefe(e._ist_bild_faellig(START + 700000001), "Bei der naechsten Eingabe wird sofort gezeichnet")
+	RenderingServer.render_loop_enabled = false
+	e._laedt = true
+	_pruefe(RenderingServer.render_loop_enabled, "Beim Laden zeichnet der Editor jedes Bild")
+	e._laedt = false
+	RenderingServer.render_loop_enabled = false
 	e.free()
+	_pruefe(RenderingServer.render_loop_enabled, "Und auch, wenn der Editor weg ist")

@@ -15,6 +15,7 @@ var land_spiegel := PackedFloat32Array() ## Spiegel des Meers, von dem es kommt.
 var land_kraft := PackedFloat32Array()
 
 var _wasser := PackedFloat32Array() ## Wie es beim Messen war.
+var _art := PackedByteArray() ## Ebenso.
 var _n := 0
 var _halb := 0.0
 var _m := 0 ## Punkte je Seite des groben Rasters, ein Punkt je Meter.
@@ -23,26 +24,65 @@ var _abstand := PackedFloat32Array()
 var _kraft := PackedFloat32Array()
 var _hat_muendung := false ## Sonst ist _kraft ueberall 1.
 
+var _schritt := 0 ## Wie weit die Messung ist, siehe weiter().
+var _quelle := {} ## Woraus gemessen wird: { d, hoch, nebenan, nachbarn }. Leer, wenn alles fertig ist.
+var _fluss := PackedFloat32Array() ## Abstand zu Fluessen und Seen, nur waehrend der Messung.
+var _ufer := PackedInt32Array() ## Die Punkte am Ufer, ebenso.
+var _zahl := Vector2i.ZERO ## Wie viele Punkte Meer und wie viele anderes Wasser sind.
+
 
 ## Null, wenn es auf der Karte kein Meer gibt. "nebenan" liefert zu einem Ort neben der Karte (Boden, Spiegel, Art), leer
-## ohne Nachbarn. "hoch" ist, wie weit ueber den Spiegel Wellen steigen.
-static func suche(d: TerrainDaten, hoch: float, nebenan := Callable()) -> RefCounted:
+## ohne Nachbarn. Liegen sie genau im Raster, geht es viel schneller mit "nachbarn", je { daten, ab }: "ab" ist ihre Ecke in
+## Metern ab der eigenen. "hoch" ist, wie weit ueber den Spiegel Wellen steigen.
+static func suche(d: TerrainDaten, hoch: float, nebenan := Callable(), nachbarn: Array[Dictionary] = []) -> RefCounted:
+	var aus := beginne(d, hoch, nebenan, nachbarn)
+	while aus and aus.weiter():
+		pass
+	return aus if aus and aus.ist_meer() else null
+
+
+## Wie suche(), aber nur der Anfang. Danach weiter() aufrufen, bis es falsch liefert, und mit ist_meer() nachsehen, ob es
+## ueberhaupt eines gibt. So verteilt sich die Messung auf mehrere Bilder. "d" darf sich dabei nicht aendern.
+static func beginne(d: TerrainDaten, hoch: float, nebenan := Callable(), nachbarn: Array[Dictionary] = []) -> RefCounted:
 	if d.wasser.is_empty() or hoch <= 0.0 or d.wasser_art.count(Daten.Wasserart.MEER) == 0:
 		return null
 	var aus: RefCounted = load("res://addons/terrain_editor/terrain_meer.gd").new()
 	aus._n = d.punkte()
-	aus._wasser = d.wasser
+	aus._wasser = d.wasser.duplicate() # Sonst zeigte es auf die Karte und aenderte sich mit ihr.
+	aus._art = d.wasser_art.duplicate()
 	aus._halb = d.groesse * 0.5
-	if not aus._miss_abstand(d, nebenan):
-		return null
-	aus._folge_dem_strand(d, hoch)
+	aus._quelle = { d = d, hoch = hoch, nebenan = nebenan, nachbarn = nachbarn }
 	return aus
+
+
+## Der naechste Schritt der Messung. Liefert, ob noch etwas zu tun ist.
+func weiter() -> bool:
+	if _quelle.is_empty():
+		return false
+	match _schritt:
+		0: _lies_karten(_quelle.d, _quelle.nebenan, _quelle.nachbarn)
+		1: _breite_aus(_abstand, WEIT)
+		2: _glaette()
+		3: _miss_muendung()
+		4: _suche_ufer(_quelle.d)
+		5: _folge_dem_strand(_quelle.d, _quelle.hoch)
+	_schritt += 1
+	if _schritt > 5 or not ist_meer():
+		_quelle = {}
+		_fluss.clear()
+		_ufer.clear()
+	return not _quelle.is_empty()
+
+
+func ist_meer() -> bool:
+	return _zahl.x > 0
 
 
 #region Felder
 
-func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
-	_rand = WEIT if nebenan.is_valid() else 0
+## Wo Land ist, wo Meer und wo anderes Wasser.
+func _lies_karten(d: TerrainDaten, nebenan: Callable, nachbarn: Array[Dictionary]) -> void:
+	_rand = WEIT if nebenan.is_valid() or nachbarn else 0
 	_m = d.groesse + 1 + _rand * 2
 	var fluss := PackedFloat32Array()
 	_abstand.resize(_m * _m)
@@ -52,8 +92,9 @@ func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
 	var h := d.hoehen
 	var w := d.wasser
 	var arten := d.wasser_art
-	var meer := 0
-	var anderes := 0
+	var zahl := _lies_nachbarn(d.groesse, nachbarn, fluss)
+	var meer := zahl.x
+	var anderes := zahl.y
 	for z in _m:
 		var zeile := z - _rand
 		var drin := zeile >= 0 and zeile <= d.groesse
@@ -72,6 +113,8 @@ func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
 				boden = h[i]
 				spiegel = w[i]
 				art = arten[i]
+			elif nachbarn:
+				continue
 			else:
 				var dort: Vector3 = nebenan.call(Vector2(spalte - _halb, zeile - _halb))
 				if dort.z < 0.0:
@@ -86,25 +129,75 @@ func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
 			else:
 				fluss[z * _m + x] = 0.0
 				anderes += 1
-	if meer == 0:
-		return false
-	_breite_aus(_abstand, WEIT)
-	_glaette()
+	_zahl = Vector2i(meer, anderes)
+	_fluss = fluss
+
+
+## Zu Fluessen und Seen hin laufen die Wellen aus.
+func _miss_muendung() -> void:
+	var fluss := _fluss
 	_kraft.resize(_m * _m)
 	_kraft.fill(1.0)
-	_hat_muendung = anderes > 0
-	if anderes:
+	_hat_muendung = _zahl.y > 0
+	if _hat_muendung:
 		_breite_aus(fluss, MUENDUNG)
 		for i in fluss.size():
 			if fluss[i] < MUENDUNG:
 				_kraft[i] = smoothstep(1.5, MUENDUNG, fluss[i])
-	return true
 
 
-## Muss nach einer Aenderung in diesem Bereich neu gemessen werden? Huegel weit weg vom Wasser gehen das Meer nichts an.
+## Traegt den Streifen auf den Nachbarkarten ein, zeilenweise statt Punkt fuer Punkt. Liefert, wie viele Punkte dort Meer
+## und wie viele anderes Wasser sind.
+func _lies_nachbarn(groesse: int, nachbarn: Array[Dictionary], fluss: PackedFloat32Array) -> Vector2i:
+	var zahl := Vector2i.ZERO
+	var fertig := PackedByteArray() # Wo zwei sich beruehren, gilt die erste.
+	if nachbarn:
+		fertig.resize(_m * _m)
+	for nb in nachbarn:
+		var d: TerrainDaten = nb.daten
+		var n := d.punkte()
+		var h := d.hoehen
+		var w := d.wasser
+		var arten := d.wasser_art
+		var ab: Vector2i = nb.ab + Vector2i.ONE * _rand
+		for z in range(maxi(ab.y, 0), mini(ab.y + d.groesse, _m - 1) + 1):
+			var drin := z >= _rand and z <= _rand + groesse
+			var von := (z - ab.y) * 2 * n
+			var trocken := w.is_empty() or w.slice(von, von + n).count(Daten.KEIN_WASSER) == n
+			for x in range(maxi(ab.x, 0), mini(ab.x + d.groesse, _m - 1) + 1):
+				if drin and x >= _rand and x <= _rand + groesse:
+					continue
+				var k := z * _m + x
+				if fertig[k]:
+					continue
+				fertig[k] = 1
+				var i := von + (x - ab.x) * 2
+				if trocken or w[i] <= h[i]:
+					_abstand[k] = 0.0
+				elif arten and arten[i] == Daten.Wasserart.MEER:
+					zahl.x += 1
+				else:
+					fluss[k] = 0.0
+					zahl.y += 1
+	return zahl
+
+
+## Muss nach einer Aenderung in diesem Bereich neu gemessen werden? Nur wo Meer in der Naehe ist. Huegel im Land, Seen und
+## Fluesse weiter weg gehen es nichts an.
 func betrifft(d: TerrainDaten, bereich: Rect2i) -> bool:
 	if _wasser.size() != d.wasser.size():
 		return true
+	var weit := bereich.grow(roundi(MUENDUNG / Daten.ZELLE) + 2).intersection(d.alles())
+	# Am Rand zaehlt auch das Meer nebenan, das ist von hier aus nicht zu sehen.
+	var nah := _rand > 0 and not d.alles().encloses(bereich.grow(roundi(WEIT / Daten.ZELLE) + 2))
+	for z in range(weit.position.y, weit.end.y):
+		var von := z * _n + weit.position.x
+		var bis := z * _n + weit.end.x
+		if _art.slice(von, bis).count(Daten.Wasserart.MEER) or d.wasser_art.slice(von, bis).count(Daten.Wasserart.MEER):
+			nah = true
+			break
+	if not nah:
+		return false
 	for z in range(bereich.position.y, bereich.end.y):
 		var von := z * _n + bereich.position.x
 		var bis := z * _n + bereich.end.x
@@ -159,7 +252,7 @@ func _glaette() -> void:
 
 
 ## Geht vom Wasser aus ueber den Strand, bis er zu hoch oder zu weit weg ist.
-func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
+func _suche_ufer(d: TerrainDaten) -> void:
 	land_weg.resize(_n * _n)
 	land_weg.fill(LAND)
 	land_grat.resize(_n * _n)
@@ -168,7 +261,6 @@ func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
 	var h := d.hoehen
 	var w := d.wasser
 	var arten := d.wasser_art
-	var hoechstens := hoch * GIPFEL + 0.1 # Etwas mehr, damit die Flaeche nie im Sand endet.
 	var neu := PackedInt32Array()
 	for z in _n:
 		if w.slice(z * _n, z * _n + _n).count(Daten.KEIN_WASSER) == _n:
@@ -180,6 +272,14 @@ func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
 				land_spiegel[i] = w[i]
 				land_grat[i] = w[i]
 				land_kraft[i] = werte_an(x, z).y
+	_ufer = neu
+
+
+func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
+	var h := d.hoehen
+	var w := d.wasser
+	var hoechstens := hoch * GIPFEL + 0.1 # Etwas mehr, damit die Flaeche nie im Sand endet.
+	var neu := _ufer.duplicate()
 	while neu:
 		var jetzt := neu
 		neu = PackedInt32Array()

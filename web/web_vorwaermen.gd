@@ -118,10 +118,10 @@ static func _warte_auf_shader(baum: SceneTree) -> void:
 		zuletzt = jetzt
 
 
-## "terrain" und "melde" gibt nur die App an.
+## In der App (terrain.alles_bereit) gruendlich, im Browser nur das Noetigste und die Modelle aus der Szene.
 static func laufe(kamera: Camera3D, katalog: Katalog, terrain: TerrainWelt = null, melde := Callable(), weitere: Array[Mesh] = []) -> void:
-	var gruendlich := melde.is_valid() and terrain != null
-	if gruendlich:
+	var gruendlich := terrain != null and terrain.alles_bereit
+	if gruendlich or weitere:
 		await _zeichne_modelle(terrain, kamera, melde, weitere)
 	var t := TerrainWelt.new()
 	if gruendlich:

@@ -36,6 +36,8 @@ const FARBE_WEG := Color(1.0, 0.4, 0.35)
 const FARBE_GLATT := Color(0.45, 0.8, 1.0)
 const SICHERUNG := "user://sicherung.res" ## Liegt im Speicher des Browsers und kommt nach dem Neuladen zurueck.
 const UNGESENDET := "user://ungesendet.bin" ## Dasselbe, wenn die Karte aus Godot kommt: der Stand, der dort noch fehlt.
+const BILDER := 60 ## Mehr Bilder je Sekunde zeichnet der Editor nicht, das spart Akku und haelt das Tablet kuehl.
+const RUHE: Array[Vector2i] = [Vector2i(60, 10), Vector2i(15, 30)] ## Nach so vielen Sekunden ohne Eingabe nur noch so viele. Die laengste zuerst.
 const SCHRITTE := 60 ## So viele Striche lassen sich zuruecknehmen.
 const RAND_WEITE := 12.0 ## So weit reicht ein Strich hoechstens ueber den Pinsel hinaus, etwa mit Ufern und Boeschungen.
 const KEIN_REGLER := 0.5 ## Radius fuer Werkzeuge ohne Groesse, wie im Addon.
@@ -121,7 +123,17 @@ var _abstand := 70.0
 
 var _godot := {} ## Kommen die Karten aus Godot: { verzeichnis }, sonst leer.
 var _ungesendet := false
-var _laedt := false ## Es wird noch vorbereitet, siehe web_vorwaermen.gd.
+var _laedt := false: ## Es wird noch vorbereitet, siehe web_vorwaermen.gd. Das soll so schnell gehen, wie es kann.
+	set(wert):
+		_laedt = wert
+		RenderingServer.render_loop_enabled = true
+		_aktiv_um = Time.get_ticks_usec()
+var _aktiv_um := 0 ## Wann zuletzt etwas eingegeben wurde, in Mikrosekunden.
+var _grenze := BILDER ## So viele Bilder je Sekunde sind es gerade, siehe RUHE.
+var _faellig := 0 ## Wann das naechste Bild gezeichnet wird, in Mikrosekunden.
+var _gezeichnet := 0 ## So viele Bilder in dieser Sekunde.
+var _sekunde := 0
+var _bilder_je_sekunde := 0
 var _alte_fassung: Array[Dictionary] = [] ## Nicht gesendete Karten, ueber die noch zu entscheiden ist.
 
 var _schaerfe_min := 0.0 ## So grob darf das 3D-Bild werden, 0: nicht mehr anpassen.
@@ -176,7 +188,7 @@ func _ready() -> void:
 		_schaerfe_min = minf(0.8 / dichte, 1.0)
 	if _terrain.alles_bereit:
 		_laedt = true
-		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _web.fortschritt)
+		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _melde_fortschritt)
 	_stelle_auf(_ankunft)
 	_ankunft = []
 	if _welten.size() > 1:
@@ -184,7 +196,7 @@ func _ready() -> void:
 	else:
 		_stelle_kamera()
 	if _web:
-		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt if _terrain.alles_bereit else Callable(), _objekte.meshes())
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _melde_fortschritt, _objekte.meshes())
 		_laedt = false
 		_web.bereit(_katalog.als_json(), _w.name)
 		if _godot:
@@ -209,6 +221,8 @@ func _process(delta: float) -> void:
 			_zeige_linie()
 	if _web:
 		_rueckstand.append_array(String(_web.nimm()).split("\n", false))
+		if _rueckstand or _maler >= 0:
+			_aktiv_um = Time.get_ticks_usec()
 		var i := 0
 		while i < _rueckstand.size() and not _linie_fertig:
 			if not _ist_ueberholt(i):
@@ -232,11 +246,44 @@ func _process(delta: float) -> void:
 				ResourceSaver.save(_terrain.daten, SICHERUNG, ResourceSaver.FLAG_COMPRESS)
 			else:
 				_schreibe(UNGESENDET, _antwort())
-	_miss_tempo()
+	if _ist_bild_faellig(Time.get_ticks_usec()) and _grenze == BILDER:
+		_miss_tempo()
 	_melden_in -= delta
 	if _melden_in <= 0.0:
 		_melden_in = 0.2
 		_melde_stand()
+
+
+func _exit_tree() -> void:
+	RenderingServer.render_loop_enabled = true
+
+
+## Schaltet das Zeichnen fuer dieses Bild ein oder aus, so dass im Mittel hoechstens BILDER je Sekunde herauskommen und in
+## Ruhe weniger. Engine.max_fps taugt dafuer nicht: Es legt auf dem iPad den Hauptthread schlafen, auf dem auch die Oberflaeche
+## laeuft, und Eingaben kaemen erst mit dem naechsten Bild an. So aber wird weiter bei jedem Aufruf nachgesehen.
+func _ist_bild_faellig(jetzt: int) -> bool:
+	var grenze := BILDER
+	for stufe in RUHE:
+		if jetzt - _aktiv_um >= stufe.x * 1000000:
+			grenze = stufe.y
+			break
+	if grenze != _grenze:
+		if grenze > _grenze: # Aufgewacht, also gleich zeichnen und das Tempo von vorn messen.
+			_faellig = 0
+			_bild_um = jetzt
+			_messung = Vector2.ZERO
+		_grenze = grenze
+	var takt := 1000000 / grenze
+	var ja := jetzt + 4000 >= _faellig # Der Bildschirm trifft den Takt nie ganz genau.
+	RenderingServer.render_loop_enabled = ja
+	if ja:
+		_faellig = maxi(_faellig, jetzt - takt) + takt
+		_gezeichnet += 1
+	if jetzt - _sekunde >= 1000000:
+		_bilder_je_sekunde = roundi(_gezeichnet * 1000000.0 / (jetzt - _sekunde))
+		_gezeichnet = 0
+		_sekunde = jetzt
+	return ja
 
 
 ## Schafft das Geraet keine 45 Bilder je Sekunde, wird das 3D-Bild stufenweise groeber. Bringt das nichts, weil etwa der
@@ -1724,12 +1771,13 @@ func _nimm_geholte(karten: Array[Dictionary]) -> void:
 		_laedt = true
 		var liste: Array[TerrainAussehen] = []
 		liste.assign(karten.map(func(k: Dictionary) -> TerrainAussehen: return k.aussehen))
-		await Vorwaermen.bereite_texturen_vor(get_tree(), liste, _web.fortschritt)
-		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _web.fortschritt)
+		await Vorwaermen.bereite_texturen_vor(get_tree(), liste, _melde_fortschritt)
+		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _melde_fortschritt)
 	_stelle_auf(karten)
 	_zeige_alles()
-	if _terrain.alles_bereit:
-		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt, _objekte.meshes())
+	if _terrain.alles_bereit or _objekte.meshes():
+		_laedt = true
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _melde_fortschritt, _objekte.meshes())
 		_laedt = false
 	_web.bereit(_katalog.als_json(), _w.name)
 	_melde_zustand()
@@ -1821,10 +1869,15 @@ func _setze_objekt(lage: Transform3D) -> void:
 	_melde_objekte()
 
 
+## Wie weit die Vorbereitung ist. Im Browser ist _web ein JavaScript-Objekt, seine Funktionen lassen sich nicht weiterreichen.
+func _melde_fortschritt(text: String, da: int, alles: int) -> void:
+	_web.fortschritt(text, da, alles)
+
+
 ## Zahl und Auswahl der Objekte aus Godot fuer die Bedienleiste.
 func _melde_objekte() -> void:
 	if _web and _werkzeug == W.AUSWAHL:
-		_web.objekte(JSON.stringify({ namen = _objekte.liste.map(func(o: Dictionary) -> String: return o.name), nr = _objekte.nr, name = _objekte.liste[_objekte.nr].name if _objekte.nr >= 0 else "",
+		_web.objekte(JSON.stringify({ namen = _objekte.liste.map(func(o: Dictionary) -> String: return o.name), nr = _objekte.nr, modelle = _objekte.liste.any(func(o: Dictionary) -> bool: return o.modell), name = _objekte.liste[_objekte.nr].name if _objekte.nr >= 0 else "",
 				bewegt = _objekte.nr >= 0 and _objekte.bewegte().any(func(o: Dictionary) -> bool: return o.id == _objekte.liste[_objekte.nr].id) }))
 
 
@@ -1844,7 +1897,7 @@ func _melde_stand() -> void:
 		text += (" · Fläche %.1f × %.1f m" % [ab.x, ab.y]).replace(".", ",")
 	if _werkzeug == W.AUSWAHL and _objekte.nr >= 0:
 		text = _objekte.beschreibung()
-	_web.stand(Engine.get_frames_per_second(), text)
+	_web.stand(_bilder_je_sekunde, text)
 
 
 ## Die markierte Linie fuer die Bedienleiste.

@@ -14,6 +14,8 @@ func _laufe() -> void:
 	_pruefe_wellen()
 	_pruefe_karte()
 	_pruefe_zwei_karten()
+	_pruefe_nachbarn()
+	_pruefe_betrifft()
 	_pruefe_gleiche_rechnung()
 	await _pruefe_schwimmer()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -178,6 +180,67 @@ func _pruefe_zwei_karten() -> void:
 	_pruefe(karten[0]._meer_nebenan == [karten[1]] and karten[1]._meer_nebenan == [karten[0]], "Beide kennen sich")
 	_pruefe(weit < 0.35, "An der Grenze stimmen die Wellen ueberein (%.2f)" % weit)
 	szene.free()
+
+
+## Nachbarn am Stueck gelesen ergeben dasselbe wie Punkt fuer Punkt gefragt, auch bei verschieden grossen Karten.
+func _pruefe_nachbarn() -> void:
+	print("Nachbarn am Stueck")
+	var szene := Node3D.new()
+	root.add_child(szene)
+	var t := TerrainWelt.new()
+	t.daten = _kueste(28.0)
+	szene.add_child(t)
+	for ort: Vector2 in [Vector2(0, 64), Vector2(64, 0), Vector2(-96, 32)]:
+		var nb := TerrainWelt.new()
+		nb.daten = TerrainDaten.neu(128) if ort.x < 0.0 else _kueste(28.0 - ort.y)
+		if ort.x > 0.0:
+			nb.daten.wasser_art.fill(TerrainDaten.Wasserart.SEE)
+		nb.position = Vector3(ort.x, 0, ort.y)
+		szene.add_child(nb)
+	t._pruefe_meer()
+	var schnell: RefCounted = t._meer
+	var einzeln := Meer.suche(t.daten, t.meer_wellenhoehe, t._boden_nebenan.bind(t._meer_nebenan))
+	_pruefe(t._meer_nebenan.size() == 3 and schnell._hat_muendung, "Drei Karten daneben, eine mit einem See")
+	_pruefe(schnell._abstand == einzeln._abstand and schnell._kraft == einzeln._kraft and schnell.land_weg == einzeln.land_weg, "Beide Wege messen dasselbe")
+	# Nebenher gemessen, waehrend schon weitergemalt wird.
+	t.meer_spaeter = true
+	for hinten: bool in [false, true]:
+		t.meer_im_hintergrund = hinten
+		t._meer = null
+		t._meer_ganz = true
+		t.hole_meer_nach()
+		_pruefe(not t._meer_lauf.is_empty() and (t._meer_lauf.nr >= 0) == hinten, "Gemessen wird %s" % ["im Hintergrund" if hinten else "Schritt fuer Schritt"])
+		var h := t.daten.hoehen.duplicate()
+		t.daten.hoehen.fill(5.0)
+		while t._meer_lauf:
+			OS.delay_msec(1)
+			t.hole_meer_nach()
+		t.daten.hoehen = h
+		_pruefe(t._meer._abstand == einzeln._abstand and t._meer._kraft == einzeln._kraft and t._meer.land_weg == einzeln.land_weg, "Mit demselben Ergebnis")
+	t._meer_ganz = true
+	t.hole_meer_nach()
+	szene.free()
+	_pruefe(true, "Eine Karte darf waehrenddessen verschwinden")
+
+
+func _pruefe_betrifft() -> void:
+	print("Wann neu gemessen wird")
+	var d := _kueste(10.0)
+	var m := Meer.suche(d, 0.35)
+	var n := d.punkte()
+	var land := Rect2i(20, 5, 20, 20)
+	_pruefe(not m.betrifft(d, land), "Ein Huegel im Land geht das Meer nichts an")
+	for z in range(8, 20):
+		for x in range(22, 38):
+			d.wasser[z * n + x] = 0.0
+			d.wasser_art[z * n + x] = TerrainDaten.Wasserart.SEE
+	_pruefe(not m.betrifft(d, land), "Ein See weit weg auch nicht")
+	_pruefe(m.betrifft(d, Rect2i(20, 80, 10, 10)), "Am Strand schon")
+	for i in d.wasser.size():
+		if d.wasser_art[i] == M and i % n < 60:
+			d.wasser[i] = TerrainDaten.KEIN_WASSER
+			d.wasser_art[i] = 0
+	_pruefe(m.betrifft(d, Rect2i(10, 100, 10, 10)), "Verschwundenes Meer wird bemerkt")
 
 
 ## Schwimmer rechnen in GDScript, das Bild im Shader. Beide Fassungen muessen dieselben Zahlen enthalten.

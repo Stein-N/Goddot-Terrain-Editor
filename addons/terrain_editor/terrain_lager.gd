@@ -1,6 +1,6 @@
 @tool
 extends RefCounted
-## Eigene Modelle und Bilder fuer die iPad-App. Jedes Teil heisst nach der Pruefsumme seines Inhalts. So fragt die App nur
+## Eigene Modelle und Bilder fuer die iPad-App und auf Wunsch fuer den Browser. Jedes Teil heisst nach der Pruefsumme seines Inhalts. So fragt die App nur
 ## nach Teilen, die sie noch nicht hat, und ein geaendertes Modell bekommt von selbst einen neuen Namen.
 ##
 ## Modelle reisen als reine Zahlen und Texte: Meshes, Lagen und Materialien. Skripte, Animationen und Kollisionen bleiben in
@@ -13,6 +13,7 @@ const MAX_ENTPACKT := 256 * 1024 * 1024
 const MAX_ANTWORT := 2 * 1024 * 1024 ## Mehr geht nicht in eine Antwort, die App fragt dann noch einmal.
 
 var inhalt := {} ## Pruefsumme -> Bytes
+var kante := BILD_KANTE ## So gross duerfen Modelltexturen werden.
 var bilder_in := {} ## Pruefsumme eines Modells -> die seiner Bilder
 
 var _bilder: Array[String] = [] ## Die des Modells, das gerade an der Reihe ist.
@@ -196,9 +197,10 @@ static func _hat_objekt(wert: Variant) -> bool:
 	return wert is Object or wert is Callable or wert is Signal or wert is RID or (wert is Array and wert.any(_hat_objekt)) or wert is Dictionary
 
 
-func lege_bild(t: Texture2D, kante := BILD_KANTE) -> String:
-	return einmal(t, "bild%d" % kante, func() -> String:
-		return lege(load(ADDON + "terrain_paket.gd")._packe_bild(t.get_image() if t else null, kante)))
+func lege_bild(t: Texture2D, hoechstens := 0) -> String:
+	var gross := hoechstens if hoechstens else kante
+	return einmal(t, "bild%d" % gross, func() -> String:
+		return lege(load(ADDON + "terrain_paket.gd")._packe_bild(t.get_image() if t else null, gross)))
 
 
 ## Eigene .gdshaderinc gibt es in der App nicht, ihr Text kommt darum an Ort und Stelle. Die des Addons kennt sie.

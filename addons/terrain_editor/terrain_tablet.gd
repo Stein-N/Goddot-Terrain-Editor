@@ -28,6 +28,7 @@ var letzte := "" ## Was zuletzt passiert ist, fuer den Dialog.
 var _terrain: TerrainWelt
 var _gruppe: Array[Dictionary] = [] ## Die freigegebene Karte und ihre Nachbarn, je { terrain, ort }.
 var _lager := Lager.new() ## Eigene Modelle und Bilder fuer die App.
+var _lager_web := _neues_lager_web()
 var _wartet := false ## Es ist schon eine Rueckfrage offen.
 
 
@@ -51,6 +52,7 @@ func beende() -> void:
 	_terrain = null
 	_gruppe.clear()
 	_lager = Lager.new()
+	_lager_web = _neues_lager_web()
 	_melde("")
 
 
@@ -82,6 +84,13 @@ func _melde(text: String) -> void:
 	zustand_geaendert.emit()
 
 
+## Ein Browser auf dem Tablet hat viel weniger Speicher als die App.
+static func _neues_lager_web() -> Lager:
+	var aus := Lager.new()
+	aus.kante = 512
+	return aus
+
+
 static func _uhr() -> String:
 	return Time.get_time_string_from_system().left(5)
 
@@ -101,9 +110,9 @@ static func anzeigename(t: TerrainWelt) -> String:
 func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionary:
 	if weg == "/godot/app/teile" and art == "POST":
 		return { code = 200, inhalt = _lager.hole(inhalt.get_string_from_ascii().split("\n", false)) }
-	var mit_modellen := weg == "/godot/app/karte/modelle" # Auch die der Objekte, die in der Szene stehen.
-	var fuer_app := (mit_modellen or weg == "/godot/app/karte") and art == "GET"
-	if not fuer_app and (weg != "/godot/karte" or not art in ["GET", "POST"]):
+	var mit_modellen := weg.ends_with("/modelle") # Auch die der Objekte, die in der Szene stehen.
+	var fuer_app := weg.begins_with("/godot/app/")
+	if not (art == "GET" and weg in ["/godot/karte", "/godot/karte/modelle", "/godot/app/karte", "/godot/app/karte/modelle"]) and not (art == "POST" and weg == "/godot/karte"):
 		return { code = 404, inhalt = PackedByteArray() }
 	var alle := gruppe()
 	if alle.is_empty():
@@ -112,12 +121,13 @@ func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionar
 		var welten: Array[Dictionary] = []
 		for e in alle:
 			welten.append({ terrain = e.terrain, name = anzeigename(e.terrain), karte = kennung(e.terrain), ort = e.ort })
+		var lager: Lager = _lager if fuer_app else _lager_web if mit_modellen else null
 		var objekte := Szene.sammle(geteilt(), alle.map(func(e: Dictionary) -> TerrainWelt: return e.terrain))
 		for o: Dictionary in objekte:
 			if mit_modellen:
-				o.modell = _lager.lege_knoten(o.knoten)
+				o.modell = lager.lege_knoten(o.knoten)
 			o.erase("knoten")
-		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null, objekte)
+		var paket := Paket.packe(welten, eigene_formen.call(), lager, objekte, not fuer_app)
 		_melde("%s: %s an das Tablet geschickt." % [_uhr(), "Karte" if alle.size() == 1 else "%d Karten" % alle.size()])
 		return { code = 200, inhalt = paket }
 	return _nimm(alle, inhalt)
