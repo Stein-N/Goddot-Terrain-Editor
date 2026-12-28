@@ -5,5 +5,4 @@ entry_symbol = "terrain_oberflaeche_init"
 compatibility_minimum = "4.8"
 
 [libraries]
-ios.debug = "res://app/ios/bin/libterrain_oberflaeche.ios.template_debug.arm64.dylib"
 ios.release = "res://app/ios/bin/libterrain_oberflaeche.ios.template_release.arm64.dylib"

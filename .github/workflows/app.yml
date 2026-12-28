@@ -16,8 +16,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip
-  GODOT_SHA256: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos # Dahinter kommt die Bauart des Macs.
+  GODOT_SHA256_arm64: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  GODOT_SHA256_x86_64: 257f25b6b488a922db01ada7bb417284d77b8655cde27bb7f52a2835db39fdde
   VORLAGEN: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
   VORLAGEN_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
   GODOT_CPP: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679 # 10.0.1-stable, passt zu Godot 4.8
@@ -26,8 +27,8 @@ env:
 jobs:
   bauen:
     name: iPad und iPhone
-    runs-on: macos-latest
-    timeout-minutes: 45
+    runs-on: macos-15-intel # Die Macs mit Apple-Chip (macos-latest) sind oft stundenlang ausgebucht. Der Ablauf passt fuer beide.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash -eo pipefail {0}
@@ -46,17 +47,17 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet "scons==$SCONS"
-          for ziel in template_debug template_release; do
-            "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=$ziel ios_min_version=15.0
-          done
+          "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=template_release ios_min_version=15.0
           cp terrain_oberflaeche.gdextension ..
           ls -la ../bin
 
       - name: Godot und Vorlagen laden
         run: |
           exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT"
-          echo "$GODOT_SHA256  $RUNNER_TEMP/godot.zip" | shasum -a 256 --check
+          bauart=$(uname -m)
+          summe="GODOT_SHA256_$bauart"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT.$bauart.zip"
+          echo "${!summe}  $RUNNER_TEMP/godot.zip" | shasum -a 256 --check
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           echo "GODOT_BIN=$(ls "$RUNNER_TEMP"/godot/*.app/Contents/MacOS/* | head -1)" >> "$GITHUB_ENV"
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/vorlagen.tpz" "$VORLAGEN"
