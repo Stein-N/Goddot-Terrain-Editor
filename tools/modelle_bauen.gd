@@ -1,10 +1,12 @@
 extends SceneTree
 ## Erzeugt die mitgelieferten Beispielmodelle und Objekttypen.
 ## Aufruf: godot --headless --path . --script res://tools/modelle_bauen.gd
-## Nur die Hangpflanzen: dahinter noch -- hang
+## Nur die Hangpflanzen: dahinter noch -- hang, nur die Bruecken: -- bruecken, nur Grasmodelle: -- gras
+## Danach tools/vorschau_bauen.gd starten, sonst fehlen neuen Typen die Vorschaubilder.
 
 const ZIEL := "res://addons/terrain_editor/modelle/"
 const TYPEN := "res://addons/terrain_editor/objekte/"
+const K := TerrainObjektTyp.Kategorie
 const HOLZ := Color(0.50, 0.34, 0.24)
 const WEISS := Color(0.93, 0.92, 0.88)
 
@@ -22,9 +24,21 @@ func _init() -> void:
 	_material.roughness = 0.95
 	_material.metallic_specular = 0.2
 	var nur_hang := "hang" in OS.get_cmdline_user_args()
-	if not nur_hang:
+	var nur_bruecken := "bruecken" in OS.get_cmdline_user_args()
+	var nur_gras := "gras" in OS.get_cmdline_user_args()
+	if not nur_hang and not nur_bruecken and not nur_gras:
 		ResourceSaver.save(_material, ZIEL + "material.tres")
 	_material = load(ZIEL + "material.tres")
+	if nur_gras:
+		_baue_gras()
+		quit()
+		return
+	if not nur_hang:
+		_baue_bruecken()
+	if nur_bruecken:
+		print("Bruecken fertig")
+		quit()
+		return
 	_baue_hangpflanzen()
 	if nur_hang:
 		print("Hangpflanzen fertig")
@@ -108,17 +122,18 @@ func _init() -> void:
 			_stein(Vector3(0.36, 0.10, 0.14), 0.18, 63)
 		steine.append(_speichere("stein_%d" % (v + 1), _stamm_form(0.3 if v == 0 else 0.45, 0.6), Vector3(0, 0.2, 0)))
 	_baue_foliage()
-	_typ("7_blumen", "Blumen", TerrainObjektTyp.Art.EINZELN, blumen, 1.1)
-	_typ("8_steine", "Steine", TerrainObjektTyp.Art.EINZELN, steine, 3.0)
-	_typ("6_steg", "Steg / Brücke", TerrainObjektTyp.Art.KETTE, [steg], 1.0, true)
+	_baue_gras()
+	_typ("7_blumen", "Blumen", K.PFLANZE, TerrainObjektTyp.Art.EINZELN, blumen, 1.1)
+	_typ("8_steine", "Steine", K.SONSTIGES, TerrainObjektTyp.Art.EINZELN, steine, 3.0)
+	_typ("6_steg", "Steg", K.STEG, TerrainObjektTyp.Art.KETTE, [steg], 1.0)
 	_mauertyp("2a_steinmauer", "Steinmauer", [_steinmauer(1), _steinmauer(2)])
 	_mauertyp("2b_ziegelmauer", "Ziegelmauer", [_ziegelmauer()])
 	_mauertyp("2c_stadtmauer", "Stadtmauer", [_stadtmauer()])
-	_typ("1_hecke", "Hecke", TerrainObjektTyp.Art.KETTE, [hecke])
-	_typ("2_zaun", "Zaun", TerrainObjektTyp.Art.KETTE, [zaun])
-	_typ("3_laubbaum", "Laubbaum", TerrainObjektTyp.Art.EINZELN, laub, 2.8)
-	_typ("4_nadelbaum", "Nadelbaum", TerrainObjektTyp.Art.EINZELN, nadel, 2.4)
-	_typ("5_busch", "Busch", TerrainObjektTyp.Art.EINZELN, [busch], 1.3)
+	_typ("1_hecke", "Hecke", K.BUSCH, TerrainObjektTyp.Art.KETTE, [hecke])
+	_typ("2_zaun", "Zaun", K.MAUER, TerrainObjektTyp.Art.KETTE, [zaun])
+	_typ("3_laubbaum", "Laubbaum", K.BAUM, TerrainObjektTyp.Art.EINZELN, laub, 2.8)
+	_typ("4_nadelbaum", "Nadelbaum", K.BAUM, TerrainObjektTyp.Art.EINZELN, nadel, 2.4)
+	_typ("5_busch", "Busch", K.BUSCH, TerrainObjektTyp.Art.EINZELN, [busch], 1.3)
 	print("Modelle fertig")
 	quit()
 
@@ -162,7 +177,8 @@ func _mit_stufen() -> ArrayMesh:
 	return aus
 
 
-func _speichere(name_: String, form: Shape3D, mitte: Vector3) -> PackedScene:
+## "mehr" sind weitere Kollisionsformen: [Masse der Box, Mitte].
+func _speichere(name_: String, form: Shape3D, mitte: Vector3, mehr: Array[Array] = []) -> PackedScene:
 	_st.index()
 	var mesh := _mit_stufen()
 	mesh.surface_set_material(0, _material)
@@ -184,6 +200,13 @@ func _speichere(name_: String, form: Shape3D, mitte: Vector3) -> PackedScene:
 	if form == null:
 		k.remove_child(f)
 		f.free()
+	for angaben in mehr:
+		var g := CollisionShape3D.new()
+		g.shape = _box_form(angaben[0])
+		g.position = angaben[1]
+		k.add_child(g)
+		g.name = "Form%d" % k.get_child_count()
+		g.owner = k
 	var szene := PackedScene.new()
 	szene.pack(k)
 	ResourceSaver.save(szene, ZIEL + name_ + ".tscn")
@@ -191,13 +214,77 @@ func _speichere(name_: String, form: Shape3D, mitte: Vector3) -> PackedScene:
 	return load(ZIEL + name_ + ".tscn")
 
 
-func _typ(datei: String, name_: String, art: TerrainObjektTyp.Art, szenen: Array[PackedScene], abstand := 3.0, schwimmt := false) -> void:
+## Beide Bruecken sind einen Meter lange Teile entlang X. Die Lauflaeche liegt knapp ueber dem Ursprung.
+func _baue_bruecken() -> void:
+	const HALB := 1.15 # So weit sitzt das Gelaender von der Mitte.
+	var gelaender := func(achsen: Array) -> void:
+		for z: float in [-HALB, HALB]:
+			_quader(Vector3(0, 0.98, z), Vector3(1.0, 0.10, 0.14), HOLZ.lightened(0.16), achsen)
+			_quader(Vector3(0, 0.55, z), Vector3(1.0, 0.08, 0.07), HOLZ.lightened(0.06), achsen)
+			_quader(Vector3(0, 0.40, z), Vector3(0.12, 1.10, 0.12), HOLZ, [0, 2])
+			_quader(Vector3(0, -0.20, z * 0.8), Vector3(1.0, 0.28, 0.18), HOLZ.darkened(0.12), achsen)
+	_beginne()
+	for i in 4:
+		_quader(Vector3(-0.375 + i / 4.0, 0.01, 0), Vector3(0.23, 0.08, 2.5), HOLZ.lightened(0.22 + (i * 3 % 4) * 0.035))
+	gelaender.call([1, 2])
+	_stufe(0.05, func() -> void:
+		_quader(Vector3(0, 0.01, 0), Vector3(1.0, 0.08, 2.5), HOLZ.lightened(0.27), [1, 2])
+		gelaender.call([2]))
+	var rand: Array[Array] = []
+	for z: float in [-HALB, HALB]:
+		rand.append([Vector3(1.0, 1.05, 0.14), Vector3(0, 0.50, z)])
+	var holz := _speichere("bruecke_holz", _box_form(Vector3(1.0, 0.30, 2.5)), Vector3(0, -0.10, 0), rand)
+
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 31
+	_beginne()
+	var stein := Color(0.63, 0.60, 0.55)
+	_quader(Vector3(0, -0.36, 0), Vector3(1.0, 0.78, 2.72), stein.darkened(0.38))
+	# Platten auf der Lauflaeche, in jeder Reihe versetzt.
+	for reihe in 5:
+		var fugen: Array[float] = []
+		fugen.assign([0.0] if reihe % 2 == 0 else [-0.25, 0.25])
+		var grenzen: Array[float] = [-0.5]
+		grenzen.append_array(fugen)
+		grenzen.append(0.5)
+		for i in grenzen.size() - 1:
+			_quader(Vector3((grenzen[i] + grenzen[i + 1]) * 0.5, 0.02, -0.88 + reihe * 0.44), Vector3(grenzen[i + 1] - grenzen[i] - 0.03, 0.06, 0.41), stein.lightened(zufall.randf() * 0.14).darkened(zufall.randf() * 0.12))
+	for z: float in [-1.26, 1.26]:
+		_steine.clear()
+		var haupt := _st # _steinreihe() baut um die Mitte. Hier zaehlt nur, was sie sich merkt.
+		_st = SurfaceTool.new()
+		_st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for i in 5:
+			var fugen: Array[float] = []
+			fugen.assign([0.0] if i % 2 == 0 else [-0.25, 0.25])
+			_steinreihe(fugen, -0.75 + i * 0.27, 0.27, 0.32, stein, zufall, 0.012, 0.025)
+		_steinreihe([], 0.60, 0.12, 0.44, stein.lightened(0.10), zufall, 0.0, 0.0)
+		_st = haupt
+		for s in _steine:
+			_quader(s[0] + Vector3(0, 0, z), s[1], s[2])
+	_stufe(0.06, func() -> void:
+		_quader(Vector3(0, -0.36, 0), Vector3(1.0, 0.80, 2.72), stein.darkened(0.05), [1, 2])
+		for z: float in [-1.26, 1.26]:
+			_quader(Vector3(0, -0.07, z), Vector3(1.0, 1.36, 0.32), stein.darkened(0.04), [2])
+			_quader(Vector3(0, 0.66, z), Vector3(1.0, 0.12, 0.44), stein.lightened(0.08), [1, 2]))
+	rand = []
+	for z: float in [-1.26, 1.26]:
+		rand.append([Vector3(1.0, 1.05, 0.40), Vector3(0, 0.50, z)])
+	var steinern := _speichere("bruecke_stein", _box_form(Vector3(1.0, 0.75, 2.5)), Vector3(0, -0.325, 0), rand)
+	_typ("6a_holzbruecke", "Holzbrücke", K.BRUECKE, TerrainObjektTyp.Art.KETTE, [holz], 1.0, 0.04)
+	_typ("6b_steinbruecke", "Steinbrücke", K.BRUECKE, TerrainObjektTyp.Art.KETTE, [steinern], 1.0, 0.08)
+
+
+func _typ(datei: String, name_: String, kategorie: TerrainObjektTyp.Kategorie, art: TerrainObjektTyp.Art, szenen: Array[PackedScene], abstand := 3.0, woelbung := 0.0) -> void:
 	var t := TerrainObjektTyp.new()
 	t.name = name_
+	t.kategorie = kategorie
 	t.art = art
 	t.szenen = szenen
 	t.abstand = abstand
-	t.schwimmt = schwimmt
+	t.schwimmt = kategorie in [K.STEG, K.BRUECKE]
+	t.spannt = kategorie == K.BRUECKE
+	t.woelbung = woelbung
 	if datei == "7_blumen":
 		t.auto_kollision = false # Blumen sollen niemanden aufhalten.
 		t.sichtweite = 60.0
@@ -207,7 +294,7 @@ func _typ(datei: String, name_: String, art: TerrainObjektTyp.Art, szenen: Array
 		t.sichtweite = 120.0
 		t.skala_min = 0.6
 		t.skala_max = 1.4
-	if schwimmt:
+	if t.schwimmt:
 		t.laengsachse = TerrainObjektTyp.Achse.X
 	ResourceSaver.save(t, TYPEN + datei + ".tres")
 
@@ -287,6 +374,7 @@ func _kugel(mitte: Vector3, radius: float, farbe: Color, saat: int, form := Vect
 func _mauertyp(datei: String, name_: String, szenen: Array[PackedScene]) -> void:
 	var t := TerrainObjektTyp.new()
 	t.name = name_
+	t.kategorie = K.MAUER
 	t.art = TerrainObjektTyp.Art.KETTE
 	t.szenen = szenen
 	t.laengsachse = TerrainObjektTyp.Achse.X
@@ -487,6 +575,7 @@ func _baue_hangpflanzen() -> void:
 func _hangtyp(datei: String, name_: String, szenen: Array[PackedScene], abstand: float, standort: TerrainObjektTyp.Standort, sicht: float, klein: float, gross: float) -> void:
 	var t := TerrainObjektTyp.new()
 	t.name = name_
+	t.kategorie = K.BAUM if "kiefer" in datei or "baum" in datei else (K.BUSCH if "busch" in datei else K.PFLANZE)
 	t.art = TerrainObjektTyp.Art.EINZELN
 	t.szenen = szenen
 	t.abstand = abstand
@@ -670,6 +759,115 @@ func _baue_foliage() -> void:
 	for i in 6:
 		_halm(i * TAU / 6.0, 0.08, 0.7 + 0.25 * (i % 3), 0.03, 0.1, Color(0.18, 0.45, 0.30))
 	_foliage("5_seegras", "Seegras", [_speichere("foliage_seegras", null, Vector3.ZERO)], 1.5, 0.9, 40.0, true)
+
+
+## Fertige Modelle fuer den Gras-Pinsel. Jedes ist ein ganzes Bueschel.
+func _baue_gras() -> void:
+	var gruen := Color(0.40, 0.62, 0.26)
+	var stroh := Color(0.80, 0.67, 0.38)
+	var zufall := RandomNumberGenerator.new()
+	zufall.seed = 4
+
+	var horst: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		for i in 18:
+			_grasblatt(i * 2.4 + v, zufall.randf_range(0.0, 0.13), zufall.randf_range(0.26, 0.48), 0.024, zufall.randf_range(0.08, 0.30), gruen.lerp(Color(0.52, 0.66, 0.28), zufall.randf()))
+		horst.append(_speichere("gras_horst_%d" % (v + 1), null, Vector3.ZERO))
+	_gras("1_horstgras", "Horstgras", horst, 7.0, 0.45)
+
+	var wiese: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		for i in 12:
+			_grasblatt(i * 2.4 + v, zufall.randf_range(0.0, 0.15), zufall.randf_range(0.22, 0.42), 0.020, zufall.randf_range(0.06, 0.22), gruen.lightened(0.12 * zufall.randf()))
+		for i in 5:
+			_rispe(i * TAU / 5.0 + v, 0.09, zufall.randf_range(0.48, 0.68), 0.09, 0.020, Color(0.52, 0.64, 0.30), Color(0.80, 0.69, 0.48), 0.19)
+		wiese.append(_speichere("gras_wiese_%d" % (v + 1), null, Vector3.ZERO))
+	_gras("2_wiesengras", "Wiesengras", wiese, 6.0, 0.5)
+
+	var weizen: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		for i in 8:
+			_rispe(i * 2.4 + v, 0.02 + i * 0.022, zufall.randf_range(0.78, 0.96), 0.08, 0.024, stroh, Color(0.94, 0.77, 0.38), 0.17)
+		for i in 6:
+			_grasblatt(i * TAU / 6.0 + v, 0.08, zufall.randf_range(0.35, 0.6), 0.018, 0.2, stroh.lerp(gruen, 0.2))
+		weizen.append(_speichere("gras_weizen_%d" % (v + 1), null, Vector3.ZERO))
+	_gras("3_weizen", "Weizen", weizen, 7.0, 0.4)
+
+	var schilf: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		for i in 13:
+			_grasblatt(i * 2.4 + v, zufall.randf_range(0.02, 0.22), zufall.randf_range(1.0, 1.7), 0.034, zufall.randf_range(0.10, 0.55), Color(0.38, 0.58, 0.29).lerp(Color(0.60, 0.68, 0.38), zufall.randf()))
+		for i in 3:
+			_rispe(i * TAU / 3.0 + v * 0.7, 0.12, zufall.randf_range(1.45, 1.85), 0.06, 0.032, Color(0.52, 0.62, 0.32), Color(0.47, 0.30, 0.17), 0.26, true)
+		schilf.append(_speichere("gras_schilf_%d" % (v + 1), null, Vector3.ZERO))
+	_gras("4_schilf", "Schilf", schilf, 3.0, 0.35)
+
+	_beginne()
+	for i in 30:
+		_grasblatt(i * 2.4, zufall.randf_range(0.0, 0.16), zufall.randf_range(0.55, 1.0), 0.020, zufall.randf_range(0.30, 0.80), Color(0.52, 0.62, 0.36).lerp(stroh, zufall.randf() * 0.5))
+	for i in 6:
+		_rispe(i * TAU / 6.0, 0.06, zufall.randf_range(1.3, 1.7), 0.26, 0.070, stroh, Color(0.96, 0.91, 0.79), 0.55)
+	_gras("5_pampasgras", "Pampasgras", [_speichere("gras_pampas", null, Vector3.ZERO)], 1.0, 0.4)
+
+	var trocken: Array[PackedScene] = []
+	for v in 2:
+		_beginne()
+		for i in 16:
+			_grasblatt(i * 2.4 + v, zufall.randf_range(0.0, 0.13), zufall.randf_range(0.28, 0.55), 0.019, zufall.randf_range(0.08, 0.30), stroh.lightened(0.08).lerp(Color(0.72, 0.60, 0.36), zufall.randf()))
+		trocken.append(_speichere("gras_trocken_%d" % (v + 1), null, Vector3.ZERO))
+	_gras("6_trockengras", "Trockengras", trocken, 7.0, 0.5)
+	print("Gras fertig")
+
+
+func _gras(datei: String, name_: String, modelle: Array[PackedScene], dichte: float, wind: float) -> void:
+	var g := TerrainGrasTyp.new()
+	g.name = name_
+	g.modelle = modelle
+	g.dichte = dichte
+	g.wind = wind
+	DirAccess.make_dir_recursive_absolute(TerrainGrasTyp.MITGELIEFERTES_GRAS)
+	ResourceSaver.save(g, "%s/%s.tres" % [TerrainGrasTyp.MITGELIEFERTES_GRAS, datei])
+
+
+## Ein Blatt, das sich nach aussen biegt und spitz zulaeuft.
+func _grasblatt(winkel: float, abstand: float, hoehe: float, breite: float, neigung: float, farbe: Color) -> void:
+	var aussen := Vector3(cos(winkel), 0, sin(winkel))
+	var quer := aussen.cross(Vector3.UP)
+	var up := Vector3.UP
+	var n := [up, up, up]
+	var ort := func(t: float) -> Vector3: return aussen * (abstand + neigung * t * t) + up * hoehe * (t * 1.15 - t * t * 0.15 * (1.0 + neigung / hoehe))
+	var unten := farbe.darkened(0.28)
+	var mitte := farbe
+	var a: Vector3 = ort.call(0.0)
+	var b: Vector3 = ort.call(0.55)
+	_flaeche(a - quer * breite, b - quer * breite * 0.75, a + quer * breite, n, [unten, mitte, unten])
+	_flaeche(a + quer * breite, b - quer * breite * 0.75, b + quer * breite * 0.75, n, [unten, mitte, mitte])
+	_flaeche(b - quer * breite * 0.75, ort.call(1.0), b + quer * breite * 0.75, n, [mitte, farbe.lightened(0.18), mitte])
+
+
+## Ein Stiel mit Aehre, Kolben oder Wedel an der Spitze, aus zwei gekreuzten Flaechen.
+func _rispe(winkel: float, abstand: float, hoehe: float, neigung: float, dick: float, stiel: Color, farbe: Color, lang: float, walze := false) -> void:
+	var aussen := Vector3(cos(winkel), 0, sin(winkel))
+	var up := Vector3.UP
+	var n := [up, up, up]
+	var fuss := aussen * abstand
+	var hals := fuss + aussen * neigung * 0.6 + up * (hoehe - lang)
+	var spitze := fuss + aussen * neigung + up * hoehe
+	for k in 2:
+		var quer := aussen.rotated(up, PI * 0.25 + k * PI * 0.5)
+		_flaeche(fuss - quer * 0.011, hals, fuss + quer * 0.011, n, [stiel.darkened(0.25), stiel, stiel.darkened(0.25)])
+		# Unten schnell dick, oben spitz. Ein Kolben ist fast ueberall gleich dick.
+		var b := hals.lerp(spitze, 0.12 if walze else 0.28)
+		var c := hals.lerp(spitze, 0.88 if walze else 0.62)
+		var oben := dick * (1.0 if walze else 0.72)
+		_flaeche(hals, b - quer * dick, b + quer * dick, n, [farbe.darkened(0.2), farbe.darkened(0.08), farbe.darkened(0.08)])
+		_flaeche(b - quer * dick, c - quer * oben, b + quer * dick, n, [farbe.darkened(0.08), farbe, farbe.darkened(0.08)])
+		_flaeche(b + quer * dick, c - quer * oben, c + quer * oben, n, [farbe.darkened(0.08), farbe, farbe])
+		_flaeche(c - quer * oben, spitze, c + quer * oben, n, [farbe, farbe.lightened(0.15), farbe])
 
 
 func _foliage(datei: String, name_: String, modelle: Array[PackedScene], dichte: float, wind: float, sicht: float, unter_wasser := false) -> void:

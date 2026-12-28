@@ -4,11 +4,13 @@ extends RefCounted
 
 const Pinselform := preload("res://addons/terrain_editor/terrain_pinselform.gd")
 const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
+const Vorschau := preload("res://addons/terrain_editor/terrain_vorschau.gd")
 const BILD := 52 ## Kantenlaenge der kleinen Vorschaubilder.
 
 var objekte: Array[TerrainObjektTyp] = []
 var foliage: Array[TerrainFoliageTyp] = []
 var aufkleber: Array[TerrainAufkleberTyp] = []
+var gras: Array[TerrainGrasTyp] = []
 var formen := {} ## Schluessel -> Bild. Eigene Bilder kommen dazu.
 var aussehen: TerrainAussehen
 
@@ -18,6 +20,7 @@ func _init() -> void:
 	objekte.assign(Paket.lade_typen(TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp.EIGENE, TerrainObjektTyp))
 	foliage.assign(Paket.lade_typen(TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp.EIGENE, TerrainFoliageTyp))
 	aufkleber.assign(Paket.lade_typen(TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, TerrainAufkleberTyp))
+	gras.assign(Paket.lade_typen(TerrainGrasTyp.MITGELIEFERTES_GRAS, TerrainGrasTyp.EIGENES_GRAS, TerrainGrasTyp))
 	_lade_formen()
 
 
@@ -33,6 +36,7 @@ func nimm(paket: Dictionary) -> void:
 	objekte.assign(paket.typen)
 	foliage.assign(paket.foliage_typen)
 	aufkleber.assign(paket.aufkleber_typen)
+	gras.assign(paket.gras_typen)
 	_lade_formen()
 	formen.merge(paket.formen)
 
@@ -51,11 +55,13 @@ func als_json() -> String:
 		haenge = haenge,
 		hang_standard = a.hang_standard,
 		objekte = range(objekte.size()).map(func(i: int) -> Dictionary:
-			return { nr = i, name = objekte[i].name, kette = objekte[i].art == TerrainObjektTyp.Art.KETTE, hang = objekte[i].am_hang(), abstand = objekte[i].abstand, datei = objekte[i].resource_path.get_file() }),
+			return { nr = i, name = objekte[i].name, gruppe = objekte[i].gruppe(), bild = _vorschau(objekte[i]), kette = objekte[i].art == TerrainObjektTyp.Art.KETTE, hang = objekte[i].am_hang(), abstand = objekte[i].abstand, datei = objekte[i].resource_path.get_file() }),
 		foliage = range(foliage.size()).map(func(i: int) -> Dictionary:
 			return { nr = i, name = foliage[i].name, wasser = foliage[i].wo == TerrainFoliageTyp.Wo.UNTER_WASSER }),
 		aufkleber = range(aufkleber.size()).map(func(i: int) -> Dictionary:
 			return { nr = i, name = aufkleber[i].name, groesse = aufkleber[i].groesse, bild = _klein(aufkleber[i].bilder[0] if aufkleber[i].bilder else null) }),
+		gras = range(gras.size()).map(func(i: int) -> Dictionary:
+			return { nr = i, name = gras[i].name, bild = _vorschau(gras[i]), hoehe = snappedf(gras[i].eigene_hoehe(), 0.05), dichte = gras[i].dichte }),
 		formen = formen.keys().map(func(k: String) -> Dictionary: return form_als_eintrag(k)),
 		groessen = TerrainDaten.GROESSEN,
 	})
@@ -63,6 +69,15 @@ func als_json() -> String:
 
 func form_als_eintrag(schluessel: String) -> Dictionary:
 	return { nr = schluessel, name = Pinselform.MITGELIEFERT.get(schluessel, "Eigenes Bild"), bild = _png(_relief(formen[schluessel])) }
+
+
+func _vorschau(typ: Resource) -> String:
+	var bild := Vorschau.bild_von(typ)
+	if bild == null:
+		return ""
+	bild = bild.duplicate()
+	bild.resize(72, 72, Image.INTERPOLATE_LANCZOS)
+	return _png(bild)
 
 
 func _farbe(wert: Variant) -> String:

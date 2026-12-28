@@ -17,10 +17,12 @@ run/main_scene.web="res://web/web_editor.tscn"
 
 [display]
 
-window/size/viewport_width=1280
-window/size/viewport_height=720
+window/size/viewport_width=1920
+window/size/viewport_height=1080
+window/frame_pacing/android/enable_frame_pacing=false
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
+window/vsync/vsync_mode=0
 
 [editor_plugins]
 
@@ -32,4 +34,8 @@ enabled=PackedStringArray("res://addons/terrain_editor/plugin.cfg")
 
 [rendering]
 
+rendering_device/pipeline_cache/save_chunk_size_mb=0.001
+textures/vram_compression/import_etc2_astc=true
 anti_aliasing/quality/msaa_3d=2
+scaling_3d/scale.mobile=0.65
+anti_aliasing/quality/msaa_3d.mobile=0

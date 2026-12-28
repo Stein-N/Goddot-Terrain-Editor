@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_e7jik")
 name = "Krummer Laubbaum"
+kategorie = 4
 szenen = Array[PackedScene]([ExtResource("2_g41u8"), ExtResource("3_arxkc")])
 standort = 1
 auto_kollision = false

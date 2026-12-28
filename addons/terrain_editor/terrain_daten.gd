@@ -7,7 +7,7 @@ extends Resource
 ## Alle Positionen sind lokale Koordinaten des Terrain-Nodes, dessen Ursprung in der Kartenmitte liegt.
 
 enum Boden { WIESE, ERDE, SAND, FELS, WALDBODEN, PFLASTER, ASPHALT, KIES }
-enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, KANTEN = 32, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, GEBIETE = 2048, ALLES = 4095 }
+enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, GEBIETE = 2048, ALLES = 4063 }
 enum Wasserart { FLUSS, SEE, MEER }
 enum Seite { NORD, OST, SUED, WEST }
 
@@ -20,6 +20,13 @@ const FASSUNG := 2
 const STROEMUNG_MAX := 6.0 ## Meter je Sekunde.
 ## Werte je Aufkleber: Ort, Normale, Drehung, Groesse, Zufallszahl fuer das Bild, auf dem Boden, auf fremdem Modell.
 const AUFKLEBER_SCHRITT := 11
+const GRAS_BUESCHEL := 4.0 ## Uebliche Zahl der Grasbueschel je Quadratmeter.
+const GRAS_HALME := 7.0 ## Uebliche Zahl der Halme je Bueschel.
+const GRAS_HOEHE := 0.75 ## Uebliche Hoehe in Metern.
+const GRAS_BREITE := 11.0 ## Uebliche Breite eines Halms am Boden in Zentimetern.
+const GRAS_STUFEN := Vector4(10.0, 80.0, 8.0, 1.0) ## So viele Stufen je Einheit passen in die Bytes von gras_form.
+const UEBLICHES_GRAS := Vector4(GRAS_BUESCHEL, GRAS_HOEHE, GRAS_BREITE, GRAS_HALME)
+const HOHES_GRAS_AB := 0.5 ## Ab dieser Hoehe in Metern gilt Gras als hoch.
 const GEBIETE_MAX := 31 ## So viele Bits passen je Punkt.
 
 ## Aufbau der Datei. Bis Fassung 1 stand bei Ketten statt der Laenge ein Faktor.
@@ -28,8 +35,15 @@ const GEBIETE_MAX := 31 ## So viele Bits passen je Punkt.
 @export_storage var hoehen := PackedFloat32Array()
 ## Anteile von Erde, Sand, Fels, Waldboden (je ein Byte). Der Rest auf 255 ist Wiese.
 @export_storage var boden_a := PackedByteArray()
-## Anteile von Pflaster, Asphalt, Kies und als viertes Byte das hohe Gras.
+## Anteile von Pflaster, Asphalt, Kies und als viertes Byte, ob hier Gras waechst.
 @export_storage var boden_b := PackedByteArray()
+## Wie das Gras je Punkt aussieht: Bueschel, Hoehe, Halmbreite und Halme je Bueschel, siehe gras_werte(). Leer, solange ueberall
+## das uebliche waechst. Ob welches waechst, steht in boden_b.
+@export_storage var gras_form := PackedByteArray()
+## Welches Modell dort waechst: 0 sind gezeichnete Halme, sonst die Stelle in gras_typen plus 1. Leer: ueberall Halme.
+## Bei Modellen steht in gras_form statt der Halmbreite ihre Breite, 10 sind 100 %.
+@export_storage var gras_art := PackedByteArray()
+@export_storage var gras_typen: Array[TerrainGrasTyp] = []
 ## Anteile der eigenen Boeden 8 bis 11 und 12 bis 15. Leer, solange keine gemalt sind.
 @export_storage var boden_c := PackedByteArray()
 @export_storage var boden_d := PackedByteArray()
@@ -39,6 +53,9 @@ const GEBIETE_MAX := 31 ## So viele Bits passen je Punkt.
 ## Textur des Felses je Punkt: 0 ist der Standard aus dem Aussehen, sonst die Nummer der Hangtextur plus 1.
 ## Zu sehen nur, wo es steil oder Fels gemalt ist. Leer, solange nichts gemalt ist.
 @export_storage var hang_art := PackedByteArray()
+## Wie dicht gemalter Boden den Fels eines Abhangs bedeckt, 0 bis 255. Ohne ihn zeigt sich dort immer Fels. Leer, solange
+## kein Abhang bemalt ist.
+@export_storage var hang_deckung := PackedByteArray()
 @export_storage var typen: Array[TerrainObjektTyp] = []
 ## Zu jedem Typ die gesetzten Objekte, siehe SCHRITT.
 @export_storage var objekte: Array[PackedFloat32Array] = []
@@ -50,11 +67,9 @@ const GEBIETE_MAX := 31 ## So viele Bits passen je Punkt.
 ## Fliessrichtung und Tempo je Punkt: 0 steht still, sonst 128 +- 127 fuer +- STROEMUNG_MAX. Leer ohne Fluesse.
 @export_storage var stroemung_x := PackedByteArray()
 @export_storage var stroemung_z := PackedByteArray()
-## Sprungkanten als Strecken x1, z1, x2, z2. Gesprungen wird nach rechts, siehe sprungrichtung().
-@export_storage var kanten := PackedFloat32Array()
-## Wasserfaelle als Strecken x1, z1, x2, z2 quer zum Fluss. Das Wasser faellt nach rechts.
+## Wasserfaelle als Strecken x1, z1, x2, z2 quer zum Fluss. Das Wasser faellt nach rechts, siehe rechts_von().
 @export_storage var faelle := PackedFloat32Array()
-## Fluesse, Strassen und Sprungkanten in der Reihenfolge, in der sie gezogen wurden. Nur zum Bearbeiten, siehe terrain_linien.gd.
+## Fluesse und Strassen in der Reihenfolge, in der sie gezogen wurden. Nur zum Bearbeiten, siehe terrain_linien.gd.
 @export_storage var linien: Array[TerrainLinie] = []
 ## Farbtoenung des Bodens, RGBA mit vormultiplizierter Deckkraft. Leer, solange nichts getoent ist.
 @export_storage var toenung := PackedByteArray()
@@ -106,7 +121,8 @@ func ist_gueltig() -> bool:
 			and (toenung.is_empty() or toenung.size() == n * n * 4) and aufkleber.size() == aufkleber_typen.size() \
 			and boden_c.size() == boden_d.size() and (boden_c.is_empty() or boden_c.size() == n * n * 4) \
 			and boden_e.size() == boden_f.size() and (boden_e.is_empty() or boden_e.size() == boden_c.size()) \
-			and (hang_art.is_empty() or hang_art.size() == n * n)
+			and (hang_art.is_empty() or hang_art.size() == n * n) and (hang_deckung.is_empty() or hang_deckung.size() == n * n) \
+			and (gras_form.is_empty() or gras_form.size() == n * n * 4) and (gras_art.is_empty() or gras_art.size() == n * n)
 
 
 func ist_auf_karte(ort: Vector2) -> bool:
@@ -200,6 +216,60 @@ func boden_bei(ort: Vector2) -> int:
 
 func gras_bei(ort: Vector2) -> bool:
 	return ist_auf_karte(ort) and boden_b[_naechster_punkt(ort) * 4 + 3] > 127
+
+
+## Das Gras an einem Rasterpunkt: Bueschel je Quadratmeter, Hoehe in Metern, Halmbreite in Zentimetern, Halme je Bueschel.
+func gras_werte(i: int) -> Vector4:
+	if gras_form.is_empty():
+		return UEBLICHES_GRAS
+	return Vector4(gras_form[i * 4], gras_form[i * 4 + 1], gras_form[i * 4 + 2], gras_form[i * 4 + 3] if gras_form[i * 4 + 3] else int(GRAS_HALME)) / GRAS_STUFEN
+
+
+## Hoehe des Grases in Metern, 0 ohne Gras.
+func grashoehe_bei(ort: Vector2) -> float:
+	return gras_werte(_naechster_punkt(ort)).y if gras_bei(ort) else 0.0
+
+
+static func als_grasbytes(werte: Vector4) -> PackedByteArray:
+	var b := (werte * GRAS_STUFEN).round().clampf(1.0, 255.0)
+	return PackedByteArray([int(b.x), int(b.y), int(b.z), int(b.w)])
+
+
+static func _uebliche_grasform(punkte_: int) -> PackedByteArray:
+	var worte := PackedInt32Array()
+	worte.resize(punkte_)
+	worte.fill(als_grasbytes(UEBLICHES_GRAS).decode_s32(0))
+	return worte.to_byte_array()
+
+
+## Nummer eines Modells fuer gras_art, 0 fuer Halme (null). Mehr als 255 passen nicht, dann -1.
+func gras_nummer(typ: TerrainGrasTyp) -> int:
+	if typ == null:
+		return 0
+	var nr := gras_typen.find(typ)
+	if nr < 0:
+		if gras_typen.size() >= 255:
+			return -1
+		gras_typen.append(typ)
+		nr = gras_typen.size() - 1
+	return nr + 1
+
+
+## Das Modell an einem Rasterpunkt, null bei Halmen.
+func gras_typ_an(i: int) -> TerrainGrasTyp:
+	var nr := gras_art[i] if gras_art else 0
+	return gras_typen[nr - 1] if nr > 0 and nr <= gras_typen.size() else null
+
+
+func stelle_grasart_bereit() -> void:
+	if gras_art.is_empty():
+		gras_art.resize(hoehen.size())
+
+
+func stelle_grasform_bereit() -> void:
+	if gras_form.is_empty():
+		gras_form = _uebliche_grasform(hoehen.size())
+
 
 
 ## Hoehe des Wasserspiegels oder KEIN_WASSER, wenn der Boden hier trocken liegt.
@@ -303,6 +373,11 @@ func stelle_hangarten_bereit() -> void:
 		hang_art.resize(hoehen.size())
 
 
+func stelle_deckung_bereit() -> void:
+	if hang_deckung.is_empty():
+		hang_deckung.resize(hoehen.size())
+
+
 ## Gemalte Hangtextur an dieser Stelle oder -1, wenn der Standard gilt.
 func hangart_bei(ort: Vector2) -> int:
 	return hang_art[_naechster_punkt(ort)] - 1 if hang_art else -1
@@ -363,8 +438,8 @@ func ohne_gebiet(gebiet: TerrainGebiet) -> Dictionary:
 	return z
 
 
-## In welche Richtung man von einer Kante springt, die von a nach b gezogen wurde.
-static func sprungrichtung(a: Vector2, b: Vector2) -> Vector2:
+## Die Richtung quer zu einer Strecke, von a nach b gesehen nach rechts.
+static func rechts_von(a: Vector2, b: Vector2) -> Vector2:
 	var d := (b - a).normalized()
 	return Vector2(-d.y, d.x)
 
@@ -418,11 +493,15 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 	if ebenen & (Ebene.BODEN | Ebene.GRAS):
 		z.boden_a = _schneide_b(boden_a, bereich)
 		z.boden_b = _schneide_b(boden_b, bereich)
+		z.gras_form = PackedByteArray() if gras_form.is_empty() else _schneide_b(gras_form, bereich)
+		z.gras_art = PackedByteArray() if gras_art.is_empty() else _schneide_z(gras_art, bereich)
+		z.gras_typen = gras_typen.duplicate()
 		z.boden_c = PackedByteArray() if boden_c.is_empty() else _schneide_b(boden_c, bereich)
 		z.boden_d = PackedByteArray() if boden_d.is_empty() else _schneide_b(boden_d, bereich)
 		z.boden_e = PackedByteArray() if boden_e.is_empty() else _schneide_b(boden_e, bereich)
 		z.boden_f = PackedByteArray() if boden_f.is_empty() else _schneide_b(boden_f, bereich)
 		z.hang_art = PackedByteArray() if hang_art.is_empty() else _schneide_z(hang_art, bereich)
+		z.hang_deckung = PackedByteArray() if hang_deckung.is_empty() else _schneide_z(hang_deckung, bereich)
 	if ebenen & Ebene.OBJEKTE:
 		z.typen = typen.duplicate()
 		z.objekte = objekte.duplicate()
@@ -444,8 +523,6 @@ func lies(bereich: Rect2i, ebenen: int) -> Dictionary:
 			felder.append(_schneide_z(feld, bereich))
 		z.foliage_typen = foliage_typen.duplicate()
 		z.foliage = felder
-	if ebenen & Ebene.KANTEN:
-		z.kanten = kanten.duplicate()
 	if ebenen & Ebene.LINIEN:
 		z.linien = linien.duplicate()
 	if ebenen & Ebene.ZONEN:
@@ -487,12 +564,38 @@ func schreibe(z: Dictionary) -> void:
 					stelle_weitere_boeden_bereit()
 					_setze_b(boden_e, z.boden_e if z.boden_e else leer, bereich)
 					_setze_b(boden_f, z.boden_f if z.boden_f else leer, bereich)
+	if z.has("gras_form"):
+		if bereich == alles():
+			gras_form = (z.gras_form as PackedByteArray).duplicate()
+		elif z.gras_form or gras_form:
+			stelle_grasform_bereit()
+			var form: PackedByteArray = z.gras_form
+			if form.is_empty(): # Damals wuchs ueberall noch das uebliche.
+				form = _uebliche_grasform(bereich.get_area())
+			_setze_b(gras_form, form, bereich)
+	if z.has("gras_art"):
+		gras_typen = (z.gras_typen as Array[TerrainGrasTyp]).duplicate()
+		if bereich == alles():
+			gras_art = (z.gras_art as PackedByteArray).duplicate()
+		elif z.gras_art or gras_art:
+			stelle_grasart_bereit()
+			var art: PackedByteArray = z.gras_art
+			if art.is_empty():
+				art = PackedByteArray()
+				art.resize(bereich.get_area())
+			_setze_z(gras_art, art, bereich)
 	if z.has("hang_art"):
 		if bereich == alles():
 			hang_art = (z.hang_art as PackedByteArray).duplicate()
 		elif z.hang_art or hang_art:
 			stelle_hangarten_bereit()
 			_setze_z(hang_art, z.hang_art, bereich)
+	if z.has("hang_deckung"):
+		if bereich == alles():
+			hang_deckung = (z.hang_deckung as PackedByteArray).duplicate()
+		elif z.hang_deckung or hang_deckung:
+			stelle_deckung_bereit()
+			_setze_z(hang_deckung, z.hang_deckung, bereich)
 	if z.has("objekte"):
 		typen = (z.typen as Array[TerrainObjektTyp]).duplicate()
 		objekte = (z.objekte as Array[PackedFloat32Array]).duplicate()
@@ -564,8 +667,6 @@ func schreibe(z: Dictionary) -> void:
 				if foliage[k].size() != hoehen.size():
 					foliage[k].resize(hoehen.size())
 				_setze_z(foliage[k], felder[k], bereich)
-	if z.has("kanten"):
-		kanten = (z.kanten as PackedFloat32Array).duplicate()
 	if z.has("linien"):
 		linien = (z.linien as Array[TerrainLinie]).duplicate()
 	geaendert = true
@@ -685,6 +786,12 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 		d.stelle_weitere_boeden_bereit()
 	if hang_art:
 		d.stelle_hangarten_bereit()
+	if hang_deckung:
+		d.stelle_deckung_bereit()
+	if gras_form:
+		d.stelle_grasform_bereit()
+	if gras_art:
+		d.stelle_grasart_bereit()
 	var eigene_c := d.boden_c
 	var eigene_d := d.boden_d
 	for y in n_neu:
@@ -694,13 +801,19 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 			var i := y_alt * n_alt + clampi(x - versatz, 0, n_alt - 1)
 			var k := y * n_neu + x
 			h[k] = hoehen[i]
+			if gras_art:
+				d.gras_art[k] = gras_art[i]
 			if hang_art:
 				d.hang_art[k] = hang_art[i]
+			if hang_deckung:
+				d.hang_deckung[k] = hang_deckung[i]
 			var innen := y - versatz == y_alt and x - versatz >= 0 and x - versatz < n_alt
 			for c in 4:
 				a[k * 4 + c] = boden_a[i * 4 + c]
 				if c < 3 or innen:
 					b[k * 4 + c] = boden_b[i * 4 + c]
+				if gras_form:
+					d.gras_form[k * 4 + c] = gras_form[i * 4 + c]
 				if boden_c:
 					eigene_c[k * 4 + c] = boden_c[i * 4 + c]
 					eigene_d[k * 4 + c] = boden_d[i * 4 + c]
@@ -741,7 +854,8 @@ func in_groesse(neue_groesse: int) -> Dictionary:
 		neue_aufkleber.append(bleibt)
 	return {
 		bereich = d.alles(), groesse = neue_groesse, hoehen = h, boden_a = a, boden_b = b,
-		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, kanten = d._strecken_auf_karte(kanten), faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d, boden_e = d.boden_e, boden_f = d.boden_f, hang_art = d.hang_art,
+		typen = typen.duplicate(), objekte = neue_objekte, wasser = w, faelle = d._strecken_auf_karte(faelle), boden_c = eigene_c, boden_d = eigene_d, boden_e = d.boden_e, boden_f = d.boden_f, hang_art = d.hang_art, hang_deckung = d.hang_deckung, gras_form = d.gras_form,
+		gras_art = d.gras_art, gras_typen = gras_typen.duplicate(),
 		zonen = neue_zonen, zonen_typen = zonen_typen.duplicate(), angeschlossen = 0,
 		gebiete = neue_gebiete, gebiete_typen = gebiete_typen.duplicate(),
 		wasser_soll = d.wasser_soll, wasser_art = d.wasser_art, stroemung_x = d.stroemung_x, stroemung_z = d.stroemung_z,
@@ -817,6 +931,12 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 		stelle_toenung_bereit()
 	if nachbar.hang_art:
 		stelle_hangarten_bereit()
+	if nachbar.hang_deckung:
+		stelle_deckung_bereit()
+	if nachbar.gras_form:
+		stelle_grasform_bereit()
+	if nachbar.gras_art:
+		stelle_grasart_bereit()
 	for laengs in n:
 		var l := laengs - (n - 1) / 2 + (dort - 1) / 2 - laengs_versatz
 		var daneben := maxi(maxi(-l, l - dort + 1), 0) # Punkte neben dem Nachbarn laufen weich aus.
@@ -852,8 +972,20 @@ func schliesse_an(seite: Seite, nachbar: TerrainDaten, uebergang := 8.0, laengs_
 			if toenung:
 				for c in 4:
 					toenung[k + c] = roundi(lerpf(toenung[k + c], nachbar.toenung[m + c] if nachbar.toenung else 0, deckend))
+			if hang_deckung:
+				hang_deckung[i] = roundi(lerpf(hang_deckung[i], nachbar.hang_deckung[j] if nachbar.hang_deckung else 0, deckend))
+			if gras_form:
+				var form := als_grasbytes(gras_werte(i).lerp(nachbar.gras_werte(j), deckend))
+				for c in 4:
+					gras_form[k + c] = form[c]
 			if anteil > 0.5:
 				boden_b[k + 3] = nachbar.boden_b[m + 3]
+				if gras_art and nachbar.boden_b[m + 3] > 127: # Mit seiner Form, sonst stuende dort ein verzogenes Modell.
+					gras_art[i] = maxi(gras_nummer(nachbar.gras_typ_an(j)), 0)
+					if gras_form:
+						var ganz := als_grasbytes(nachbar.gras_werte(j))
+						for c in 4:
+							gras_form[k + c] = ganz[c]
 				if hang_art:
 					hang_art[i] = nachbar.hang_art[j] if nachbar.hang_art else 0
 			if wasser and anteil > 0.3:

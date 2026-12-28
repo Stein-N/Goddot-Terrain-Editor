@@ -99,8 +99,6 @@ func _forme_gelaende() -> void:
 	_strich(W.TIEFER, 18, [Vector2(70, 34), Vector2(70, 34), Vector2(72, 35)])
 	_strich(W.EBNEN, 40, [Vector2(24, -18)])
 	_ziehe(W.RAMPE, 6, PackedVector2Array([Vector2(-20, -62), Vector2(-39, -62)]))
-	for k: Array in [[Vector2(-78, 6), Vector2(-60, 8)], [Vector2(-78, 14), Vector2(-60, 16)], [Vector2(-77, 22), Vector2(-61, 24)]]:
-		_ziehe(W.KANTE, 1, PackedVector2Array(k))
 
 
 func _male_wasser() -> void:

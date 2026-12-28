@@ -14,6 +14,17 @@ var _offen := {} ## Nummern, die noch gebaut werden muessen.
 var _varianten := {} ## Typ -> Array aus { mesh, lage, hoehe }.
 var _materialien: Array[ShaderMaterial] = []
 var _belegt := {} ## Nummern mit gemaltem Bewuchs.
+var _muster: Node3D ## Nur kurz beim Start da, siehe zeige_muster().
+var _auftrag: Auftrag ## Der Block, der gerade ueber mehrere Bilder hinweg entsteht.
+
+## Ein halb fertiger Block. Bei dichtem Bewuchs dauert einer laenger, als ein Bild Zeit hat.
+class Auftrag:
+	var nr := 0
+	var block := Node3D.new()
+	var sorte := 0 ## Stelle in foliage_typen.
+	var zeile := 0 ## Rasterzeile im Block, bis zu der diese Sorte fertig ist.
+	var puffer: Array[PackedFloat32Array] = [] ## Je Pflanzenart die Lagen fuer das MultiMesh.
+	var belegt := PackedInt32Array() ## So viele Werte davon sind schon geschrieben.
 
 
 ## Nie groesser als ein Raster des Terrains, damit er mit ihm ausgeblendet werden kann.
@@ -27,6 +38,7 @@ func _je_seite() -> int:
 
 ## Verwirft alles und plant den Neuaufbau, z. B. nach Aenderungen an einem Typ.
 func baue_neu() -> void:
+	_verwirf_auftrag()
 	for nr: int in _bloecke:
 		_entferne(nr)
 	_bloecke.clear()
@@ -57,8 +69,21 @@ func aktualisiere(bereich: Rect2i, sofort := false) -> void:
 				_baue(nr)
 
 
+## Fuer Grasmodelle, die TerrainWelt selbst verteilt: Von diesem Node braucht sie nur Meshes und Materialien.
+func vergiss_modelle() -> void:
+	_varianten.clear()
+	_materialien.clear()
+
+
+func stelle_sichtweite_ein(meter: float) -> void:
+	for m in _materialien:
+		m.set_shader_parameter(&"sichtweite", meter)
+
+
 ## Baut alles auf einmal, unabhaengig von der Entfernung.
 func baue_alles() -> void:
+	if _auftrag:
+		_baue_weiter(_auftrag)
 	for nr: int in _offen.keys():
 		_baue(nr)
 
@@ -71,7 +96,20 @@ func anzahl() -> int:
 	return summe
 
 
+func _exit_tree() -> void:
+	_verwirf_auftrag()
+
+
+func _verwirf_auftrag() -> void:
+	if _auftrag:
+		_offen[_auftrag.nr] = true
+		_auftrag.block.free()
+		_auftrag = null
+
+
 func _plane(nr: int) -> void:
+	if _auftrag and _auftrag.nr == nr:
+		_verwirf_auftrag()
 	if _ist_bewachsen(nr):
 		_belegt[nr] = true
 		_offen[nr] = true
@@ -123,7 +161,7 @@ func _process(_delta: float) -> void:
 			_entferne(nr)
 			_bloecke.erase(nr)
 			_offen[nr] = true
-	if _offen.is_empty():
+	if _offen.is_empty() and _auftrag == null:
 		return
 	var nah := _offen.keys().filter(func(nr: int) -> bool: return _abstand(nr, hier) < weit)
 	nah.sort_custom(func(a: int, b: int) -> bool: return _abstand(a, hier) < _abstand(b, hier))
@@ -135,12 +173,17 @@ func _abstand(nr: int, hier: Vector3) -> float:
 	return Vector2(m.x - hier.x, m.z - hier.z).length()
 
 
+## Baut ein Bild lang an diesen Bloecken weiter, einen nach dem anderen.
 func _arbeite(nummern: Array) -> void:
 	var ende := Time.get_ticks_usec() + ZEIT_JE_BILD
-	for nr: int in nummern:
-		_baue(nr)
-		if Time.get_ticks_usec() > ende:
-			return
+	var k := 0
+	while Time.get_ticks_usec() < ende:
+		if _auftrag == null:
+			if k >= nummern.size():
+				return
+			_beginne(nummern[k])
+			k += 1
+		_baue_weiter(_auftrag, ende)
 
 
 func _entferne(nr: int) -> void:
@@ -151,86 +194,122 @@ func _entferne(nr: int) -> void:
 
 
 func _baue(nr: int) -> void:
+	_verwirf_auftrag()
+	_beginne(nr)
+	_baue_weiter(_auftrag)
+
+
+func _beginne(nr: int) -> void:
 	_offen.erase(nr)
-	_entferne(nr)
-	var block := Node3D.new()
-	_bloecke[nr] = block
-	add_child(block)
-	for k in terrain.daten.foliage_typen.size():
-		var typ := terrain.daten.foliage_typen[k]
-		if typ and not typ.ist_leer():
-			_baue_typ(block, nr, typ, terrain.daten.foliage[k], k)
+	_auftrag = Auftrag.new()
+	_auftrag.nr = nr
+
+
+## Arbeitet, bis der Block steht oder "ende" erreicht ist, eine Zeit wie von Time.get_ticks_usec().
+func _baue_weiter(a: Auftrag, ende := INF) -> void:
+	var je := roundi(_kante() / TerrainDaten.ZELLE)
+	var typen := terrain.daten.foliage_typen
+	while a.sorte < typen.size():
+		var typ := typen[a.sorte]
+		var varianten := _hole_varianten(typ) if typ and not typ.ist_leer() else []
+		if varianten:
+			if a.zeile == 0:
+				a.puffer.clear()
+				for v in int(varianten[-1].art) + 1:
+					a.puffer.append(PackedFloat32Array())
+				a.belegt.resize(a.puffer.size())
+				a.belegt.fill(0)
+			while a.zeile < je:
+				_baue_zeile(a, typ)
+				a.zeile += 1
+				if Time.get_ticks_usec() > ende:
+					return
+			_zeige_sorte(a, typ, varianten)
+		a.sorte += 1
+		a.zeile = 0
+	_auftrag = null
+	_entferne(a.nr)
+	_bloecke[a.nr] = a.block
+	add_child(a.block)
 	if terrain._sicht:
-		terrain._sicht.ergaenze(block, _mitte(nr))
+		terrain._sicht.ergaenze(a.block, _mitte(a.nr))
 
 
-func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteArray, saat: int) -> void:
-	var d := terrain.daten
-	var varianten := _hole_varianten(typ)
-	if varianten.is_empty():
-		return
+## Setzt alle Pflanzen einer Sorte in einer Rasterzeile.
+func _baue_zeile(a: Auftrag, typ: TerrainFoliageTyp) -> void:
 	const ZELLE := TerrainDaten.ZELLE
+	var d := terrain.daten
+	var feld := d.foliage[a.sorte]
 	var n := d.punkte()
 	var h := d.hoehen
 	var w := d.wasser
-	var b := d.boden_b
-	var a := d.boden_a
-	var c := d.boden_c
-	var c2 := d.boden_d
-	var c3 := d.boden_e
-	var c4 := d.boden_f
+	var boden_a := d.boden_a
+	var boden_b := d.boden_b
+	var weitere: Array[PackedByteArray] = []
+	for anteile: PackedByteArray in [d.boden_c, d.boden_d, d.boden_e, d.boden_f]:
+		if anteile:
+			weitere.append(anteile)
 	var je := roundi(_kante() / ZELLE)
-	var start := Vector2i(nr % _je_seite(), nr / _je_seite()) * je
+	var links := a.nr % _je_seite() * je
+	var z := a.nr / _je_seite() * je + a.zeile
 	var halb := d.groesse * 0.5
 	var je_zelle := typ.dichte * ZELLE * ZELLE / 255.0
 	var unter_wasser := typ.wo == TerrainFoliageTyp.Wo.UNTER_WASSER
+	var klein := typ.skala_min
+	var gross := typ.skala_max
+	var arten := a.puffer.size()
 	var zufall := RandomNumberGenerator.new()
-	var arten: int = varianten[-1].art + 1
-	var puffer: Array[PackedFloat32Array] = []
-	for v in arten:
-		puffer.append(PackedFloat32Array())
-	for z in range(start.y, start.y + je):
-		for x in range(start.x, start.x + je):
-			var i := z * n + x
-			if feld[i] == 0:
+	for x in range(links, links + je):
+		var i := z * n + x
+		if feld[i] == 0:
+			continue
+		var hier := h[i]
+		if (not w.is_empty() and w[i] > hier) != unter_wasser:
+			continue
+		var rechts := h[i + 1] - hier
+		var unten := h[i + n] - hier
+		if absf(rechts) > 0.45 or absf(unten) > 0.45:
+			continue # An Klippen waechst nichts.
+		var m := i * 4
+		if not unter_wasser:
+			if not typ.auf_sand and boden_a[m + 1] > 110:
 				continue
-			var hier := h[i]
-			if (not w.is_empty() and w[i] > hier) != unter_wasser:
-				continue
-			var rechts := h[i + 1] - hier
-			var unten := h[i + n] - hier
-			if absf(rechts) > 0.45 or absf(unten) > 0.45:
-				continue # An Klippen waechst nichts.
-			if not typ.auf_sand and not unter_wasser and a[i * 4 + 1] > 110:
-				continue
-			if not typ.auf_wegen and not unter_wasser:
-				var m := i * 4
-				var weg := a[m] + a[m + 2] + b[m] + b[m + 1] + b[m + 2] # Erde, Fels, Pflaster, Asphalt, Kies.
-				if c:
-					for q in 4:
-						weg += c[m + q] + c2[m + q]
-				if c3:
-					for q in 4:
-						weg += c3[m + q] + c4[m + q]
+			if not typ.auf_wegen:
+				var weg := boden_a[m] + boden_a[m + 2] + boden_b[m] + boden_b[m + 1] + boden_b[m + 2] # Erde, Fels, Pflaster, Asphalt, Kies.
+				for anteile in weitere:
+					weg += anteile[m] + anteile[m + 1] + anteile[m + 2] + anteile[m + 3]
 				if weg > 100:
 					continue
-			# Fester Zufall je Punkt, damit beim Malen nichts springt.
-			zufall.seed = hash(i * 31 + saat)
-			var erwartet := feld[i] * je_zelle
-			var anzahl_ := int(erwartet + zufall.randf())
-			for pflanze in anzahl_:
-				var fx := zufall.randf()
-				var fz := zufall.randf()
-				var winkel := zufall.randf() * TAU
-				var gross := zufall.randf_range(typ.skala_min, typ.skala_max)
-				var co := cos(winkel) * gross
-				var si := sin(winkel) * gross
-				puffer[zufall.randi() % arten].append_array(PackedFloat32Array([
-					co, 0.0, si, (x + fx) * ZELLE - halb,
-					0.0, gross, 0.0, hier + rechts * fx + unten * fz - 0.02,
-					-si, 0.0, co, (z + fz) * ZELLE - halb]))
+		# Fester Zufall je Punkt, damit beim Malen nichts springt.
+		zufall.seed = hash(i * 31 + a.sorte)
+		for pflanze in int(feld[i] * je_zelle + zufall.randf()):
+			var fx := zufall.randf()
+			var fz := zufall.randf()
+			var winkel := zufall.randf() * TAU
+			var skala := zufall.randf_range(klein, gross)
+			var co := cos(winkel) * skala
+			var si := sin(winkel) * skala
+			var art := zufall.randi() % arten
+			var b := a.puffer[art]
+			var k := a.belegt[art]
+			if k == b.size():
+				b.resize(maxi(k * 2, 1536)) # Was zu viel ist, faellt am Ende weg. Neues ist ueberall 0.
+			b[k] = co
+			b[k + 2] = si
+			b[k + 3] = (x + fx) * ZELLE - halb
+			b[k + 5] = skala
+			b[k + 7] = hier + rechts * fx + unten * fz - 0.02
+			b[k + 8] = -si
+			b[k + 10] = co
+			b[k + 11] = (z + fz) * ZELLE - halb
+			a.belegt[art] = k + 12
+
+
+func _zeige_sorte(a: Auftrag, typ: TerrainFoliageTyp, varianten: Array) -> void:
+	for art in a.puffer.size():
+		a.puffer[art].resize(a.belegt[art])
 	for v: Dictionary in varianten:
-		var daten_ := puffer[v.art]
+		var daten_ := a.puffer[v.art]
 		if daten_.is_empty():
 			continue
 		var mm := MultiMesh.new()
@@ -246,7 +325,32 @@ func _baue_typ(block: Node3D, nr: int, typ: TerrainFoliageTyp, feld: PackedByteA
 		# Vorher ist jede Pflanze im Shader schon weggeschrumpft, hier verschwindet nur noch Unsichtbares.
 		anzeige.visibility_range_end = typ.sichtweite + _kante() * 0.75
 		anzeige.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if typ.schatten else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		block.add_child(anzeige)
+		a.block.add_child(anzeige)
+
+
+## Stellt von jeder gemalten Sorte eine Pflanze auf, damit ihr Material schon beim Laden uebersetzt wird, siehe TerrainWelt._zeichne_vor().
+func zeige_muster(an: bool) -> void:
+	if _muster:
+		_muster.free()
+		_muster = null
+	if not an or _belegt.is_empty():
+		return
+	_muster = Node3D.new()
+	add_child(_muster)
+	for k in terrain.daten.foliage_typen.size():
+		var typ := terrain.daten.foliage_typen[k]
+		if typ == null or typ.ist_leer() or terrain.daten.foliage[k].count(0) == terrain.daten.foliage[k].size():
+			continue
+		for v: Dictionary in _hole_varianten(typ):
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.mesh = v.mesh
+			mm.instance_count = 1
+			mm.set_instance_transform(0, Transform3D.IDENTITY)
+			var anzeige := MultiMeshInstance3D.new()
+			anzeige.multimesh = mm
+			anzeige.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if typ.schatten else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_muster.add_child(anzeige)
 
 
 #region Meshes und Materialien
@@ -278,12 +382,13 @@ func _hole_varianten(typ: TerrainFoliageTyp) -> Array:
 func _neues_material(typ: TerrainFoliageTyp, hoehe: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = SHADER
+	m.render_priority = 1 # Nach den Baeumen, siehe TerrainWelt.baue_neu().
 	m.set_shader_parameter(&"farbe", typ.farbe)
 	m.set_shader_parameter(&"hoehe", hoehe)
 	m.set_shader_parameter(&"wind", typ.wind)
 	m.set_shader_parameter(&"variation", typ.farbvariation)
 	m.set_shader_parameter(&"weicht_aus", typ.weicht_aus)
-	m.set_shader_parameter(&"sichtweite", typ.sichtweite)
+	m.set_shader_parameter(&"sichtweite", terrain.gras_sichtweite if typ is TerrainGrasTyp else typ.sichtweite)
 	_materialien.append(m)
 	return m
 

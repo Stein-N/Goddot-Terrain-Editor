@@ -2,6 +2,8 @@ shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled, world_vertex_coords;
 // Dichter Bewuchs: wiegt sich ab dem Fuss aufwaerts im Wind und weicht der Spielfigur aus.
 
+#include "res://addons/terrain_editor/shader/farbraum.gdshaderinc"
+
 uniform sampler2D textur : source_color, hint_default_white, filter_linear_mipmap;
 uniform vec4 farbe : source_color = vec4(1.0);
 uniform bool mit_punktfarben = false;
@@ -39,12 +41,12 @@ void fragment() {
 	vec4 t = texture(textur, UV) * farbe;
 	if (mit_punktfarben) {
 		vec3 c = COLOR.rgb;
-		t.rgb *= punktfarben_srgb ? mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045))) : c;
+		t.rgb *= punktfarben_srgb && !OUTPUT_IS_SRGB ? mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045))) : c;
 	}
 	if (t.a < ausschnitt) {
 		discard;
 	}
-	ALBEDO = t.rgb * (1.0 + (ton - 0.5) * 2.0 * variation);
+	ALBEDO = fuers_bild(ins_lineare(t.rgb) * (1.0 + (ton - 0.5) * 2.0 * variation));
 	ROUGHNESS = 1.0;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;

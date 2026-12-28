@@ -7,5 +7,6 @@
 [resource]
 script = ExtResource("1_4e84u")
 name = "Laubbaum"
+kategorie = 4
 szenen = Array[PackedScene]([ExtResource("2_ghyvb"), ExtResource("3_6xkna")])
 abstand = 2.8

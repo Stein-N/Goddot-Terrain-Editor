@@ -195,7 +195,7 @@ func _suche_enden(striche: PackedVector2Array, radius: float) -> Array[Dictionar
 	for i in range(0, _d.faelle.size(), 4):
 		var a := Vector2(_d.faelle[i], _d.faelle[i + 1])
 		var b := Vector2(_d.faelle[i + 2], _d.faelle[i + 3])
-		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var vorn := TerrainDaten.rechts_von(a, b)
 		for seite: float in [1.0, -1.0]: # Am Fuss kommt Wasser an, oben verlaesst es das Netz.
 			for weite: float in [0.8, 1.3, 1.8, 2.3]:
 				var ort := (a + b) * 0.5 + vorn * weite * seite

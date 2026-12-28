@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_vrtmo")
 name = "Steine"
+kategorie = 7
 szenen = Array[PackedScene]([ExtResource("2_jbkya"), ExtResource("3_xxpe7")])
 sichtweite = 120.0
 skala_min = 0.6

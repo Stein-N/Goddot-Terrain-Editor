@@ -1,0 +1,10 @@
+[gd_resource type="Resource" script_class="TerrainGrasTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/gras_pampas.tscn" id="1_rn3cr"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_gras_typ.gd" id="2_jrrcd"]
+
+[resource]
+script = ExtResource("2_jrrcd")
+name = "Pampasgras"
+modelle = Array[PackedScene]([ExtResource("1_rn3cr")])
+dichte = 1.0

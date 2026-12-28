@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="TerrainGrasTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/gras_wiese_1.tscn" id="1_cpe6u"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/gras_wiese_2.tscn" id="2_qcsr4"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_gras_typ.gd" id="3_wcvat"]
+
+[resource]
+script = ExtResource("3_wcvat")
+name = "Wiesengras"
+modelle = Array[PackedScene]([ExtResource("1_cpe6u"), ExtResource("2_qcsr4")])
+dichte = 6.0
+wind = 0.5

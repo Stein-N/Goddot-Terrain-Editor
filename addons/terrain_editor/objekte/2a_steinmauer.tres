@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_arfpm")
 name = "Steinmauer"
+kategorie = 3
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_e6loh"), ExtResource("3_ikwb7")])
 laengsachse = 1

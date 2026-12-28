@@ -53,7 +53,7 @@ func _faelle(d: TerrainDaten) -> Array:
 	for i in range(0, d.faelle.size(), 4):
 		var a := Vector2(d.faelle[i], d.faelle[i + 1])
 		var b := Vector2(d.faelle[i + 2], d.faelle[i + 3])
-		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var vorn := TerrainDaten.rechts_von(a, b)
 		aus.append([(a + b) * 0.5, d.wasser_bei((a + b) * 0.5 - vorn * 1.0) - d.wasser_bei((a + b) * 0.5 + vorn * 1.0), vorn])
 	return aus
 

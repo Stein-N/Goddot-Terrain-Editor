@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_3nwdw")
 name = "Hangbusch"
+kategorie = 5
 szenen = Array[PackedScene]([ExtResource("2_2j1wt")])
 abstand = 1.5
 standort = 1

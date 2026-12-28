@@ -48,13 +48,6 @@ func _init() -> void:
 	p.beende()
 	_reihe("6_steg", [Vector2(24.5, -5.7), Vector2(34.5, -2.6)], 1.0)
 
-	# Sprungkanten auf der Wiese im Westen.
-	p = _neu(W.KANTE, 1)
-	for k: Array in [[Vector2(-19, 6), Vector2(-7, 7)], [Vector2(-17, -2), Vector2(-5, -3)]]:
-		p.beginne(d, k[0])
-		p.linie(PackedVector2Array(k))
-		p.beende()
-
 	p = _neu(W.BODEN, 13)
 	p.boden = B.PFLASTER
 	p.eckig = true

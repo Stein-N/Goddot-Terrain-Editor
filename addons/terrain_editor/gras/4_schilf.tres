@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainGrasTyp" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/gras_schilf_1.tscn" id="1_ckqna"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/modelle/gras_schilf_2.tscn" id="2_ipui8"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_gras_typ.gd" id="3_6ju4p"]
+
+[resource]
+script = ExtResource("3_6ju4p")
+name = "Schilf"
+modelle = Array[PackedScene]([ExtResource("1_ckqna"), ExtResource("2_ipui8")])
+wind = 0.35

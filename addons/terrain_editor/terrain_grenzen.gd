@@ -8,7 +8,7 @@ extends RefCounted
 const Daten := preload("terrain_daten.gd")
 const EBENEN := Daten.Ebene.HOEHE | Daten.Ebene.BODEN | Daten.Ebene.GRAS | Daten.Ebene.WASSER | Daten.Ebene.FARBE
 const BODEN_AB := 8 ## Kleinere Unterschiede sieht niemand, die gleicht allein der Randpunkt aus.
-const FELDER: Array[StringName] = [&"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"toenung"]
+const FELDER: Array[StringName] = [&"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"toenung", &"gras_form"]
 
 var karten: Array[TerrainDaten] = []
 
@@ -79,6 +79,9 @@ func offene() -> int:
 ## mehrere davon veraendert hat. So reisst ein Strich ueber die Grenze keine Luecke.
 ## Liefert je geaenderter Karte { karte, bereich, ebenen, vorher, nachher }.
 func gleiche_an(uebergang: float, fuehrt := PackedInt32Array(), davor: Array[TerrainDaten] = []) -> Array[Dictionary]:
+	if karten.any(func(d: TerrainDaten) -> bool: return not d.gras_form.is_empty()): # Sonst mischte sich "ueblich" als 0 ein.
+		for d in karten:
+			d.stelle_grasform_bereit()
 	var ziele := {}
 	for p in _punkte.size():
 		if _passt(p, karten):
@@ -122,11 +125,11 @@ func _passt(p: int, von: Array[TerrainDaten]) -> bool:
 		var dort := c.wasser[j] if c.wasser else Daten.KEIN_WASSER
 		if (hier > Daten.KEIN_WASSER) != (dort > Daten.KEIN_WASSER) or (hier > Daten.KEIN_WASSER and absf(hier + ab - dort) > 0.0005):
 			return false
-		if _wort(a.boden_a, i) != _wort(c.boden_a, j) or _wort(a.boden_b, i) != _wort(c.boden_b, j) or _wort(a.toenung, i) != _wort(c.toenung, j) \
+		if _wort(a.boden_a, i) != _wort(c.boden_a, j) or _wort(a.boden_b, i) != _wort(c.boden_b, j) or _wort(a.toenung, i) != _wort(c.toenung, j) or not a.gras_werte(i).is_equal_approx(c.gras_werte(j)) or a.gras_typ_an(i) != c.gras_typ_an(j) \
 				or _wort(a.boden_c, i) != _wort(c.boden_c, j) or _wort(a.boden_d, i) != _wort(c.boden_d, j) \
 				or _wort(a.boden_e, i) != _wort(c.boden_e, j) or _wort(a.boden_f, i) != _wort(c.boden_f, j):
 			return false
-		if (a.hang_art[i] if a.hang_art else 0) != (c.hang_art[j] if c.hang_art else 0):
+		if (a.hang_art[i] if a.hang_art else 0) != (c.hang_art[j] if c.hang_art else 0) or (a.hang_deckung[i] if a.hang_deckung else 0) != (c.hang_deckung[j] if c.hang_deckung else 0):
 			return false
 	return true
 
@@ -140,7 +143,7 @@ func _ziel(p: int, fuehrt: PackedInt32Array) -> Dictionary:
 			wer.append(b)
 	if wer.is_empty():
 		wer = PackedInt32Array(range(0, beteiligt.size(), 2))
-	var aus := { hoehe = 0.0, wasser = Daten.KEIN_WASSER, art = 0, stroemung = Vector2.ZERO, hang = 0, felder = {} }
+	var aus := { hoehe = 0.0, wasser = Daten.KEIN_WASSER, art = 0, stroemung = Vector2.ZERO, hang = 0, deckung = 0, gras = null, felder = {} }
 	var spiegel := 0.0
 	var nass := 0
 	for b in wer:
@@ -155,6 +158,8 @@ func _ziel(p: int, fuehrt: PackedInt32Array) -> Dictionary:
 			nass += 1
 		if d.hang_art and aus.hang == 0:
 			aus.hang = d.hang_art[i]
+		if d.hang_deckung:
+			aus.deckung = maxi(aus.deckung, d.hang_deckung[i])
 	if nass:
 		aus.wasser = spiegel / nass
 	for feld in FELDER:
@@ -170,6 +175,10 @@ func _ziel(p: int, fuehrt: PackedInt32Array) -> Dictionary:
 		aus.felder[feld] = bytes
 	if wer.size() > 1: # Hohes Gras gibt es ganz oder gar nicht.
 		aus.felder[&"boden_b"][3] = karten[beteiligt[wer[0]]].boden_b[beteiligt[wer[0] + 1] * 4 + 3]
+	# Ein Modell und seine Masse lassen sich nicht mitteln, hier gibt eine Karte alles vor.
+	aus.gras = karten[beteiligt[wer[0]]].gras_typ_an(beteiligt[wer[0] + 1])
+	if aus.gras or Array(wer).any(func(b: int) -> bool: return karten[beteiligt[b]].gras_typ_an(beteiligt[b + 1]) != null):
+		aus.felder[&"gras_form"] = Daten.als_grasbytes(karten[beteiligt[wer[0]]].gras_werte(beteiligt[wer[0] + 1]))
 	return aus
 
 
@@ -251,6 +260,8 @@ func _passe_an(k: int, ziele: Dictionary, tiefe: int) -> Dictionary:
 		if ziel.wasser > Daten.KEIN_WASSER: d.stelle_wasser_bereit()
 		if ziel.stroemung: d.stelle_stroemung_bereit()
 		if ziel.hang: d.stelle_hangarten_bereit()
+		if ziel.deckung: d.stelle_deckung_bereit()
+		if ziel.gras: d.stelle_grasart_bereit()
 		if ziel.felder[&"toenung"].decode_u32(0): d.stelle_toenung_bereit()
 		if ziel.felder[&"boden_c"].decode_u32(0) or ziel.felder[&"boden_d"].decode_u32(0): d.stelle_eigene_boeden_bereit()
 		if ziel.felder[&"boden_e"].decode_u32(0) or ziel.felder[&"boden_f"].decode_u32(0): d.stelle_weitere_boeden_bereit()
@@ -270,8 +281,10 @@ func _passe_an(k: int, ziele: Dictionary, tiefe: int) -> Dictionary:
 			var frei: bool = _partner[k][seite][laengs] < 0
 			var anderer_boden := _anders(felder, ziel, rand)
 			var anderer_hang: bool = d.hang_art and d.hang_art[rand] != ziel.hang
-			if absf(ab) < 0.0005 and not anderer_boden and not anderer_hang:
+			var andere_deckung: bool = d.hang_deckung and d.hang_deckung[rand] != ziel.deckung
+			if absf(ab) < 0.0005 and not anderer_boden and not anderer_hang and not andere_deckung:
 				continue
+			var mit_modell: bool = d.gras_art and (ziel.gras or d.gras_typ_an(rand))
 			for t in range(0 if frei else 1, mini(tiefe, n)):
 				var anteil := (1.0 - smoothstep(0.0, tiefe, t)) * seitlich * _vorrang(k, seite, laengs, t)
 				if anteil <= 0.0:
@@ -283,10 +296,12 @@ func _passe_an(k: int, ziele: Dictionary, tiefe: int) -> Dictionary:
 					for feld: StringName in felder:
 						var soll: PackedByteArray = ziel.felder[feld]
 						for c in 4:
-							if feld != &"boden_b" or c < 3:
+							if (feld != &"boden_b" or c < 3) and not (feld == &"gras_form" and mit_modell): # Masse von Modellen und Halmen mischen sich nicht.
 								felder[feld][i * 4 + c] = roundi(lerpf(felder[feld][i * 4 + c], soll[c], deckt))
 				if anderer_hang and anteil > 0.5:
 					d.hang_art[i] = ziel.hang
+				if andere_deckung:
+					d.hang_deckung[i] = roundi(lerpf(d.hang_deckung[i], ziel.deckung, clampf(anteil * 1.6, 0.0, 1.0)))
 	# Die Randpunkte selbst stimmen genau ueberein, auch an Ecken, an denen sich mehr als zwei Karten treffen.
 	for seite: Daten.Seite in 4:
 		for laengs: int in spalten[seite]:
@@ -300,6 +315,10 @@ func _passe_an(k: int, ziele: Dictionary, tiefe: int) -> Dictionary:
 					felder[feld][i * 4 + c] = ziel.felder[feld][c]
 			if d.hang_art:
 				d.hang_art[i] = ziel.hang
+			if d.hang_deckung:
+				d.hang_deckung[i] = ziel.deckung
+			if d.gras_art:
+				d.gras_art[i] = maxi(d.gras_nummer(ziel.gras), 0)
 	for feld: StringName in felder:
 		d.set(feld, felder[feld])
 	if d.wasser:
@@ -321,7 +340,8 @@ func _erreicht(k: int, i: int, ziel: Dictionary) -> bool:
 	var d := karten[k]
 	var spiegel := d.wasser[i] if d.wasser else Daten.KEIN_WASSER
 	if absf(d.hoehen[i] + _hoehe[k] - ziel.hoehe) > 0.0001 or (spiegel > Daten.KEIN_WASSER) != (ziel.wasser > Daten.KEIN_WASSER) \
-			or (spiegel > Daten.KEIN_WASSER and absf(spiegel + _hoehe[k] - ziel.wasser) > 0.0001) or (d.hang_art[i] if d.hang_art else 0) != ziel.hang:
+			or (spiegel > Daten.KEIN_WASSER and absf(spiegel + _hoehe[k] - ziel.wasser) > 0.0001) or (d.hang_art[i] if d.hang_art else 0) != ziel.hang \
+			or (d.hang_deckung[i] if d.hang_deckung else 0) != ziel.deckung:
 		return false
 	return FELDER.all(func(feld: StringName) -> bool: return _wort(d.get(feld), i) == ziel.felder[feld].decode_u32(0))
 

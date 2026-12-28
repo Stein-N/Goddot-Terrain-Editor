@@ -1,6 +1,6 @@
 # Goddot Terrain Editor
 
-Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Baumreihen, Blumenwiesen, hohes Gras, Sprungkanten, Städte und Routen mit eigener Musik und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
+Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Bäume, Blumenwiesen, Gras, Stege, Brücken, Städte und Routen mit eigener Musik und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
 
 ## Ausprobieren
 
@@ -34,25 +34,30 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Ebnen | Alles auf die Höhe des ersten Klicks oder auf eine feste Höhe bringen | |
 | Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
 | Rampe | Von unten nach oben ziehen | |
-| Abhang | Vorsprünge einzeichnen, Hänge ausbeulen, steiler machen, zerklüften oder ihre Textur ändern | Nische, eindrücken, weicher, Standardtextur |
-| Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies | zurück zu Wiese |
-| Straße | Weg ziehen, der Boden darunter wird geebnet | |
+| Abhang | Vorsprünge einzeichnen, Hänge ausbeulen, steiler machen oder zerklüften | Nische, eindrücken, weicher |
+| Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies, auch auf Abhängen | zurück zu Wiese, am Abhang zu Fels |
+| Hangtextur | Einen Abhang wählen und ihm als Ganzes eine Textur geben | |
+| Straße | Weg ziehen, der Boden darunter wird geebnet. **Ungenau** lässt den Rand schwanken wie bei einem ausgetretenen Weg | |
+| Mauern | Mauern und Zäune als Linie oder Kurve | |
 | See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
 | Ufer glätten | Harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer runden, zum Beispiel an einer Mündung. Geht auch mit **Strg** bei See und Meer | |
-| Reihen | Hecken, Zäune, Mauern, Bäume und Stege als Linie oder Kurve, ein Klick setzt eines. Hecken, Zäune und Mauern biegen sich mit und schließen an vorhandene Enden an | |
+| Stege | Vom Ufer aufs Wasser ziehen. Der Steg liegt knapp über dem Wasser, an Land auf dem Boden | |
+| Brücken | Von einem Ufer zum anderen ziehen. Die Brücke spannt sich zwischen beiden Enden | |
+| Bäume | Setzt einzelne Bäume genau an die Maus, mit Vorschau, Größe und Drehung | den nächsten Baum entfernen |
+| Büsche / Blumen | Ein Klick setzt eines, Ziehen eine Reihe. Hecken stehen bei den Büschen | |
 | Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie. Eigene Typen für Abhänge | gewählte entfernen |
 | Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
-| Hohes Gras | Gras, das sich im Wind wiegt und der Figur ausweicht | entfernen |
-| Sprungkante | Linie ziehen, die Pfeile zeigen die Sprungrichtung. Hinunter ja, hinauf nein | beim Ansetzen: andere Richtung |
+| Gras | Gras vom kurzen Rasen bis zur hohen Wiese, mit einstellbarer Dichte, Höhe und Halmbreite. Es wiegt sich im Wind und weicht der Figur aus | entfernen |
 | Aufkleber | Moos, Risse, Laub, Pfützen, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle kleben | entfernen |
 | Tönung | Boden heller, dunkler oder bunt färben | zurück zur normalen Farbe |
+| Objekte | Steine und alles, was sonst nirgends hineinpasst, zum Beispiel Laternen | |
 | Gebiet | Städte, Routen und Ereignisse markieren, zum Beispiel für Musik | gewähltes entfernen |
 | Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
 | Anschließen | Zwei Karten nahtlos verbinden | |
-| Linie ändern | Flüsse, Straßen und Sprungkanten nachträglich verschieben, umstellen oder löschen | |
-| Radierer | Entfernt Pflanzen, Zäune, hohes Gras und Sprungkanten, auf Wunsch auch Straßen | |
+| Linie ändern | Flüsse, Straßen, Mauern, Hecken, Stege und Brücken nachträglich verschieben, umstellen, verbinden oder löschen | |
+| Radierer | Entfernt Pflanzen, Zäune und Gras, auf Wunsch auch Straßen | |
 
 - **Strg + Mausrad** ändert die Pinselgröße, **Strg + Umschalt + Mausrad** dreht die Pinselform.
 - Unten in der 3D-Ansicht stehen Höhe und Neigung unter der Maus, beim Malen auch der Unterschied zur Stelle, an der du angesetzt hast.
@@ -63,6 +68,17 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 - **Strg + Z** macht jeden Strich rückgängig.
 - Mit **Auswählen** klickst du wieder normal in der Szene.
 - Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+
+## Pinsel oder Fläche
+
+Bei den meisten Werkzeugen steht in den Optionen **Werkzeug: Pinsel / Fläche** und darunter **Form: Rund / Eckig**.
+
+- **Pinsel** malt, solange du drückst.
+- **Fläche** ziehst du mit gedrückter Maustaste von einer Ecke zur anderen auf. Beim Loslassen ist sie auf einmal fertig. *Rund* ergibt einen Kreis oder eine Ellipse, *Eckig* ein Rechteck. **Strg** beim Ziehen macht die Seiten gleich lang, **Esc** bricht ab. Unten steht, wie groß sie gerade ist.
+- **Umschalt** beim Ansetzen kehrt das Werkzeug um wie beim Pinsel.
+- Bei *Höher* und *Tiefer* stellst du ein, um wie viel Meter sich die Fläche ändert. *Rand* bestimmt, wie breit sie außen ausläuft, 0 gibt eine harte Kante.
+
+Das geht mit Höher, Tiefer, Glätten, Ebnen, Plateau, Bemalen, Tönung, Gras, Foliage, Streuen, Radierer, See, Meer, Gebiet und Spawn-Zone. Flächen liegen immer parallel zum Kartenrand.
 
 ## Berge und Hügel stempeln
 
@@ -81,53 +97,86 @@ Bei *Höher* und *Tiefer* gibt es 16 fertige Formen: Hügel, Berge, Gipfel, Grat
 
 ## Abhänge formen und bepflanzen
 
-**Abhang** hat vier Formen und einen Pinsel für die Textur:
+**Abhang** hat vier Formen:
 
 - **Vorsprung** zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt, auch wenn die Maus beim Ziehen wandert. Mit **Umschalt** gräbst du stattdessen eine Nische hinein. Ringsum läuft sie weich in den Hang aus, *Übergang* stellt ein, wie breit. An hohen Wänden wird er von selbst bis zu doppelt so breit. *Unruhig* macht den Rand unregelmäßig wie gewachsenen Fels.
 - **Ausbeulen** schiebt den Hang nach außen, solange du drückst, mit **Umschalt** nach innen. Fuß und Oberkante bleiben gleich hoch. Ein Strich schiebt höchstens um gut die Hälfte des Pinselradius, für mehr noch einmal ansetzen.
 - **Steiler** macht aus einem sanften Hang eine Wand. Setz dafür in seiner Mitte an, der Pinsel sollte von oben bis unten reichen.
 - **Zerklüften** gibt glatten Wänden Rippen und Rinnen.
-- **Textur** malt, aus welchem Fels ein Abhang besteht, siehe unten.
 
 Auf ebenem Boden ändern die vier Formen nichts. Echte Überhänge, unter denen man hindurchgehen kann, sind mit diesem Terrain nicht möglich, siehe *Grenzen*.
 
-**Texturen für Abhänge:** Bergwand, Schichtfels, Schiefer, Moosfels, Kalkfels, Erdhang, Eiswand und Bruchstein sind dabei.
+**Texturen für Abhänge** gibst du mit **Hangtextur** unter *Boden*. Jeder Abhang besteht ganz aus einer Textur:
 
-- **Für alle Hänge:** Textur wählen und **Als Standard für alle Abhänge** anklicken. Das gilt für alle Karten mit demselben Aussehen.
-- **Nur stellenweise:** Textur wählen und malen. Mit **Umschalt** gilt dort wieder der Standard.
+1. Den Abhang im Gelände anklicken oder in der Liste wählen. Dort steht der größte zuerst, mit Himmelsrichtung und Höhe. Der gewählte ist umrandet.
+2. Die Textur anklicken. Der ganze Abhang ändert sich auf einmal. Bergwand, Schichtfels, Schiefer, Moosfels, Kalkfels, Erdhang, Eiswand und Bruchstein sind dabei.
+
+- **Was ein Abhang ist:** zusammenhängender Boden, der als Fels zu sehen ist, weil er steil ist oder du mit **Bemalen** *Fels* darauf gemalt hast. Baust du ihn später aus, bekommt der neue Teil dieselbe Textur.
+- **Feinheiten:** Mit **Bemalen** malst du Erde, Waldboden, Wiese oder jeden anderen Boden direkt auf den Fels, mit **Tönung** färbst du ihn. Eine kleinere *Stärke* deckt nur halb. **Umschalt** legt den Fels wieder frei.
+- **Für alle Abhänge:** Textur wählen und **Als Standard für alle Abhänge** anklicken. Das gilt für jeden ohne eigene Textur, auf allen Karten mit demselben Aussehen.
 - **Eigene:** **+ Eigene Textur …** macht aus einer kachelbaren Textur eine Felswand, mit Name, Kachelgröße und Relief. 24 sind möglich.
-- **Austauschen:** Auch jede mitgelieferte lässt sich unter **Textur** ersetzen. Schon Gemaltes ändert sich mit, der Papierkorb daneben holt das Original zurück.
+- **Austauschen:** Auch jede mitgelieferte lässt sich unter **Textur** ersetzen, der Papierkorb daneben holt das Original zurück.
 - **Relief:** Der Regler stellt bei jeder Textur Normal Map und Parallax ein, 0 ist glatt.
 
-Zu sehen ist sie, wo der Boden steil genug für Fels ist und wo du mit **Bemalen** *Fels* gemalt hast. Gemaltes bleibt gespeichert, auch wenn der Hang gerade flacher ist. Im Spiel liefert `terrain.fels_bei(ort)` den Namen, zum Beispiel für Schrittgeräusche. Die Bergwand ist zugleich der Boden *Fels*: Was du an einem von beiden änderst, gilt auch für den anderen.
+Hatte ein Abhang in einer älteren Karte mehrere Texturen, steht *gemischt* dabei. Er bleibt so, bis du ihm eine neue gibst. Im Spiel liefert `terrain.fels_bei(ort)` den Namen, zum Beispiel für Schrittgeräusche. Die Bergwand ist zugleich der Boden *Fels*: Was du an einem von beiden änderst, gilt auch für den anderen.
 
-**Pflanzen für Abhänge** stehen bei **Streuen** unter *Für Abhänge*: Hangkiefer, krummer Laubbaum, Hangbusch, Hangfarn, Efeu und Polsterblumen. Sie wachsen ab etwa 37° Neigung aus der Wand heraus, alle anderen Typen nur auf flacherem Boden. Wählst du beides, bepflanzt ein Strich Wand und Wiese zugleich. Formst du den Hang später um, gehen sie mit. Einzelne setzt du mit **Reihen** und einem Klick.
+**Pflanzen für Abhänge** stehen bei **Streuen** unter *Für Abhänge*: Hangkiefer, krummer Laubbaum, Hangbusch, Hangfarn, Efeu und Polsterblumen. Sie wachsen ab etwa 37° Neigung aus der Wand heraus, alle anderen Typen nur auf flacherem Boden. Wählst du beides, bepflanzt ein Strich Wand und Wiese zugleich. Formst du den Hang später um, gehen sie mit. Einzelne setzt du mit einem Klick bei **Bäume**, **Büsche** oder **Blumen**.
 
 **+ Eigener Typ für Abhänge …** nimmt deine Modelle. Wie sie ausgerichtet sein müssen, steht im [Spec-Sheet](addons/terrain_editor/MODELLE.md).
 
 ## Linien nachträglich ändern
 
-Mit **Linie ändern** zeigt die 3D-Ansicht alle Flüsse, Straßen und Sprungkanten als farbige Linien:
+Mit **Linie ändern** zeigt die 3D-Ansicht alle Flüsse, Straßen, Mauern, Zäune, Hecken, Stege und Brücken als farbige Linien:
 
-- **Anklicken** markiert eine Linie. Links stehen dann ihre Einstellungen, zum Beispiel Breite, Tiefe, Belag oder Höhe.
+- **Anklicken** markiert eine Linie. Links stehen dann ihre Einstellungen, zum Beispiel Breite, Tiefe oder Belag.
 - **Punkt ziehen** verschiebt sie. **Auf der Linie ziehen** setzt einen neuen Punkt.
 - **Punkt anklicken** zeigt drei Achsen für genaues Verschieben. **X** (rot) und **Z** (blau) schieben ihn nur in diese Richtung, **Y** (grün) hebt oder senkt ihn. Neben dem Punkt steht, wo er gerade liegt. Mit **Strg** rastet er in Schritten von 0,5 m ein.
 - **Entf** löscht den markierten Punkt, ohne markierten Punkt die ganze Linie. **Esc** hebt die Markierung auf.
+- **Mit anderem Fluss verbinden …**, **Mit anderer Mauer verbinden …** und so weiter macht aus zwei Linien derselben Art eine. Danach die zweite Linie anklicken, grün siehst du vorab, was entsteht. Verbunden werden die beiden Enden, die sich am nächsten sind, eine Lücke dazwischen wird gefüllt. Breite, Tiefe, Belag und Modell gibt die zuerst markierte vor.
+- **Kreuzungen:** Zieh einen Punkt auf eine andere Linie derselben Art, er rastet dort ein. Näheres unter [Kreuzungen und Einmündungen](#kreuzungen-und-einmündungen).
+- **Ungenau** stellt bei Straßen ein, wie stark Rand und Breite schwanken. **Anderer Rand** würfelt sie neu.
 - **An Gelände anpassen** zieht einen Fluss oder eine Straße auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast. Flüsse aus älteren Versionen bekommen so die neuen Wasserfälle.
 
-Die Höhe eines Punkts zählt ab dem Boden unter ihm, dazwischen läuft die Linie weich von einem zum nächsten. Jeder Punkt bewegt sich für sich, die anderen bleiben, wo sie sind. Straßen bekommen so einen Damm oder Einschnitt, Flüsse liegen höher oder tiefer. Bergauf fließt ein Fluss dabei nie: Von einem gehobenen Punkt läuft das Wasser nach beiden Seiten hinunter, in einen gesenkten von beiden Seiten hinein. Liegt ein Punkt in einem See oder einem anderen Fluss, gibt dessen Wasser die Höhe vor. Sprungkanten und Straßen, die den Boden nicht ebnen, haben keine Y-Achse.
+**Mauern, Zäune, Hecken, Stege und Brücken** haben zwei Dinge mehr:
 
-Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Mit *Ufer glätten* gerundete Stellen verschwinden mit dem alten Lauf, am neuen fährst du bei Bedarf noch einmal darüber. Das geht mit allen Linien, die mit dieser Version gezogen wurden, ältere kennt die Karte nur als fertigen Boden.
+- **Austauschen:** Links stehen alle Modelle derselben Kategorie. Ein Klick macht zum Beispiel aus der Steinmauer eine Stadtmauer.
+- **Punkt ist eine Ecke:** Dort knickt die Reihe scharf ab, statt rund weiterzulaufen. Verbindest du zwei Mauern im Winkel, entsteht die Ecke von selbst.
+
+Auch Reihen aus älteren Karten lassen sich so ändern, das Addon erkennt sie an ihren Teilen. Hat der Radierer eine Mauer zerteilt, wird aus jedem Rest eine eigene Linie. Eine Y-Achse haben Reihen nicht, sie folgen dem Boden, Brücken ihren beiden Enden. Zieht man ein Ende nah an eine andere Reihe desselben Modells, rastet es dort ein.
+
+Die Höhe eines Punkts zählt ab dem Boden unter ihm, dazwischen läuft die Linie weich von einem zum nächsten. Jeder Punkt bewegt sich für sich, die anderen bleiben, wo sie sind. Straßen bekommen so einen Damm oder Einschnitt, Flüsse liegen höher oder tiefer. Bergauf fließt ein Fluss dabei nie: Von einem gehobenen Punkt läuft das Wasser nach beiden Seiten hinunter, in einen gesenkten von beiden Seiten hinein. Liegt ein Punkt in einem See oder einem anderen Fluss, gibt dessen Wasser die Höhe vor. Straßen, die den Boden nicht ebnen, haben keine Y-Achse.
+
+Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Mit *Ufer glätten* gerundete Stellen verschwinden mit dem alten Lauf, am neuen fährst du bei Bedarf noch einmal darüber. Flüsse und Straßen aus sehr alten Karten kennt das Addon nur als fertigen Boden, sie lassen sich nicht mehr ändern.
+
+## Bäume setzen
+
+**Bäume** zeigt den nächsten Baum durchsichtig an der Maus. Loslassen setzt genau diesen. Mit gedrückter Maustaste lässt er sich vorher noch verschieben, **Esc** bricht ab.
+
+- **Größe** und **Drehung** stellst du links ein, schneller mit **Strg + Mausrad** und **Strg + Umschalt + Mausrad**.
+- **Jeden etwas anders** dreht jeden Baum zufällig, ändert leicht seine Größe und wechselt die Modelle. Ohne den Haken werden alle genau wie eingestellt, und du wählst das Modell selbst.
+- **Umschalt** umkreist den nächsten Baum rot, ein Klick entfernt ihn.
+- Einen ganzen Wald malst du weiter mit **Streuen**.
+
+## Gras
+
+**Gras** malt gezeichnete *Halme* oder fertige Modelle: Horstgras, Wiesengras, Weizen, Schilf, Pampasgras und Trockengras. **+ Eigenes Grasmodell …** fügt eigene hinzu. Bei Modellen stellst du **Dichte** in Büscheln je Quadratmeter, **Höhe** und **Breite** ein, jede Stelle merkt sich Modell und Werte. Auch sie wiegen sich im Wind, weichen der Spielfigur aus und zählen ab 0,5 m Höhe als hohes Gras. Darübermalen tauscht das Modell. Bis 255 verschiedene passen auf eine Karte.
+
+Die *Halme* haben vier Regler: **Dichte** sagt, wie viele Halme jedes Büschel hat, 1 bis 60. Dazu kommen **Höhe** in Metern, **Breite** der Halme in Zentimetern und **Büschel** je Quadratmeter. **Rasen**, **Wiese** und **Hoch** stellen sie passend ein. Jede Stelle der Karte merkt sich ihre Werte, kurzer Rasen und hohes Gras passen also nebeneinander. Nochmal darübermalen ändert vorhandenes.
+
+Im Spiel gilt Gras ab 0,5 m als hohes Gras. Nur dann liefert `terrain.ist_hohes_gras(ort)` wahr, und nur dann kommen die Signale `hohes_gras_betreten`, `hohes_gras_verlassen` und `hohes_gras_schritt`. Die genaue Höhe nennt `terrain.grashoehe_bei(ort)`, 0 heißt kein Gras. Gras aus älteren Karten bleibt, wie es war, 0,75 m hoch.
 
 ## Eigene Modelle
 
-Mitgeliefert sind Hecke, Zaun, Steinmauer, Ziegelmauer, Stadtmauer mit Zinnen, Bäume, Busch, Blumen, Steine und Steg. Bei **Reihen** einen Typ anklicken, darunter stehen seine Modelle:
+Mitgeliefert sind Steg, zwei Brücken, Zaun, drei Mauern, Hecke, Bäume, Büsche, Blumen, Steine und Pflanzen für Abhänge. Jedes Werkzeug zeigt seine Typen mit Vorschaubild. Nach dem Anklicken stehen darunter die Modelle:
 
 - **Auf ein Modell klicken** ersetzt es. Schon gesetzte Hecken und Bäume ändern sich mit.
 - **+ Modell hinzufügen …** mischt weitere Varianten dazu.
 - **Original wiederherstellen** holt das mitgelieferte Modell zurück.
-- **+ Neuer Typ …** legt einen eigenen Eintrag an, zum Beispiel Laterne oder Mauer.
-- **Weitere Einstellungen …** öffnet Name, Zufall und Kollision im Inspektor.
+- **Weitere Einstellungen …** öffnet Name, Kategorie, Zufall und Kollision im Inspektor.
+
+**Eigene Stege, Brücken, Mauern, Bäume, Büsche, Pflanzen und Objekte** legst du bei ihrem Werkzeug an, zum Beispiel mit **+ Eigene Brücke …**. Erst wählst du die Modelle, dann ein **Vorschaubild**. Es gehört zu jedem Typ dazu, das Format ist egal. Liegt neben `meine_bruecke.glb` ein Bild `meine_bruecke.png`, wird es von selbst genommen. Die Einstellungen, die eine Brücke oder Mauer braucht, setzt das Addon gleich mit.
+
+Eigene Typen aus älteren Versionen bleiben erhalten: Ketten stehen bei den Mauern, schwimmende bei den Stegen, alles andere bei *Objekte*. Unter *Kategorie* im Inspektor ziehst du sie um, unter **Vorschau** bekommen sie ihr Bild.
 
 ## Gebäude
 
@@ -137,6 +186,36 @@ Gebäude setzt du als normale Szenen in Godot, so behalten sie Türen, Skripte u
 - Gras, Blumen, Bäume und Büsche auf dem Platz verschwinden. Hecken, Zäune und Mauern bleiben stehen.
 - Als Höhe zählt der Ursprung des Gebäudes, wenn er nahe der Unterkante liegt, sonst die Unterkante. Ein Fundament darf also in den Boden reichen.
 - Mehrere markierte Gebäude gehen auf einmal. **Strg + Z** nimmt alles zurück.
+
+## Kreuzungen und Einmündungen
+
+Beginnt oder endet eine Linie auf einer anderen derselben Art, hängen beide dort zusammen. Ein grüner Kreis zeigt vorher, wo sie einrastet. Das geht an den Enden der anderen und überall dazwischen, beim Ziehen und mit **Linie ändern**, und von einem Punkt können beliebig viele abgehen.
+
+- **Verschieben:** Ziehst du an der Kreuzung, gehen alle Linien daran mit. Ihre übrigen Punkte bleiben. Ein Strg + Z nimmt alles zurück.
+- **Lösen:** Den Punkt anklicken und **Von der Kreuzung lösen**, danach lässt sich diese Linie allein wegziehen.
+- **Straßen** bekommen runde Ecken. Die zuerst gebaute behält Belag und Höhe, die andere läuft auf sie zu.
+- **Mauern, Zäune, Hecken, Stege und Brücken** treffen sich genau im Punkt. Verbinden lassen sich Reihen derselben Art, zum Beispiel Zaun und Ziegelmauer.
+- **Flüsse** vereinen oder teilen sich. Sie setzen nur mit ihren Enden an, den Wasserstand gibt der Fluss vor, auf den du sie ziehst.
+
+Kreuzungen gelten auf einer Karte, nicht über ihren Rand hinweg.
+
+## Straßen und Mauern an Objekte anschließen
+
+Der Node **TerrainVerbinder** ist ein Anschluss für Linien, zum Beispiel vor einer Haustür oder an einem Stadttor:
+
+1. Dem Haus einen **TerrainVerbinder** als Kind geben, am besten gleich in seiner Szene. Dann bringt jedes Haus dieser Art seine Anschlüsse mit.
+2. Ihn dorthin schieben, wo die Linie ansetzen soll. Der gelbe Pfeil (-Z) zeigt, wohin sie weggeht.
+3. Unter **Verbindet** anhaken, was andocken darf: Straße, Mauer und Zaun, Hecke, Steg, Brücke oder sonstige Reihen. **Reichweite** sagt, wie nah das Ende einer Linie kommen muss.
+
+Beginnt oder endet eine passende Linie in seiner Nähe, wird der Pfeil grün, und sie rastet genau dort ein. Das gilt beim Ziehen und mit **Linie ändern**. Frei gezogene Linien laufen in Pfeilrichtung los, mit Strg gezogene bleiben gerade. Straßen, die den Boden ebnen, kommen auf der Höhe des Verbinders an, bis zu 4 m über oder unter dem Boden.
+
+Verschiebst oder drehst du das Haus, ziehen die Linien nach dem Loslassen nach, das andere Ende bleibt, wo es ist. Ein Strg + Z nimmt beides zurück. Umbenennen stört nicht. Zum Lösen den Punkt mit **Linie ändern** wegziehen. Löschst du das Haus, bleiben die Linien liegen.
+
+Das geschieht nur im Editor. Im Spiel sind Straßen und Mauern feste Teile der Karte. Auf dem Tablet sind deine Objekte nicht zu sehen, dort rastet nichts ein. Bestehende Verbindungen bleiben erhalten, solange du das Ende nicht verschiebst.
+
+## Eigene Assets automatisch übernehmen
+
+Modelle und Bilder in `res://assets/terrain_editor` legen, dann oben in der Leiste auf **… neue Dateien eintragen** klicken. Das Addon schreibt für jedes Asset einen Eintrag in `terrain_assets.cfg` und legt daraus Mauern, Bäume, Böden, Foliage oder Aufkleber an. In der cfg änderst du Art, Name und Einstellungen. Ersetzt du ein Modell, erscheint das neue auch auf fertigen Karten. Alle Arten und Werte stehen in [MODELLE.md](addons/terrain_editor/MODELLE.md#viele-assets-auf-einmal-terrain_assetscfg).
 
 ## Eigene Straßen, Wege und Böden
 
@@ -154,11 +233,13 @@ Was Modelle und Texturen erfüllen müssen, steht im **[Spec-Sheet](addons/terra
 
 ## Foliage: Blumenwiesen und dichter Bewuchs
 
-Einen oder mehrere Typen anklicken und malen, gewählte werden gemischt. **Dichte** stellt den Pinsel ein, **Je m²** den Typ. Straßen, Sand, Klippen und Wasser bleiben von selbst frei. Malst du später eine Straße durch die Wiese, weicht der Bewuchs, ohne sie kommt er wieder.
+Einen oder mehrere Typen anklicken und malen, gewählte werden gemischt. **Dichte** stellt den Pinsel ein, **Je m²** den Typ. Bis 100 Pflanzen je Quadratmeter gehen am Regler, eintippen lässt sich auch mehr. Straßen, Sand, Klippen und Wasser bleiben von selbst frei. Malst du später eine Straße durch die Wiese, weicht der Bewuchs, ohne sie kommt er wieder.
 
 - **+ Bild …** macht aus einem Bild mit durchsichtigem Hintergrund eine Pflanze, **+ Modell …** nimmt kleine 3D-Modelle. Mehrere auf einmal werden gemischt.
 - Darunter ersetzt, ergänzt oder entfernt man Bilder und Modelle eines Typs. Schon Gemaltes ändert sich mit.
 - **Weitere Einstellungen …** öffnet Größe, Farbe, Wind, Sichtweite, Schatten und Standort. Mit *Wo: Unter Wasser* wächst ein Typ nur am Grund.
+
+**Sehr dichter Bewuchs** kostet Grafikleistung. Je Pflanze zählt die Sichtweite im Quadrat: Halb so weit braucht nur ein Viertel der Pflanzen. Für Handys lieber dicht und nah als dicht und weit. Die Leiste warnt ab 100.000 Pflanzen in Sichtweite.
 
 Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts auf und zählt nicht als hohes Gras. Für Dinge mit Kollision ist **Streuen** da.
 
@@ -173,7 +254,7 @@ Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts au
 
 **Tönung** färbt nur den Boden, sein Muster bleibt sichtbar. Sechs Töne sind vorbereitet, jede andere Farbe geht auch. Unter **Form** gibt ein eigenes Bild die Pinselform vor: Helle Stellen färben, dunkle nicht. Gespeichert wird ein Farbwert alle 50 cm, für feine Zeichnungen sind Aufkleber da. Gras und Blumen färbt die Tönung nicht mit.
 
-**Nur bestimmte Neigung** bei *Bemalen* und *Tönung* malt nur dort, wo der Boden so steil ist wie eingestellt, zum Beispiel Schnee auf flachen Stellen oder Erde an Hängen. Im Pinselkreis leuchtet, was getroffen wird. Ab 45° zeigt der Boden von selbst Fels, dort wirkt nur noch die *Tönung*.
+**Nur bestimmte Neigung** bei *Bemalen* und *Tönung* malt nur dort, wo der Boden so steil ist wie eingestellt, zum Beispiel Schnee auf flachen Stellen oder Erde an Hängen. Im Pinselkreis leuchtet, was getroffen wird.
 
 Eigene Aufkleber liegen in `res://terrain_objekte/aufkleber/`.
 
@@ -197,14 +278,15 @@ Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terr
 
 Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, zum Steilen hin wird er zur Stromschnelle. Ab etwa 27° und 0,7 m Höhe stürzt er als Wasserfall. An langen Berghängen gräbt er sich ein und fällt in mehreren Stufen mit Becken dazwischen: je steiler, desto weniger und höher. Dort ist das Ufer aus Fels statt aus Sand. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. An Kante, Seiten und Fuß liegen von selbst **Felsen**, die Lücken zur Klippe verdecken. Jeder Wasserfall würfelt sie selbst, nach dem Laden liegen sie wieder genauso. Im Inspektor unter **Wasserfall** lassen sie sich abschalten, vergrößern oder mit *Felsen Zufall* neu würfeln. Unter *Eigene Felsen* kannst du deine eigenen Modelle eintragen. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß breiter Flüsse spült der Fall das Bett tiefer aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
-Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang bei **Reihen** den *Steg / Brücke* wählen und über das Wasser ziehen. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
+Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang **Brücken** wählen und von Ufer zu Ufer ziehen. Sie läuft gerade von einem Ende zum anderen, *Wölbung* hebt die Mitte an. Hebst du ein Ufer später an, geht sie mit. Ein **Steg** folgt dagegen dem Wasser und dem Boden. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
 
 ## Strömung, Auftrieb und Wellen
 
 - **Strömung:** Ein Fluss merkt sich beim Ziehen, wohin er fließt. Der Regler **Strömung** stellt das Tempo ein, an Hängen und vor Wasserfällen fließt er von selbst schneller, in Seen läuft die Strömung aus. Auf ebenem Boden zählt die Richtung, in der du ziehst. Verbundene Flüsse stimmen sich beim Ziehen ab: Das Wasser läuft von Wasserfällen und Flussanfängen zum nächsten Wasserfall, See oder Flussende, auch wenn du einen Arm rückwärts ziehst. Flüsse aus älteren Karten einmal nachziehen, dann strömen sie auch.
 - **Spielfigur:** Steht sie tiefer als bis zu den Knien im Wasser, nimmt der Fluss sie mit. Das klappt mit jedem `CharacterBody3D` und lässt sich im Inspektor unter **Wasser** mit *Strömung schiebt* abschalten. Ins tiefe Wasser kommt sie nur mit `terrain.wasser_sperrt = false`. Wie eine Figur schwimmt, zeigt `beispiel/spieler.gd`.
 - **Treibende Dinge:** Einem `RigidBody3D` einen **TerrainSchwimmer** als Kind geben. Dann schwimmt es, treibt mit und stürzt Wasserfälle hinab. *Eintauchen* bestimmt, wie tief es im Wasser liegt. Beispiel: `beispiel/treibgut.gd`.
-- **Wellen:** Spielfigur, Monster und treibende Dinge ziehen Ringe und Kielwasser. Eigene Wellen, etwa für einen Angelhaken: `terrain.mache_welle(ort, 0.8)`.
+- **Meer:** Wellen heben sich, laufen auf den Strand zu, brechen kurz davor und ziehen sich wieder zurück. Der Sand bleibt nass und trocknet, bis die nächste kommt. Treibende Dinge gehen mit. Im Inspektor unter **Meer** stehen **Wellenhoehe** (0 lässt es still liegen), **Wellenabstand** und **Tempo**. Karten, die aneinandergrenzen, brauchen dieselben Werte.
+- **Ringe:** Spielfigur, Monster und treibende Dinge ziehen Ringe und Kielwasser. Eigene Wellen, etwa für einen Angelhaken: `terrain.mache_welle(ort, 0.8)`.
 
 ```gdscript
 # Eigene Monster oder Boote mitnehmen lassen
@@ -212,6 +294,8 @@ func _physics_process(delta: float) -> void:
 	move_and_collide(terrain.stroemung_bei(global_position) * delta)
 	terrain.mache_spur(self) # Wellen, bei Monstern aus Spawn-Zonen nicht noetig.
 ```
+
+Je flacher der Strand, desto weiter läuft das Wasser hinauf, höchstens 6 m. An Steilküsten hebt und senkt es sich nur an der Wand, zu Flussmündungen hin laufen die Wellen aus. Seen und Flüsse bleiben ruhig. `wasserhoehe_bei(ort)` geht mit den Wellen mit, `wasserhoehe_bei(ort, false)` und `wassertiefe_bei(ort)` bleiben beim ruhigen Spiegel. Ebenso zählen `ist_wasser()`, die Laufsperre am Ufer und die Signale nur das gemalte Meer, nicht die Welle auf dem Strand. Den nassen Sand zeichnet nur der volle Boden-Shader mit Forward+ oder Mobile, nicht der schnelle für Handys und nicht der Tablet-Editor.
 
 Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und läuft nicht aus. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
 
@@ -305,12 +389,6 @@ Das ändert nur den Rand der gerade gewählten Karte. Für alle zusammenhängend
 
 Bäume, Hecken, Gebiete und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
 
-## Sprungkanten
-
-Eine Kante hebt den Boden sanft an und bricht an der Linie ab. An beiden Enden läuft sie aus, dort kommt man wieder hinauf. Will man das nicht, stellt man Hecken oder Bäume daneben. Mit **Linie ändern** verschwindet eine Kante samt Hügel. Der Radierer entfernt nur Fels und Sperre.
-
-Das Signal `sprungkante(richtung)` meldet, dass die Figur an der Kante ist. `beispiel/spieler.gd` zeigt mit `huepfe()`, wie sie dann hinunterhüpft.
-
 ## LOD: weniger Details in der Ferne
 
 Bäume, Büsche, Hecken, Zäune, Mauern, Stege, Blumen, Steine und die Felsen am Wasserfall werden mit der Entfernung stufenweise einfacher, auch in gebogenen Reihen. Die Stufen gehen weich ineinander über, statt umzuspringen.
@@ -326,7 +404,7 @@ Der Boden hat eine gröbere Stufe ab 70 m, ab 42 m verformt er sich stufenlos do
 
 Das Gelände besteht aus Rastern von 32 × 32 m. Mit **Raster** ganz unten in der Werkzeugleiste stellst du 8, 16 oder 32 m ein, im Inspektor heißt es *Raster Groesse*. Kleinere Raster lassen sich genauer ausblenden, brauchen aber mehr Zeichenaufrufe. Die gemalte Karte bleibt dabei unverändert.
 
-Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes Raster aus, das die Spielkamera nicht sieht, samt Gras, Bäumen, Wasser, Aufklebern, Sprungkanten und Wasserfällen. Kollision, Ton und Monster laufen dort weiter.
+Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes Raster aus, das die Spielkamera nicht sieht, samt Gras, Bäumen, Wasser, Aufklebern und Wasserfällen. Kollision, Ton und Monster laufen dort weiter.
 
 - **Sicht Rand** lässt rund um das Blickfeld etwas stehen, damit Schatten von Bäumen und Hügeln daneben nicht verschwinden.
 - **Sicht Kamera** legt fest, welche Kamera entscheidet. Leer gilt die gerade aktive.
@@ -336,6 +414,30 @@ Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes R
 Ist nur eine Kamera im Spiel, bringt das kaum Tempo: Godot zeichnet Raster außerhalb des Bildes ohnehin nicht. Es lohnt sich, wenn eine weitere Kamera dasselbe Gelände zeigt und dort nur der Ausschnitt der Spielfigur zu sehen sein soll.
 
 In den Beispielszenen ist es an. **K** wechselt zur Übersichtskamera (`beispiel/uebersicht.gd`), die von oben zeigt, was gerade gezeichnet wird, **N** schaltet das Ausblenden aus und an. Im Code: `terrain.nur_sichtbares = true`, `terrain.sichtbare_raster()` liefert die Zahl der eingeblendeten und aller Raster.
+
+## Spiele für Handys
+
+Auf Android und iOS zeichnet das Addon den Boden von selbst mit einem schnelleren Shader. Er mischt höchstens zwei Böden je Bildpunkt, lässt Parallax weg und zeigt das Relief nur bei Pflaster, Kies, Fels und Ähnlichem in der Nähe. Mit **Shader** ganz unten in der Werkzeugleiste legst du ihn für alle Karten der Szene fest: *Automatisch*, *Voll* oder *Schnell (Handy)*. Das gilt im Editor und im Spiel, du siehst also schon beim Malen, wie es auf dem Handy aussieht. Für eine einzelne Karte steht dasselbe im Inspektor unter **Leistung** als *Boden Shader*, im Code: `terrain.boden_shader = 2`. In den Beispielszenen schaltet **H** um. *Voll* gilt auch auf dem Handy und ist dort viel zu langsam, zum Exportieren also *Automatisch* oder *Schnell* wählen.
+
+Im Spiel spart die schnelle Fassung noch an weiteren Stellen, ohne dass man es sieht:
+
+- Aufkleber auf dem Boden werden zu dünnen Flächen, die dem Gelände folgen. Echte Decals bremsen Handys stark, und mehr als acht je Raster zeigen sie gar nicht. Aufkleber an Mauern und Modellen bleiben Decals, davon also sparsam setzen.
+- Das Licht des Himmels rechnet der Boden nur einmal aus. Ändert sich der Himmel, etwa im Lauf eines Tages, rechnet er so lange wieder genau. Abschalten lässt sich das unter **Leistung** mit *Himmelslicht Fest*.
+- Das gröbere Bodengitter beginnt schon bei 35 statt 70 m.
+
+Ältere Handys ohne brauchbares Vulkan, etwa ein Galaxy S8, zeichnet Godot von selbst mit OpenGL (*Compatibility*). Eine Sonne mit Schatten ist dort viel heller als sonst. In den Beispielszenen gleicht das `beispiel/sonne.gd` an der Sonne aus und stellt auf Handys außerdem die Schatten sparsamer ein. Für dein Spiel kannst du das Skript an deine Sonne hängen, bei anderem Licht passt du die Werte oben im Skript an.
+
+Diese Projekteinstellungen helfen am meisten, das Beispielprojekt nutzt sie schon:
+
+- `rendering/scaling_3d/scale.mobile` auf 0.65: Das 3D-Bild wird kleiner gerechnet, Texte und Knöpfe bleiben scharf.
+- `rendering/anti_aliasing/quality/msaa_3d.mobile` auf 0: keine Kantenglättung.
+- `display/window/frame_pacing/android/enable_frame_pacing` aus: Sonst hielt Godot das Testgerät auf 20 Bildern je Sekunde fest, auch wenn es mehr schaffte.
+- `rendering/rendering_device/pipeline_cache/save_chunk_size_mb` auf 0.001: Godot hebt sonst auf Android die übersetzten Shader nicht auf, und das Spiel hakt nach jedem Start wieder an denselben Stellen.
+
+Und das bremst eigene Szenen am häufigsten:
+
+- Schatten der Sonne: Mit zwei Stufen (*Directional Shadow Mode: PSSM 2 Splits*) und 50 m Reichweite kosten sie deutlich weniger als mit vier Stufen und 90 m. Jede Stufe zeichnet die Umgebung noch einmal.
+- Godots Standardformen: Eine `SphereMesh` hat ab Werk über 4000 Dreiecke. Für kleine Figuren reichen *Radial Segments* 24 und *Rings* 12, für Augen die Hälfte.
 
 ## Verdecktes hinter Hügeln weglassen
 
@@ -369,7 +471,7 @@ func _versteckt(ort: Vector3) -> bool:
 	return terrain.ist_hohes_gras(ort) # Zum Anschleichen
 ```
 
-Außerdem: `hoehe_bei(ort)`, `fels_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `gebiet_bei(ort)`, `gebiete_bei(ort)`, `gebiete_hier()`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `gebiet_betreten`, `gebiet_verlassen`, `gebiet_ereignis`, `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten`, `wasser_verlassen` und `sprungkante`.
+Außerdem: `hoehe_bei(ort)`, `fels_bei(ort)`, `ist_hohes_gras(ort)`, `grashoehe_bei(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `meereswelle_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `gebiet_bei(ort)`, `gebiete_bei(ort)`, `gebiete_hier()`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `gebiet_betreten`, `gebiet_verlassen`, `gebiet_ereignis`, `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten` und `wasser_verlassen`.
 
 ## Grenzen
 
@@ -383,7 +485,7 @@ Außerdem: `hoehe_bei(ort)`, `fels_bei(ort)`, `ist_hohes_gras(ort)`, `ist_wasser
 
 ```
 godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   # Prüfungen
-godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Sprungkanten
+godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Stege
 godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
@@ -391,19 +493,29 @@ godot --headless --path . --script res://tests/test_bauplatz.gd                 
 godot --headless --path . --script res://tests/test_hang.gd                      # Abhang-Pinsel
 godot --headless --path . --script res://tests/test_formen.gd                    # Pinselformen, Stempel, Neigungsfilter
 godot --headless --path . --script res://tests/test_bergfluss.gd                 # Flüsse und Wasserfälle an gestempelten Bergen
-godot --headless --path . --script res://tests/test_hangtexturen.gd              # Texturen für Abhänge
+godot --headless --path . --script res://tests/test_hangtexturen.gd              # Abhänge finden, umtexturieren, bemalen
+godot --headless --path . --script res://tests/test_flaechen.gd                  # Flächenwerkzeug
+godot --headless --fixed-fps 60 --path . --script res://tests/test_typen.gd      # Kategorien, Vorschaubilder, Brücken
+godot --headless --path . --script res://tests/test_verbinden.gd                 # Zwei Linien verbinden
+godot --headless --path . --script res://tests/test_reihen.gd                    # Mauern und Brücken als Linien, Bäume, Gras
+godot --headless --path . --script res://tests/test_verbinder.gd                 # Linien an Objekten, ungenaue Straßen
+godot --headless --path . --script res://tests/test_import.gd                   # Eigene Assets über terrain_assets.cfg
+godot --headless --path . --script res://tests/test_grasmodelle.gd              # Fertige Modelle für den Gras-Pinsel
+godot --headless --path . --script res://tests/test_kreuzungen.gd                # Kreuzungen von Straßen, Mauern und Flüssen
 godot --headless --path . --script res://tests/test_viele_texturen.gd            # Ersetzte Hangtexturen, eigene Straßen und Böden ab dem neunten
 godot --headless --path . --script res://tests/test_hangpflanzen.gd              # Bäume und Pflanzen an Abhängen
 godot --headless --fixed-fps 60 --path . --script res://tests/test_gebiete.gd    # Städte, Routen, Ereignisse, Musik
 godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
 godot --headless --path . --script res://tests/test_ufer.gd                      # Ufer glätten
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
+godot --headless --fixed-fps 60 --path . --script res://tests/test_meer.gd      # Meereswellen, Strand, Schwimmer
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
 godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
 godot --headless --fixed-fps 60 --path . --script res://tests/test_tablet.gd    # Austausch mit dem Tablet: Paket, QR-Code, Server
 godot --headless --path . --script res://tools/web_bauen.gd        # release/godot_terrain_editor_web.zip erzeugen, die Seite für das Tablet
 godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
-godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen, mit "-- hang" nur die für Abhänge
+godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen, mit "-- hang" nur die für Abhänge, mit "-- bruecken" nur die Brücken
+godot --path . --script res://tools/vorschau_bauen.gd              # Vorschaubilder der Typen zeichnen, ohne --headless
 godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
 godot --headless --path . --script res://tools/haenge_bauen.gd     # Bergwand und andere Hangtexturen, nach boeden_bauen.gd starten
 godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen

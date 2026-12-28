@@ -12,6 +12,82 @@ Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funkti
 | **Ausrichtung** | längere Seite auf X oder Z | egal | Laufrichtung auf X oder Z | ohne Laufrichtung |
 | **Dreiecke** | bis 5.000 je Teil | bis 10.000 | bis 1.000 | – |
 | **Kollision** | optional, sonst automatisch | optional, sonst automatisch | **Muss** | – |
+| **Vorschaubild** | **Muss** | **Muss** | **Muss** | – |
+
+## Eigene Typen einbauen
+
+Ein Typ besteht aus einem oder mehreren Modellen und einem Vorschaubild. So kommt er in die Leiste:
+
+1. Modell und Bild in einen Ordner deines Projekts legen, zum Beispiel `meine_bruecke.glb` und `meine_bruecke.png`.
+2. Das passende Werkzeug wählen und auf **+ Eigene Brücke …**, **+ Eigener Steg …**, **+ Eigene Mauer …** und so weiter klicken.
+3. Das Modell wählen. Heißt das Bild genauso, ist der Typ fertig. Sonst fragt ein zweiter Dialog danach, ohne Bild wird nichts angelegt.
+
+Gespeichert wird er als `res://terrain_objekte/<Modellname>.tres`. Diesen Ordner lässt ein Update des Addons in Ruhe. Was ein Typ je Werkzeug braucht, stellt das Addon beim Anlegen ein:
+
+| Werkzeug | *Kategorie* | Voreinstellung | Modell |
+| --- | --- | --- | --- |
+| Stege | *Steg* | Kette, *Schwimmt* | 1 m lang, mit eigener Kollision |
+| Brücken | *Bruecke* | Kette, *Schwimmt*, *Spannt* | 1 m lang, mit eigener Kollision |
+| Mauern | *Mauer* | Kette, *Senkrecht* | 1 bis 2 m lang, reicht etwas in den Boden |
+| Bäume | *Baum* | Einzeln, Kollision am Stamm | Ursprung in der Stammmitte |
+| Büsche | *Busch* | Einzeln, lange Modelle werden zur Hecke | rundum ansehnlich |
+| Blumen | *Pflanze* | Einzeln, ohne Kollision, 60 m Sichtweite | bis 300 Dreiecke |
+| Objekte | *Sonstiges* | Einzeln, lange Modelle werden zur Kette | beliebig |
+
+Von Hand geht es auch: im Dateisystem eine neue Ressource **TerrainObjektTyp** in `res://terrain_objekte/` anlegen und *Kategorie*, *Szenen* und die Spalte *Voreinstellung* selbst eintragen. Mehrere Modelle in *Szenen* werden gemischt.
+
+## Viele Assets auf einmal: terrain_assets.cfg
+
+Dateien in `res://assets/terrain_editor` macht das Addon selbst zu Typen. Welche Datei was wird, steht dort in `terrain_assets.cfg`:
+
+1. Modelle und Bilder in den Ordner legen, gern in Unterordner wie `burg/` oder `baeume/`.
+2. Oben in der Leiste erscheint **3 neue Dateien eintragen**. Ein Klick schreibt passende Einträge in die cfg, die Typen sind danach sofort da.
+3. Die Art rät das Addon aus Ordner und Dateiname. Stimmt sie nicht, in der cfg ändern. Das wirkt nach dem Speichern von selbst.
+
+**Eigene Assets …** ganz unten in der Leiste öffnet die cfg und legt sie beim ersten Mal mit einer kurzen Anleitung an.
+
+```ini
+[mauer/burgmauer]
+name = "Burgmauer"
+modelle = ["burg/mauer_a.glb", "burg/mauer_b.glb"]
+vorschau = "burg/mauer.png"
+
+[baum/eiche]
+modelle = ["baeume/eiche_*.glb"]
+groesse = [0.9, 1.3]
+
+[boden/waldweg]
+textur = "boden/waldweg.png"
+kachel = 2.0
+
+[ignorieren]
+dateien = ["quellen/*"]
+```
+
+- **`[art/kennung]`:** Die Karten merken sich nur die Kennung. Dateien darfst du umbenennen und verschieben, solange in der cfg der neue Pfad steht. Eine geänderte Kennung ist ein neuer Typ. Erlaubt sind Kleinbuchstaben, Ziffern, `-` und `_`.
+- **Pfade** zählen ab dem Ordner der cfg, `res://…` geht auch. `*` steht für beliebige Zeichen im Dateinamen, neue passende Dateien kommen von selbst dazu.
+- **Die cfg hat Vorrang.** Was dort steht, lässt sich in der Leiste nicht dauerhaft ändern. Alles andere bekommt eine Voreinstellung und bleibt so, wie du es in der Leiste einstellst.
+- **Bei einem Fehler** nennt die Leiste Eintrag und Zeile. Der bisherige Typ bleibt, die anderen Einträge gelten weiter.
+- **Gelöschter Eintrag:** Der Typ verschwindet aus der Auswahl, Karten behalten ihn. Seine Datei `res://terrain_objekte/asset_<kennung>.tres` kannst du löschen, wenn ihn keine Karte mehr braucht. Böden und Hangtexturen bleiben, bis du sie in der Leiste entfernst.
+
+| Art | Dateien | Weitere Werte |
+| --- | --- | --- |
+| `steg`, `bruecke`, `mauer`, `baum`, `busch`, `pflanze`, `objekt` | `modelle`, `vorschau` | `name`, `groesse` [von, bis], `abstand`, `drehen`, `versatz`, `reihe`, `laengsachse` (automatisch, x, z), `senkrecht`, `standort` (boden, hang_aufrecht, hang_anliegend), `schwimmt`, `spannt`, `woelbung`, `sichtweite`, `kollision` |
+| `gras` | `modelle`, `bilder`, `vorschau` | `name`, `dichte`, `hoehe` (nur Bilder), `farbe`, `farbvariation`, `wind`, `weicht_aus` |
+| `foliage` | `modelle`, `bilder` | `name`, `dichte`, `hoehe`, `groesse` [von, bis], `farbe`, `farbvariation`, `wind`, `weicht_aus`, `sichtweite`, `schatten`, `waechst` (land, unter_wasser), `auf_wegen`, `auf_sand` |
+| `boden`, `hang` | `textur`, `normalbild`, `hoehenbild` | `name`, `kachel`, `relief`, `farbe`, `ausgefranst`, `randstein` |
+| `aufkleber` | `bilder`, `normalbilder` | `name`, `groesse`, `schwankt`, `deckkraft`, `farbe`, `drehen`, `folgt_strich`, `abstand`, `nass`, `sichtweite` |
+
+Texte und Farben (`"#8fae5a"`) stehen in Anführungszeichen, Schalter sind `true` oder `false`. Böden und Hangtexturen kommen in das gemeinsame Aussehen `res://terrain_objekte/aussehen.tres`. Karten mit einem anderen Aussehen sehen sie nicht. Vorschaubilder neben dem Modell sowie Normal- und Höhenkarten neben der Textur findet das Addon auch ohne Eintrag.
+
+## Vorschaubild
+
+- **Muss:** Jeder Typ bringt ein Bild für die Auswahl mit.
+- **Format:** jedes, das Godot lesen kann, also PNG, WebP, JPG, SVG, BMP, TGA, EXR, HDR, DDS oder KTX.
+- **Wo:** beim Anlegen wählen, später unter **Vorschau** in der Leiste ändern. Ohne Eintrag zählt ein Bild, das so heißt wie die `.tres`-Datei des Typs oder wie sein erstes Modell und im selben Ordner liegt.
+- **Empfohlen:** quadratisch, 128 × 128 Pixel, durchsichtiger Hintergrund, das Modell schräg von vorn und fast bis zum Rand. Andere Größen und Seitenverhältnisse werden eingepasst, nicht verzerrt.
+- **Fehlt es,** steht in der Auswahl ein Fragezeichen. Der Typ lässt sich trotzdem benutzen.
+- Ins fertige Spiel muss das Bild nicht mit, es dient nur der Auswahl.
 
 ## Für alle Modelle
 
@@ -56,9 +132,11 @@ Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht 
 - **Größe** schwankt ab Werk zwischen 90 und 115 %, einstellbar je Typ.
 - **Wurzeln 0,1 bis 0,3 m tief** unter den Ursprung ziehen, dann schwebt am Hang nichts.
 
+Bäume setzt man einzeln, 20 bis 300 % groß. Modelle also in normaler Größe bauen und bei weiten Unterschieden lieber eigene Varianten anlegen.
+
 ## Bäume und Pflanzen für Abhänge
 
-Sie wachsen aus einer Wand heraus oder liegen an ihr an. Was von beidem gilt, legt *Standort* im Typ fest, zu finden bei **Reihen** unter *Weitere Einstellungen …*:
+Sie wachsen aus einer Wand heraus oder liegen an ihr an. Was von beidem gilt, legt *Standort* im Typ fest, zu finden bei **Bäume**, **Büsche** und **Blumen** unter *Weitere Einstellungen …*:
 
 | | *Hang aufrecht* | *Hang anliegend* |
 | --- | --- | --- |
@@ -96,6 +174,18 @@ Steil genug ist es ab etwa 37°. Auf flacherem Boden setzt der Streupinsel diese
 - **Material:** Bei Wind über 0 übernimmt das Addon Farbe, Textur und Punktfarben eines normalen Materials. Eigene Shader bleiben unverändert und bekommen keinen Wind.
 - **Kollision** wird ignoriert.
 
+## Grasmodelle
+
+Für den Pinsel **Gras**, anzulegen mit **+ Eigenes Grasmodell …** oder über die cfg als `gras`.
+
+- **Ein ganzes Büschel je Modell,** nicht ein einzelner Halm. Üblich sind 1 bis 10 davon je Quadratmeter.
+- **Ursprung am Fuß,** in der Mitte des Büschels. Der Wind biegt alles ab dort nach oben.
+- **Höchstens 200 Dreiecke,** ein Material. Auf einer Wiese stehen schnell Tausende.
+- **Größe:** Beim Auswählen gilt die Höhe des Modells. Der Pinsel skaliert es auf die eingestellte.
+- **Material:** wie bei Foliage. Farbe, Textur und Punktfarben eines normalen Materials werden übernommen, eigene Shader bleiben, bekommen aber keinen Wind.
+- **Vorschaubild** neben dem Modell mit gleichem Namen. Fehlt es, steht in der Auswahl ein Fragezeichen.
+- Mehrere Modelle in einem Typ werden gemischt. Gespeichert wird er in `res://terrain_objekte/gras`.
+
 ## Bilder für Aufkleber und Pinselformen
 
 **Aufkleber**
@@ -132,10 +222,23 @@ Steil genug ist es ab etwa 37°. Auf flacherem Boden setzt der Streupinsel diese
 ## Stege und Brücken
 
 - **Muss: eigene Kollision** mit ebener Lauffläche. Hier ergänzt das Addon nichts, weil Geländer sonst den Weg versperren.
-- **Muss:** Im Typ *Schwimmt* einschalten. Dann liegt das Modell auf dem Wasser und an Land auf dem Boden.
-- **Lauffläche auf Höhe 0 bis 0,06 m** über dem Ursprung. Der liegt 0,2 m über dem Wasser, so entsteht keine Stufe zum Ufer.
-- **1 m kurze Teile** und eine passende *Laengsachse* einstellen, weil sie meist breiter als lang sind.
-- **Geländer** nur an den Seiten, mit eigener schmaler Kollision.
+- **1 m kurze Teile,** die an beiden Enden bündig schließen. Aus ihnen setzt sich jede Länge zusammen, in Kurven biegen sie sich mit.
+- **Laufrichtung:** Teile sind meist breiter als lang. Bis 4 m Größe nimmt das Addon die kürzere Seite. Liegt das Modell quer, unter **Längs** in der Leiste X oder Z wählen.
+- **Lauffläche auf Höhe 0 bis 0,06 m** über dem Ursprung. Bei Stegen liegt der 0,2 m über dem Wasser, bei Brücken an beiden Enden auf dem Boden. So entsteht keine Stufe.
+- **Geländer** nur an den Seiten, mit eigener schmaler Kollision. Mindestens 1,5 m Platz dazwischen lassen.
+- **Quer mittig** auf dem Ursprung.
+
+**Stege**
+- *Schwimmt* ist an: Das Modell liegt knapp über dem Wasser und an Land auf dem Boden.
+- **Pfosten** 1 bis 1,5 m nach unten ziehen, sie verschwinden im Wasser.
+
+**Brücken**
+- *Schwimmt* und *Spannt* sind an: Die Brücke läuft gerade von einem Ende zum anderen, egal, wie tief es darunter ist. Ragt der Boden dazwischen höher, liegt sie auf ihm.
+- **Wölbung** (*Woelbung*) hebt die Mitte an, als Anteil der Länge. 4 bis 8 % wirken natürlich, ab etwa 15 % wird der Anfang für viele Figuren zu steil.
+- **Unterseite** mitbauen: Träger oder Mauerwerk 0,3 bis 0,8 m tief, man sieht sie vom Ufer aus.
+- **Keine Pfeiler im Teil.** Sie wiederholten sich jeden Meter. Stelle sie als eigene Szene darunter.
+- **Am Bogen** werden die Teile leicht geneigt aneinandergesetzt. Weit nach unten reichende Seiten klaffen dort etwas auf.
+- Vorbilder: `modelle/bruecke_holz.tscn` und `modelle/bruecke_stein.tscn` im Addon.
 
 ## Kollision
 
@@ -205,5 +308,7 @@ Der Zaun ist ein gutes Vorbild. Die Hecke darf für lange Reihen gern sparsamer 
 - [ ] Hangpflanze: +Z zeigt vom Hang weg, Wurzeln reichen nach −Z in den Fels
 - [ ] Kette: Enden schließen bündig, nichts steht über
 - [ ] Höchstens zwei Materialien, Dreiecke im Rahmen
+- [ ] Vorschaubild liegt daneben und heißt wie das Modell
+- [ ] Steg, Brücke: 1 m lang, Lauffläche auf Höhe 0, eigene Kollision
 - [ ] Kollision vorhanden oder automatische gewünscht
 - [ ] Textur: quadratisch, nahtlos, ohne Richtung und Schatten

@@ -43,7 +43,6 @@ func _pruefe_ausblenden() -> void:
 	p.stufe = 5.0
 	_male(p, d, [Vector2(-30, 0)])
 	_ziehe(_pinsel(W.FLUSS, 2.0), d, Vector2(-50, 0), Vector2(40, 0))
-	_ziehe(_pinsel(W.KANTE, 1.0), d, Vector2(10, 40), Vector2(55, 40))
 	var baum := _pinsel(W.STREUEN, 8.0)
 	baum.streu_typen = [_typ("3_laubbaum")] as Array[TerrainObjektTyp]
 	_male(baum, d, [Vector2(-48, -48), Vector2(48, 48)])
@@ -87,14 +86,14 @@ func _pruefe_ausblenden() -> void:
 	_pruefe(not t.get_world_3d().direct_space_state.intersect_ray(strahl).is_empty(), "Ausgeblendeter Boden traegt weiter")
 
 	# Die Stuecke zusammen sind genau das alte Mesh.
-	for quelle: MeshInstance3D in [t._kanten, t._faelle]:
+	for quelle: MeshInstance3D in [t._faelle]:
 		var ganz := _dreiecke(quelle.mesh)
 		var geteilt := []
 		for m: MeshInstance3D in t._sicht._stuecke[quelle].teile.values():
 			geteilt.append_array(_dreiecke(m.mesh))
 		ganz.sort()
 		geteilt.sort()
-		_pruefe(ganz.size() > 0 and ganz == geteilt and quelle.layers == 0, "%s vollstaendig aufgeteilt (%d Dreiecke, %d Stuecke)" % ["Sprungkante" if quelle == t._kanten else "Wasserfall", ganz.size(), t._sicht._stuecke[quelle].teile.size()])
+		_pruefe(ganz.size() > 0 and ganz == geteilt and quelle.layers == 0, "Wasserfall vollstaendig aufgeteilt (%d Dreiecke, %d Stuecke)" % [ganz.size(), t._sicht._stuecke[quelle].teile.size()])
 
 	var knapp := t.sichtbare_raster().x
 	t.sicht_rand = 40.0
@@ -130,7 +129,7 @@ func _pruefe_ausblenden() -> void:
 	t.nur_sichtbares = false
 	await process_frame
 	await process_frame
-	_pruefe(_alles_an(t) and t._sicht._stuecke.is_empty() and t._kanten.layers != 0 and t._faelle.layers != 0, "Abschalten zeigt wieder alles")
+	_pruefe(_alles_an(t) and t._sicht._stuecke.is_empty() and t._faelle.layers != 0, "Abschalten zeigt wieder alles")
 	t.free()
 	zweite.free()
 	_k.free()

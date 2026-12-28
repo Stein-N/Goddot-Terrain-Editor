@@ -6,5 +6,6 @@
 [resource]
 script = ExtResource("1_ml0jv")
 name = "Busch"
+kategorie = 5
 szenen = Array[PackedScene]([ExtResource("2_ytacm")])
 abstand = 1.3

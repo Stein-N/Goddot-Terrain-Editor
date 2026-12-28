@@ -22,7 +22,7 @@ func _zeichne(zahlen: Array) -> String:
 
 func _pruefe_mitgeliefert() -> void:
 	print("Mitgelieferte Modelle")
-	for datei in DirAccess.get_files_at("res://addons/terrain_editor/objekte"):
+	for datei in Array(DirAccess.get_files_at("res://addons/terrain_editor/objekte")).filter(func(d: String) -> bool: return d.get_extension() == "tres"):
 		var typ: TerrainObjektTyp = load("res://addons/terrain_editor/objekte/" + datei)
 		for szene in typ.szenen:
 			var v := Vorlage.new(szene)

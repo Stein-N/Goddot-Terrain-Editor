@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_7a17m")
 name = "Ziegelmauer"
+kategorie = 3
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_ekulv")])
 laengsachse = 1

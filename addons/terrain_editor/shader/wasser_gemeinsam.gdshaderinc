@@ -1,5 +1,7 @@
 // Fluss, Wasserfall und Becken zeichnen dieselbe Stroemung. Dadurch gibt es keine Naht dazwischen.
 
+#include "farbraum.gdshaderinc"
+
 uniform vec3 farbe_flach : source_color = vec3(0.42, 0.78, 0.90);
 uniform vec3 farbe_tief : source_color = vec3(0.13, 0.47, 0.80);
 uniform vec3 farbe_tiefsee : source_color = vec3(0.05, 0.22, 0.50);
@@ -25,8 +27,8 @@ float straehnen(vec2 bahn) {
 }
 
 vec3 wasserfarbe(float tiefe) {
-	vec3 farbe = mix(farbe_flach, farbe_tief, smoothstep(0.0, 1.4, tiefe));
-	return mix(farbe, farbe_tiefsee, smoothstep(2.5, 12.0, tiefe));
+	vec3 farbe = mix(ins_lineare(farbe_flach), ins_lineare(farbe_tief), smoothstep(0.0, 1.4, tiefe));
+	return mix(farbe, ins_lineare(farbe_tiefsee), smoothstep(2.5, 12.0, tiefe));
 }
 
 // Schaum in Fetzen: "menge" von 0 bis 1 sagt, wie viel der Flaeche er bedeckt.

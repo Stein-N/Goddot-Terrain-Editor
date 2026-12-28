@@ -8,6 +8,7 @@
 [ext_resource type="Script" path="res://beispiel/treibgut.gd" id="6_lex4q"]
 [ext_resource type="Resource" path="res://beispiel/schau_karte_ost.res" id="7_xxjdb"]
 [ext_resource type="Script" path="res://beispiel/uebersicht.gd" id="8_sicht"]
+[ext_resource type="Script" path="res://beispiel/sonne.gd" id="sonne_gl"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_8pawf"]
 sky_top_color = Color(0.3, 0.55, 0.88, 1)
@@ -39,18 +40,24 @@ albedo_color = Color(0.85, 0.22, 0.2, 1)
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_5o7gb"]
 material = SubResource("StandardMaterial3D_a2mhx")
+radial_segments = 24
+rings = 4
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_fyumc"]
 albedo_color = Color(0.95, 0.78, 0.62, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_up8i7"]
 material = SubResource("StandardMaterial3D_fyumc")
+radial_segments = 24
+rings = 12
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_usjgt"]
 albedo_color = Color(0.85, 0.22, 0.2, 1)
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_5ebrw"]
 material = SubResource("StandardMaterial3D_usjgt")
+radial_segments = 24
+rings = 1
 
 [node name="Schau" type="Node3D" unique_id=1886240073]
 script = ExtResource("1_2obbq")
@@ -61,6 +68,7 @@ light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 1.15
 shadow_enabled = true
 directional_shadow_max_distance = 90.0
+script = ExtResource("sonne_gl")
 
 [node name="Umgebung" type="WorldEnvironment" parent="." unique_id=13665232]
 environment = SubResource("Environment_lw7ga")

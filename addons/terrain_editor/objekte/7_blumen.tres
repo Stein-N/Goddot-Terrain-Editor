@@ -8,6 +8,7 @@
 [resource]
 script = ExtResource("1_uybay")
 name = "Blumen"
+kategorie = 6
 szenen = Array[PackedScene]([ExtResource("2_4fsw5"), ExtResource("3_a7gwy"), ExtResource("4_so3vv")])
 abstand = 1.1
 sichtweite = 60.0

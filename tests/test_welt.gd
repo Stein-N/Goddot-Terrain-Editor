@@ -366,7 +366,7 @@ func _pruefe_wasserfall() -> void:
 	var trocken := 0
 	for i in range(1, 10):
 		for weg: float in [0.8, 1.3, 1.8]:
-			trocken += int(quer.wasser_bei(a.lerp(b, i * 0.1) + TerrainDaten.sprungrichtung(a, b) * weg) == TerrainDaten.KEIN_WASSER)
+			trocken += int(quer.wasser_bei(a.lerp(b, i * 0.1) + TerrainDaten.rechts_von(a, b) * weg) == TerrainDaten.KEIN_WASSER)
 	var daneben := 0
 	var lauf := (bis - von).normalized()
 	for i in range(8, 30):

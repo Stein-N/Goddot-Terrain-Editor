@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-editor",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["web/server.mjs", "8060"],
+      "port": 8060
+    }
+  ]
+}

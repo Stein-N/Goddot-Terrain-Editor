@@ -6,6 +6,7 @@ signal werkzeug_gewechselt
 signal einstellung_geaendert
 signal groesse_gewuenscht(meter: int)
 signal raster_gewuenscht(meter: int)
+signal boden_shader_gewuenscht(fassung: int)
 signal hoehenlinien_gewuenscht(abstand: float)
 signal kopie_gewuenscht
 signal boden_gewuenscht(boden: int, was: StringName, wert: Variant)
@@ -17,20 +18,40 @@ signal gebiet_gewaehlt
 signal foliage_gewuenscht(typ: TerrainFoliageTyp, was: StringName, wert: Variant)
 signal aufkleber_gewuenscht(typ: TerrainAufkleberTyp, was: StringName, wert: Variant)
 signal linie_gewuenscht(einstellungen: Dictionary) ## Fuer die markierte Linie.
+signal loesen_gewuenscht ## Der markierte Punkt soll nicht mehr an der Kreuzung haengen.
 signal linie_weg_gewuenscht
 signal anschluss_gewuenscht(seite: int, datei: String, uebergang: float) ## Ohne Datei zaehlt der Nachbar in der Szene.
 signal neue_karte_gewuenscht(seite: int, uebergang: float)
 signal grenzen_gewuenscht(uebergang: float) ## Alle zusammenhaengenden Karten aneinander anpassen.
 signal modelle_gewuenscht(typ: TerrainObjektTyp, szenen: Array[PackedScene])
+signal typ_gewuenscht(typ: TerrainObjektTyp, was: StringName, wert: Variant)
+signal hang_gewaehlt(nr: int) ## Nummer in "haenge.liste", -1: keiner.
+signal hangtextur_gewuenscht(art: int) ## Fuer den gewaehlten Abhang, -1 ist der Standard.
+signal verbinden_gewuenscht ## Der naechste Klick auf eine Linie haengt sie an die markierte an.
 
 const Pinsel := preload("terrain_pinsel.gd")
 const Pinselform := preload("terrain_pinselform.gd")
 const Vorlage := preload("terrain_vorlage.gd")
+const Import := preload("terrain_import.gd")
+const Vorschau := preload("terrain_vorschau.gd")
+const Haenge := preload("terrain_haenge.gd")
 const Aktualisierung := preload("aktualisierung.gd")
 const W := Pinsel.Werkzeug
 const EIGENE := TerrainObjektTyp.EIGENE
 const MITGELIEFERT := TerrainObjektTyp.MITGELIEFERT
 
+const REIHE := "\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten."
+const K := TerrainObjektTyp.Kategorie
+## Werkzeuge, die etwas aus einer Kategorie als Reihe setzen -> [Kategorie, Text fuer "neu", Wort fuer den Dialog].
+const REIHEN := {
+	W.STEG: [K.STEG, "+ Eigener Steg …", "den Steg"],
+	W.BRUECKE: [K.BRUECKE, "+ Eigene Brücke …", "die Brücke"],
+	W.MAUER: [K.MAUER, "+ Eigene Mauer …", "die Mauer"],
+	W.BAUM: [K.BAUM, "+ Eigener Baum …", "den Baum"],
+	W.BUSCH: [K.BUSCH, "+ Eigener Busch …", "den Busch"],
+	W.PFLANZE: [K.PFLANZE, "+ Eigene Pflanze …", "die Pflanze"],
+	W.OBJEKT: [K.SONSTIGES, "+ Eigenes Objekt …", "das Objekt"],
+}
 ## Werkzeug -> [Name, Symbol, Erklaerung, Durchmesser in m, Staerke in %]. Durchmesser 0: kein Regler.
 const INFO := {
 	W.AUSWAHL: ["Auswählen", "auswahl", "Kein Pinsel. Du kannst wie gewohnt Dinge in der Szene anklicken und verschieben.", 0, 0],
@@ -41,14 +62,20 @@ const INFO := {
 	W.PLATEAU: ["Plateau", "plateau", "Hebt den Boden genau eine Stufe an, mit steiler Kante. Beim Loslassen wird sie geglättet.\nUmschalt: eine Stufe hinab.\nStrg: glätten.", 8, 0],
 	W.RAMPE: ["Rampe", "rampe", "Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.", 4, 0],
 	W.HANG: ["Abhang", "hang", "", 6, 50],
-	W.BODEN: ["Bemalen", "boden", "Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.\nUmschalt: zurück zu Wiese.", 5, 100],
+	W.BODEN: ["Bemalen", "boden", "Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels, auch darauf lässt sich malen.\nUmschalt: zurück zu Wiese, am Abhang zurück zu Fels.", 5, 100],
 	W.STRASSE: ["Straße", "strasse", "Weg ziehen und loslassen.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 3, 0],
-	W.REIHE: ["Reihen", "reihe", "Setzt Hecken, Zäune, Mauern und Bäume. Linie oder Kurve ziehen und loslassen, ein Klick setzt ein einzelnes Objekt.\nStrg: gerade Linie.\nStrg + Umschalt: in 45°-Schritten.", 0, 0],
-	W.GRAS: ["Hohes Gras", "gras", "Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht. Dein Spiel kann abfragen, ob jemand darin steht.\nUmschalt: entfernen.", 4, 0],
-	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und die Sperre von Sprungkanten.", 4, 0],
+	W.HANGTEXTUR: ["Hangtextur", "hangtextur", "Gibt einem ganzen Abhang eine Textur. Im Gelände anklicken oder in der Liste wählen, dann die Textur.\nFeinheiten malst du mit „Bemalen“ und „Tönung“ direkt darauf.", 0, 0],
+	W.MAUER: ["Mauern", "mauer", "Mauern und Zäune. Linie oder Kurve ziehen und loslassen, in Kurven biegen sie sich mit." + REIHE, 0, 0],
+	W.STEG: ["Stege", "steg", "Vom Ufer aufs Wasser ziehen und loslassen. Der Steg liegt knapp über dem Wasser und an Land auf dem Boden." + REIHE, 0, 0],
+	W.BRUECKE: ["Brücken", "bruecke", "Von einem Ufer zum anderen ziehen und loslassen. Die Brücke spannt sich zwischen beiden Enden." + REIHE, 0, 0],
+	W.BAUM: ["Bäume", "baum", "Setzt einzelne Bäume genau an die Maus. Mit gedrückter Maustaste lässt er sich noch verschieben, Loslassen setzt ihn.\nStrg + Mausrad: Größe. Strg + Umschalt + Mausrad: drehen.\nUmschalt: den nächsten Baum entfernen.\nEinen Wald malst du mit „Streuen“.", 0, 0],
+	W.BUSCH: ["Büsche", "busch", "Klicken setzt einen Busch, Ziehen eine Reihe. Hecken schließen lückenlos an." + REIHE, 0, 0],
+	W.PFLANZE: ["Blumen", "pflanze", "Blumen und kleine Pflanzen. Klicken setzt eine, Ziehen eine Reihe. Ganze Wiesen malst du mit „Foliage“." + REIHE, 0, 0],
+	W.OBJEKT: ["Objekte", "objekt", "Steine und alles, was sonst nirgends hineinpasst, zum Beispiel Laternen. Klicken setzt eines, Ziehen eine Reihe." + REIHE, 0, 0],
+	W.GRAS: ["Gras", "gras", "Malt Gras, das sich im Wind wiegt und der Figur ausweicht, vom kurzen Rasen bis zur hohen Wiese. Nochmal darübermalen ändert vorhandenes. Dein Spiel kann abfragen, ob jemand in hohem Gras steht.\nUmschalt: entfernen.", 4, 0],
+	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber und Gras.", 4, 0],
 	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 10, 0],
 	W.FLUSS: ["Fluss", "fluss", "Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende. An steilen Abbrüchen entsteht ein Wasserfall.\nStrg: gerade Linie.", 5, 0],
-	W.KANTE: ["Sprungkante", "kante", "Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann. Hinauf geht es nicht.\nUmschalt beim Ansetzen: andere Richtung.\nStrg: gerade Linie.", 0, 0],
 	W.FOLIAGE: ["Foliage", "foliage", "Malt dichten Bewuchs wie Blumenwiesen, kurzes Gras oder Farn. Mehrere anklicken mischt sie.\nUmschalt: gewählte entfernen.", 8, 60],
 	W.MEER: ["Meer", "meer", "Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Den Kartenrand übermalen, dann geht es dort offen weiter.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 30, 0],
 	W.UFER: ["Ufer glätten", "ufer", "Rundet harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer, zum Beispiel wo ein Fluss mündet. Ein großer Pinsel rundet weiter, noch einmal darüberfahren macht es weicher.", 8, 100],
@@ -57,16 +84,16 @@ const INFO := {
 	W.STREUEN: ["Streuen", "streuen", "Verteilt einzelne größere Dinge wie Steine und Büsche locker auf der Fläche. Mehrere auswählen mischt sie. Typen für Abhänge wachsen nur dort, wo es steil ist.\nUmschalt: gewählte entfernen.", 8, 50],
 	W.ZONE: ["Spawn-Zone", "zone", "Male, wo Monster sichtbar umherlaufen. Im Spiel ist die Zone unsichtbar.\nUmschalt: entfernen.", 12, 0],
 	W.GEBIET: ["Gebiet", "gebiet", "Markiert Städte, Routen und Stellen für Ereignisse. Dein Spiel erfährt, wenn die Figur hinein- oder hinausgeht, und auf Wunsch wechselt die Musik. Gebiete dürfen sich überlappen.\nUmschalt: gewähltes entfernen.", 16, 0],
-	W.LINIE: ["Linie ändern", "linie", "Fluss, Straße oder Sprungkante anklicken und Punkte ziehen. Ein markierter Punkt bekommt Achsen: X und Z verschieben, Y hebt und senkt. Strg rastet ein.\nAuf die Linie ziehen setzt einen neuen Punkt. Entf: Punkt löschen, ohne Punkt die ganze Linie.", 0, 0],
+	W.LINIE: ["Linie ändern", "linie", "Fluss, Straße, Mauer, Hecke, Steg oder Brücke anklicken und Punkte ziehen. Ein markierter Punkt bekommt Achsen: X und Z verschieben, Y hebt und senkt. Strg rastet ein.\nAuf die Linie ziehen setzt einen neuen Punkt. Entf: Punkt löschen, ohne Punkt die ganze Linie.\nMit „Verbinden“ werden zwei Linien derselben Art zu einer.", 0, 0],
 	W.ANSCHLUSS: ["Anschließen", "anschluss", "Verbindet zwei Karten nahtlos. Höhen, Wege und Wasser werden am Rand angeglichen.", 0, 0],
 }
 const GRUPPEN := {
 	"": [W.AUSWAHL, W.RADIERER, W.LINIE],
 	"Gelände": [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.RAMPE, W.HANG],
-	"Boden": [W.BODEN, W.STRASSE],
-	"Wasser": [W.FLUSS, W.SEE, W.MEER, W.UFER],
-	"Pflanzen & Kanten": [W.REIHE, W.STREUEN, W.FOLIAGE, W.GRAS, W.KANTE],
-	"Details": [W.AUFKLEBER, W.TOENUNG],
+	"Boden": [W.BODEN, W.HANGTEXTUR, W.STRASSE, W.MAUER],
+	"Wasser": [W.FLUSS, W.SEE, W.MEER, W.UFER, W.STEG, W.BRUECKE],
+	"Pflanzen": [W.BAUM, W.BUSCH, W.PFLANZE, W.STREUEN, W.FOLIAGE, W.GRAS],
+	"Details": [W.AUFKLEBER, W.TOENUNG, W.OBJEKT],
 	"Welt": [W.GEBIET, W.ZONE, W.ANSCHLUSS],
 }
 ## Form des Abhang-Pinsels -> [Name, Erklaerung]
@@ -75,7 +102,6 @@ const HANG := {
 	Pinsel.Hang.AUSBEULEN: ["Ausbeulen", "Schiebt den Hang nach außen, solange du die Maustaste hältst. Fuß und Oberkante bleiben gleich hoch.\nUmschalt: eindrücken.\nStrg: glätten."],
 	Pinsel.Hang.STEILER: ["Steiler", "Macht aus einem sanften Hang eine steile Wand, solange du die Maustaste hältst. Setz in der Mitte des Hangs an.\nUmschalt: weicher.\nStrg: glätten."],
 	Pinsel.Hang.ZERKLUEFTEN: ["Zerklüften", "Gibt glatten Wänden Rippen und Rinnen. Ebener Boden bleibt, wie er ist.\nUmschalt: weicher.\nStrg: glätten."],
-	Pinsel.Hang.TEXTUR: ["Textur", "Malt, aus welchem Fels ein Abhang besteht. Zu sehen ist das, wo es steil ist oder wo du Fels gemalt hast.\nUmschalt: zurück zum Standard."],
 }
 const ZONEN := "res://terrain_objekte/zonen"
 const ZONEN_FARBEN: Array[Color] = [Color(0.95, 0.35, 0.55), Color(0.35, 0.65, 1.0), Color(1.0, 0.75, 0.2), Color(0.6, 0.4, 0.95), Color(0.2, 0.85, 0.75), Color(1.0, 0.5, 0.2)]
@@ -114,16 +140,39 @@ var neigung_von := 0.0 ## In Grad.
 var neigung_bis := 30.0
 var hoehenlinien := 0.0
 var hang := Pinsel.Hang.VORSPRUNG
-var hang_textur := 0
+var hang_textur := 0 ## Deren Einstellungen zeigt die Leiste.
+var haenge: Haenge ## Die Abhaenge der Karte, nur beim Werkzeug "Hangtextur".
+var hang_nr := -1 ## Der gewaehlte in "haenge.liste".
+var als_flaeche := false ## Statt zu malen wird eine Flaeche aufgezogen.
+var flaechen_hoehe := 2.0
+var flaechen_rand := 3.0
 var unruhe := 40.0 ## In Prozent.
 var hang_uebergang := 2.0
 var eckig := false
 var zonen_radieren := false
 var linie: TerrainLinie ## Die markierte Linie beim Werkzeug "Linie aendern".
 var linien_zahl := 0
+var linien_punkt := -1 ## Der markierte Punkt darauf.
+var linien_am_punkt := 0 ## So viele Linien haengen dort zusammen.
+var verbindet := false ## Der naechste Klick auf eine Linie haengt sie an die markierte an.
 var _linie_neu := {} ## Geaenderte Einstellungen, die noch nicht angewendet sind.
 var _linie_uhr: Timer
+var gras_modell: TerrainGrasTyp ## Fertiges Modell statt gezeichneter Halme, null: Halme.
+var modell_dichte := 5.0 ## Je Quadratmeter.
+var modell_hoehe := 0.5
+var modell_breite := 100.0 ## In Prozent.
+var _gras_typen: Array[TerrainGrasTyp] = []
+var gras_halme := TerrainDaten.GRAS_HALME
+var gras_bueschel := TerrainDaten.GRAS_BUESCHEL
+var gras_hoehe := TerrainDaten.GRAS_HOEHE
+var gras_breite := TerrainDaten.GRAS_BREITE
+var baum_groesse := 100.0 ## In Prozent.
+var baum_drehung := 0.0 ## In Grad.
+var baum_wuerfelt := true ## Jeder Baum wird etwas anders gross und gedreht.
+var baum_modell := 0 ## Welches Modell der naechste bekommt, erst beim Anzeigen auf ihre Zahl gekuerzt.
+var _baum_faktor := 1.0
 var strasse_ebnen := true
+var strasse_ungenau := 0.0 ## In Prozent.
 var auch_boden := false
 ## Tiefe je Wasserart: Modus, fester Wert, Bereich und Schwankung in Prozent.
 var tiefen := {
@@ -134,8 +183,8 @@ var tiefen := {
 var sandufer := true
 var foliage_gewaehlt: Array[TerrainFoliageTyp] = []
 var foliage_aktiv: TerrainFoliageTyp ## Dessen Einstellungen die Leiste zeigt.
-var kanten_hoehe := 0.8
 var typ: TerrainObjektTyp
+var _reihentyp := {} ## Jedes Reihen-Werkzeug merkt sich seinen Typ.
 var abstand := 3.0
 var reihen := 1
 
@@ -158,6 +207,7 @@ var _gebiete: Array[TerrainGebiet] = []
 var geloescht: Array[Resource] = [] ## Aus der Liste entfernt, die Datei wartet noch aufs Speichern der Szene.
 var _foliage_typen: Array[TerrainFoliageTyp] = []
 var _tiefen_hinweis: Label
+var _dichte_hinweis: Label
 var _knoepfe := {}
 var _hilfe: Label
 var _titel: Label
@@ -171,8 +221,14 @@ var _nach_wahl: Callable ## Bekommt die im Dialog gewaehlten Dateien.
 var _terrain: TerrainWelt
 var _karte: OptionButton
 var _raster: OptionButton
+var _shader: OptionButton
 var _kopie: Button
 var _update: Aktualisierung
+var _import := Import.new()
+var _assets: VBoxContainer ## Meldet neue Dateien und Fehler aus dem Asset-Ordner, sonst unsichtbar.
+var _assets_offen := false
+var _assets_zeit := 0 ## Wann die cfg zuletzt geaendert wurde.
+var _assets_gemeldet := ["", ""] ## Fehler und neue Dateien, die schon als Meldung kamen.
 
 
 func _init() -> void:
@@ -191,6 +247,10 @@ func _ready() -> void:
 	spalte.size_flags_horizontal = SIZE_EXPAND_FILL
 	rollen.add_child(spalte)
 
+	_assets = VBoxContainer.new()
+	_assets.visible = false
+	spalte.add_child(_assets)
+
 	var gruppe := ButtonGroup.new()
 	for name_: String in GRUPPEN:
 		if name_:
@@ -208,7 +268,7 @@ func _ready() -> void:
 			k.size_flags_horizontal = SIZE_EXPAND_FILL
 			k.toggle_mode = true
 			k.button_group = gruppe
-			k.tooltip_text = INFO[w][2] if INFO[w][2] else "Vorsprünge in einen Abhang zeichnen, ihn ausbeulen, steiler machen, zerklüften oder seine Textur ändern."
+			k.tooltip_text = INFO[w][2] if INFO[w][2] else "Vorsprünge in einen Abhang zeichnen, ihn ausbeulen, steiler machen oder zerklüften."
 			k.button_pressed = w == werkzeug
 			k.pressed.connect(waehle.bind(w))
 			_markiere_auswahl(k)
@@ -238,6 +298,12 @@ func _ready() -> void:
 	_raster.item_selected.connect(func(i: int) -> void: raster_gewuenscht.emit(_raster.get_item_id(i)))
 	_raster.tooltip_text = "Aus so großen Stücken ist das Terrain gebaut. Kleinere lassen sich im Spiel genauer ausblenden, brauchen aber mehr Zeichenaufrufe.\nDie Karte selbst ändert sich nicht."
 	spalte.add_child(_zeile("Raster", _raster))
+	_shader = OptionButton.new()
+	for name_: String in ["Automatisch", "Voll", "Schnell (Handy)"]:
+		_shader.add_item(name_)
+	_shader.item_selected.connect(boden_shader_gewuenscht.emit)
+	_shader.tooltip_text = "Womit der Boden gezeichnet wird, hier und im Spiel, für alle Karten der Szene.\nAutomatisch: schnell auf Android und iOS, sonst voll.\nVoll: alle Details, auf Handys viel zu langsam.\nSchnell: etwas einfacher, so sieht es auf dem Handy aus."
+	spalte.add_child(_zeile("Shader", _shader))
 	var linien := OptionButton.new()
 	for a in HOEHENLINIEN:
 		linien.add_item("alle %s m" % String.num(a).trim_suffix(".0").replace(".", ",") if a > 0.0 else "aus")
@@ -251,6 +317,13 @@ func _ready() -> void:
 	_kopie.tooltip_text = "Diese Karte wird auch in einer anderen Szene benutzt. Die Kopie trennt beide."
 	_kopie.pressed.connect(kopie_gewuenscht.emit)
 	spalte.add_child(_kopie)
+
+	var assets := Button.new()
+	assets.flat = true
+	assets.text = "Eigene Assets …"
+	assets.tooltip_text = "Öffnet %s.\nDort steht, welche deiner Dateien welcher Typ wird. Fehlt sie, wird sie mit einer kurzen Anleitung angelegt." % _import.cfg_pfad()
+	assets.pressed.connect(_oeffne_assets)
+	spalte.add_child(assets)
 
 	_update = Aktualisierung.new()
 	add_child(_update)
@@ -270,6 +343,18 @@ func _ready() -> void:
 	_dialog.file_selected.connect(func(pfad: String) -> void: _nach_wahl.call(PackedStringArray([pfad])))
 	add_child(_dialog)
 	EditorInterface.get_resource_filesystem().filesystem_changed.connect(lade_typen.bind(true))
+	EditorInterface.get_resource_filesystem().filesystem_changed.connect(_pruefe_assets_spaeter)
+	EditorInterface.get_resource_filesystem().resources_reimported.connect(_modelle_neu_importiert)
+	# Aenderungen an der cfg meldet Godot nicht zuverlaessig, vor allem nicht aus anderen Programmen.
+	var uhr := Timer.new()
+	uhr.wait_time = 1.5
+	uhr.autostart = true
+	uhr.timeout.connect(func() -> void:
+		var pfad := _import.cfg_pfad()
+		if (FileAccess.get_modified_time(pfad) if FileAccess.file_exists(pfad) else 0) != _assets_zeit:
+			_pruefe_assets_spaeter())
+	add_child(uhr)
+	_pruefe_assets_spaeter()
 	lade_typen()
 	_zeige_optionen()
 
@@ -277,10 +362,13 @@ func _ready() -> void:
 func zeige_terrain(terrain: TerrainWelt) -> void:
 	if is_instance_valid(_terrain) and _terrain.raster_geaendert.is_connected(_zeige_raster):
 		_terrain.raster_geaendert.disconnect(_zeige_raster)
+		_terrain.boden_shader_geaendert.disconnect(_zeige_shader)
 	_terrain = terrain
 	_terrain.raster_geaendert.connect(_zeige_raster)
+	_terrain.boden_shader_geaendert.connect(_zeige_shader)
 	_karte.select(_karte.get_item_index(terrain.daten.groesse))
 	_zeige_raster()
+	_zeige_shader()
 	_kopie.visible = terrain.ist_geteilt()
 	_zeige_optionen()
 
@@ -288,6 +376,10 @@ func zeige_terrain(terrain: TerrainWelt) -> void:
 ## Auch der Inspektor und Rueckgaengig koennen die Rastergroesse aendern.
 func _zeige_raster() -> void:
 	_raster.select(_raster.get_item_index(_terrain.raster_groesse))
+
+
+func _zeige_shader() -> void:
+	_shader.select(_terrain.boden_shader)
 
 
 ## Baut die Optionen neu auf, sobald der gerade gedrueckte Knopf fertig ist.
@@ -298,6 +390,9 @@ func zeige_spaeter() -> void:
 func waehle(w: int) -> void:
 	werkzeug = w as Pinsel.Werkzeug
 	nimmt_hoehe = false
+	verbindet = false
+	if REIHEN.has(w):
+		_waehle_typ(_reihentyp.get(w))
 	(_knoepfe[w] as Button).button_pressed = true
 	_zeige_optionen()
 	werkzeug_gewechselt.emit()
@@ -315,25 +410,40 @@ func radius() -> float:
 
 ## Uebertraegt alle Einstellungen auf den Pinsel. Mit "glaetten" glaettet er, in Groesse und Form des gewaehlten Werkzeugs.
 func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
-	p.werkzeug = (W.UFER if werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else werkzeug
+	p.werkzeug = (W.UFER if werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else (W.REIHE if REIHEN.has(werkzeug) and werkzeug != W.BAUM else werkzeug)
 	p.radius = radius()
-	p.staerke = staerken[p.werkzeug] / 100.0
-	p.eckig = eckig and hat_ecken()
+	p.staerke = staerken.get(p.werkzeug, 0.0) / 100.0
+	p.eckig = ist_eckig()
 	p.boden = belag if werkzeug == W.STRASSE else boden
 	p.stufe = stufe
 	p.begrenzt = begrenzt
 	p.form = hoehenform_bild if hat_form() else null
 	p.form_drehung = deg_to_rad(form_drehung)
-	p.stempel_hoehe = stempel_hoehe if stempelt else 0.0
+	p.stempel_hoehe = flaechen_hoehe if zieht_flaeche() else (stempel_hoehe if stempelt else 0.0)
+	p.flaechen_rand = flaechen_rand
 	var bereich := neigungsbereich()
 	p.neigung_von = bereich.x
 	p.neigung_bis = bereich.y
 	p.feste_hoehe = feste_hoehe if hoehe_fest else NAN
 	p.hang = hang
-	p.hang_textur = hang_textur
+	p.fels_ab = terrain.aussehen.fels_ab_winkel if terrain.aussehen else 45.0
 	p.unruhe = unruhe / 100.0
 	p.hang_uebergang = hang_uebergang
 	p.strasse_ebnen = strasse_ebnen
+	p.ungenau = strasse_ungenau / 100.0
+	p.gras_halme = gras_halme
+	p.gras_bueschel = gras_bueschel
+	p.gras_hoehe = gras_hoehe
+	p.gras_breite = gras_breite
+	p.gras_typ = gras_modell
+	if gras_modell:
+		p.gras_halme = 1.0
+		p.gras_bueschel = modell_dichte
+		p.gras_hoehe = modell_hoehe
+		p.gras_breite = modell_breite / 10.0
+	p.setz_drehung = deg_to_rad(baum_drehung)
+	p.setz_skala = baum_skala()
+	p.setz_modell = baum_modell
 	p.auch_boden = auch_boden
 	if tiefen.has(werkzeug):
 		var t: Dictionary = tiefen[werkzeug]
@@ -350,7 +460,6 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
 	p.aufkleber_typ = aufkleber_typ
 	p.streuung = streuung
 	p.sandufer = sandufer
-	p.kanten_hoehe = kanten_hoehe
 	p.streu_typen = streu_typen
 	p.nur_passend = nur_passend
 	p.zone = zone
@@ -368,11 +477,48 @@ func radiert() -> bool:
 ## Glaettet dieses Werkzeug, solange Strg gedrueckt ist? Das gilt fuer alle, die Hoehen aendern, ausser Linien. See und Meer
 ## glaetten das Ufer.
 func kann_glaetten() -> bool:
-	return werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.SEE, W.MEER] or (werkzeug == W.HANG and hang != Pinsel.Hang.TEXTUR)
+	return not zieht_flaeche() and werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.SEE, W.MEER, W.HANG]
+
+
+## Groesse des naechsten Baums als Faktor.
+func baum_skala() -> float:
+	return baum_groesse / 100.0 * (_baum_faktor if baum_wuerfelt else 1.0)
+
+
+## Nach jedem Baum: Der naechste sieht etwas anders aus.
+func wuerfle_baum() -> void:
+	if not baum_wuerfelt or typ == null:
+		return
+	baum_modell = randi() % 10000
+	_baum_faktor = randf_range(typ.skala_min, typ.skala_max)
+	baum_drehung = randi_range(0, 359)
+	if _regler_drehung:
+		_regler_drehung.value = baum_drehung
+
+
+## Mausrad beim Setzen von Baeumen.
+func stelle_baum(richtung: int, dreht: bool) -> void:
+	if dreht and _regler_drehung:
+		_regler_drehung.value = fposmod(baum_drehung + richtung * 15.0, 360.0)
+	elif not dreht and _regler_groesse:
+		_regler_groesse.value = baum_groesse + richtung * 10.0
 
 
 func hat_ecken() -> bool:
 	return not hat_form() and werkzeug in [W.HOEHER, W.TIEFER, W.EBNEN, W.PLATEAU, W.BODEN, W.GRAS, W.RADIERER, W.SEE, W.MEER, W.ZONE, W.GEBIET, W.FOLIAGE, W.TOENUNG]
+
+
+func ist_eckig() -> bool:
+	return eckig and (hat_ecken() or zieht_flaeche())
+
+
+func kann_flaeche() -> bool:
+	return werkzeug in Pinsel.FLAECHEN and not hat_form()
+
+
+## Zieht das Werkzeug gerade eine Flaeche auf, statt zu malen?
+func zieht_flaeche() -> bool:
+	return als_flaeche and kann_flaeche()
 
 
 ## Formt das gewaehlte Werkzeug den Boden mit einem Bild?
@@ -610,7 +756,7 @@ func _zeige_boden_einstellungen(i: int, titel := "") -> void:
 	k.tooltip_text = "Andere Textur wählen. Sie gilt auch für alles, was schon damit gemalt ist."
 	k.pressed.connect(func() -> void:
 		_waehle_textur("Textur wählen (nahtlos kachelbar)", func(neue: Texture2D) -> void:
-			var satz := _finde_begleiter(neue.resource_path)
+			var satz := Import.begleiter_von(neue.resource_path)
 			satz.textur = neue
 			boden_gewuenscht.emit(i, &"textursatz", satz)))
 	kasten.add_child(k)
@@ -640,6 +786,7 @@ func _zeige_boden_einstellungen(i: int, titel := "") -> void:
 		_haken("Ausgefranster Rand", "An für Erde, Schotter oder Laub. Aus für Platten, Holz oder Asphalt.", _lies_boden(i, &"lose"), func(w: bool) -> void: boden_gewuenscht.emit(i, &"lose", w))
 		_haken("Randstein", "Heller Streifen am Rand wie bei Asphalt.", _lies_boden(i, &"randstein"), func(w: bool) -> void: boden_gewuenscht.emit(i, &"randstein", w))
 	if eigen:
+		_zeige_herkunft(_aussehen().eigener(i))
 		var weg := Button.new()
 		weg.text = "Typ entfernen"
 		weg.tooltip_text = "Schon gemalte Stellen bekommen wieder %s. Rückgängig holt alles zurück." % ("den Standardfels" if am_hang else "Wiese")
@@ -652,31 +799,13 @@ func _waehle_textur(titel: String, danach: Callable) -> void:
 		func(pfade: PackedStringArray) -> void: _nimm_textur(pfade[0], danach))
 
 
-## Sucht neben "stein_color.jpg" nach "stein_normal.jpg" und "stein_height.jpg".
-func _finde_begleiter(pfad: String) -> Dictionary:
-	var satz := { normalbild = null, hoehenbild = null }
-	var stamm := pfad.get_file().get_basename()
-	for endung: String in ["_basecolor", "_albedo", "_diffuse", "_color", "_diff", "_col"]:
-		if stamm.to_lower().ends_with(endung):
-			stamm = stamm.left(-endung.length())
-			break
-	var gesucht := { normalbild = ["_normal", "_normal_gl", "_nor_gl", "_nor", "_nrm"], hoehenbild = ["_height", "_disp", "_displacement", "_bump"] }
-	for datei in ResourceLoader.list_directory(pfad.get_base_dir()):
-		var name_ := datei.get_basename()
-		for was: String in gesucht:
-			for endung: String in gesucht[was]:
-				if satz[was] == null and name_.nocasecmp_to(stamm + endung) == 0:
-					satz[was] = load(pfad.get_base_dir().path_join(datei)) as Texture2D
-	return satz
-
-
 func _boden_aus_textur(textur: Texture2D) -> TerrainBodenTyp:
 	var t := TerrainBodenTyp.new()
 	t.name = textur.resource_path.get_file().get_basename().capitalize()
 	t.textur = textur
-	var satz := _finde_begleiter(textur.resource_path)
-	t.normalbild = satz.normalbild
-	t.hoehenbild = satz.hoehenbild
+	var satz := Import.begleiter_von(textur.resource_path)
+	t.normalbild = satz[&"normalbild"]
+	t.hoehenbild = satz[&"hoehenbild"]
 	return t
 
 
@@ -704,14 +833,15 @@ func _nimm_textur(pfad: String, danach: Callable) -> void:
 
 
 ## Ohne Mipmaps flimmern Boeden in der Ferne. Godot importiert Bilder ab Werk ohne.
-func _schalte_mipmaps_ein(pfad: String) -> bool:
+func _schalte_mipmaps_ein(pfad: String, sofort := true) -> bool:
 	var datei := ConfigFile.new()
 	if datei.load(pfad + ".import") != OK or not datei.has_section_key("params", "mipmaps/generate") or datei.get_value("params", "mipmaps/generate"):
 		return false
 	datei.set_value("params", "mipmaps/generate", true)
 	if datei.save(pfad + ".import") != OK:
 		return false
-	EditorInterface.get_resource_filesystem().reimport_files(PackedStringArray([pfad]))
+	if sofort:
+		EditorInterface.get_resource_filesystem().reimport_files(PackedStringArray([pfad]))
 	return true
 
 
@@ -771,8 +901,8 @@ func _zeige_optionen() -> void:
 				belag = 1
 			_boden_wahl(namen, belag, func(i: int) -> void: belag = i)
 			_zeige_boden(belag)
-		W.REIHE:
-			_zeige_typen()
+		W.HANGTEXTUR:
+			_zeige_hangtexturen()
 		W.STREUEN:
 			_zeige_streuen()
 		W.FOLIAGE:
@@ -789,7 +919,11 @@ func _zeige_optionen() -> void:
 			_zeige_anschluss()
 		W.LINIE:
 			_zeige_linie()
-	if groessen[werkzeug] > 0.0 and werkzeug != W.AUFKLEBER:
+	if REIHEN.has(werkzeug):
+		_zeige_typen()
+	if kann_flaeche():
+		_zeige_form_wahl()
+	if groessen[werkzeug] > 0.0 and werkzeug != W.AUFKLEBER and not zieht_flaeche():
 		# Ein einzelner Abdruck darf groesser sein, dauernd angewendet wuerde es ruckeln.
 		var weit := 100.0 if hat_form() and stempelt else (60.0 if werkzeug in [W.MEER, W.GEBIET] else 40.0)
 		groessen[werkzeug] = minf(groessen[werkzeug], weit)
@@ -800,8 +934,12 @@ func _zeige_optionen() -> void:
 	if werkzeug == W.HANG and hang == Pinsel.Hang.VORSPRUNG:
 		_regler("Übergang", 0.5, 6.0, 0.5, hang_uebergang, "m", func(w: float) -> void: hang_uebergang = w).tooltip_text = "So breit läuft der Rand in den Hang aus, an hohen Wänden bis doppelt so weit. Klein wirkt er wie abgebrochen, groß wie eine sanfte Kuppe."
 		_regler("Unruhig", 0.0, 100.0, 5.0, unruhe, "%", func(w: float) -> void: unruhe = w).tooltip_text = "0 zeichnet glatte Ränder. Darüber wirkt der Vorsprung wie gewachsener Fels."
-	elif staerken[werkzeug] > 0.0 and not (werkzeug == W.HANG and hang == Pinsel.Hang.TEXTUR) and not (hat_form() and stempelt):
+	elif zieht_flaeche() and werkzeug in [W.HOEHER, W.TIEFER]:
+		_regler("Höhe" if werkzeug == W.HOEHER else "Tiefe", 0.1, 40.0, 0.1, flaechen_hoehe, "m", func(w: float) -> void: flaechen_hoehe = w, true).tooltip_text = "So viel ändert sich die ganze Fläche auf einmal."
+	elif staerken[werkzeug] > 0.0 and not (hat_form() and stempelt):
 		_regler("Dichte" if werkzeug in [W.STREUEN, W.FOLIAGE] else "Stärke", 5.0, 100.0, 5.0, staerken[werkzeug], "%", func(w: float) -> void: staerken[werkzeug] = w)
+	if zieht_flaeche() and werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.TOENUNG]:
+		_regler("Rand", 0.0, 30.0, 0.5, flaechen_rand, "m", func(w: float) -> void: flaechen_rand = w).tooltip_text = "So breit läuft die Fläche am Rand weich aus. 0 gibt eine harte Kante."
 	if hat_form():
 		_zeige_form_einstellungen()
 	if werkzeug in [W.BODEN, W.TOENUNG]:
@@ -811,6 +949,8 @@ func _zeige_optionen() -> void:
 			"Hebt nur an, was tiefer liegt als die Stelle, an der du ansetzt, und nie darüber hinaus.\nUmschalt: Kuppen bis auf diese Höhe abtragen." if werkzeug == W.HOEHER
 			else "Senkt nur ab, was höher liegt als die Stelle, an der du ansetzt, und nie tiefer.\nUmschalt: Senken bis auf diese Höhe füllen.",
 			begrenzt, func(w: bool) -> void: begrenzt = w)
+	if werkzeug == W.GRAS:
+		_zeige_gras()
 	if werkzeug == W.EBNEN:
 		_zeige_feste_hoehe()
 	if werkzeug == W.PLATEAU:
@@ -818,14 +958,45 @@ func _zeige_optionen() -> void:
 	if tiefen.has(werkzeug):
 		_zeige_tiefe()
 		_haken("Sandufer", "Malt einen Streifen Sand rund um das Wasser.", sandufer, func(w: bool) -> void: sandufer = w)
-	if werkzeug == W.KANTE:
-		_regler("Höhe", 0.5, 2.0, 0.1, kanten_hoehe, "m", func(w: float) -> void: kanten_hoehe = w)
 	if werkzeug == W.STRASSE:
+		_regler("Ungenau", 0.0, 100.0, 5.0, strasse_ungenau, "%", func(w: float) -> void: strasse_ungenau = w).tooltip_text = UNGENAU
 		_haken("Boden darunter ebnen", "Glättet den Boden unter der Straße. Führt sie über eine Stufe, entsteht eine Rampe.", strasse_ebnen, func(w: bool) -> void: strasse_ebnen = w)
 	if werkzeug == W.RADIERER:
 		_haken("Auch Straßen und Boden", "Setzt den Boden zusätzlich auf Wiese zurück und entfernt Tönungen.", auch_boden, func(w: bool) -> void: auch_boden = w)
-	if hat_ecken():
-		_haken("Eckiger Pinsel", "Für gerade Kanten und rechte Winkel.", eckig, func(w: bool) -> void: eckig = w)
+
+
+const UNGENAU := "Lässt den Rand zufällig schwanken, wie bei einem ausgetretenen Weg. Bei 0 ist er glatt und überall gleich breit."
+
+## Pinsel oder Flaeche, rund oder eckig.
+func _zeige_form_wahl() -> void:
+	_optionen.add_child(_zeile("Werkzeug", _umschalter([
+		["Pinsel", "Malt, solange du die Maustaste hältst.", not als_flaeche, func() -> void: als_flaeche = false],
+		["Fläche", "Mit gedrückter Maustaste aufziehen und loslassen, dann ist die ganze Fläche fertig.\nStrg: gleich lange Seiten. Esc bricht ab.", als_flaeche, func() -> void: als_flaeche = true]])))
+	if hat_ecken() or als_flaeche:
+		_optionen.add_child(_zeile("Form", _umschalter([
+			["Rund", "Kreis, als Fläche auch Ellipse.", not eckig, func() -> void: eckig = false],
+			["Eckig", "Für gerade Kanten und rechte Winkel.", eckig, func() -> void: eckig = true]])))
+
+
+## Knoepfe nebeneinander, von denen immer einer gedrueckt ist: [Text, Erklaerung, gewaehlt, was er tut].
+func _umschalter(knoepfe: Array) -> HBoxContainer:
+	var kasten := HBoxContainer.new()
+	var gruppe := ButtonGroup.new()
+	for angaben: Array in knoepfe:
+		var k := Button.new()
+		k.text = angaben[0]
+		k.tooltip_text = angaben[1]
+		k.toggle_mode = true
+		k.button_group = gruppe
+		k.button_pressed = angaben[2]
+		k.size_flags_horizontal = SIZE_EXPAND_FILL
+		k.pressed.connect(func() -> void:
+			angaben[3].call()
+			einstellung_geaendert.emit()
+			zeige_spaeter())
+		_markiere_auswahl(k)
+		kasten.add_child(k)
+	return kasten
 
 
 ## Auswahl der Pinselform fuer Hoeher und Tiefer.
@@ -943,6 +1114,108 @@ func _zeige_neigung() -> void:
 			regler[0].value = w))
 
 
+func _zeige_gras() -> void:
+	var skala := EditorInterface.get_editor_scale()
+	var liste := ItemList.new()
+	liste.auto_height = true
+	liste.icon_mode = ItemList.ICON_MODE_TOP
+	liste.fixed_icon_size = Vector2i.ONE * int(56 * skala)
+	liste.fixed_column_width = int(66 * skala)
+	liste.add_theme_font_size_override(&"font_size", int(get_theme_font_size(&"main_size", &"EditorFonts") * 0.72))
+	liste.max_columns = 0
+	liste.same_column_width = true
+	liste.max_text_lines = 2
+	liste.add_item("Halme", _symbol("gras"))
+	liste.set_item_tooltip(0, "Gezeichnete Halme, deren Zahl, Höhe und Breite du frei einstellst.")
+	for g in _gras_typen:
+		var i := liste.add_item(g.name, _typbild(g))
+		liste.set_item_tooltip(i, "%s\nFertiges Modell, etwa %s m hoch\n%s" % [g.name, String.num(g.eigene_hoehe(), 2).replace(".", ","), g.resource_path])
+	liste.select(_gras_typen.find(gras_modell) + 1)
+	liste.item_selected.connect(func(i: int) -> void: _waehle_grasmodell(_gras_typen[i - 1] if i else null))
+	_optionen.add_child(liste)
+	var neu := Button.new()
+	neu.text = "+ Eigenes Grasmodell …"
+	neu.tooltip_text = "Ein ganzes Büschel je Modell, Ursprung am Fuß, möglichst unter 200 Dreiecken. Mehrere werden gemischt.\nHeißt ein Bild im selben Ordner wie das Modell, wird es zum Vorschaubild."
+	neu.pressed.connect(func() -> void: _waehle_foliage(false, _erstelle_gras))
+	_optionen.add_child(neu)
+	if gras_modell:
+		_zeige_grasmodell()
+		return
+	var arten := HBoxContainer.new()
+	for art: Array in [["Rasen", 24.0, 0.15, 2.0, 8.0], ["Wiese", 16.0, 0.4, 4.0, 5.0], ["Hoch", TerrainDaten.GRAS_HALME, TerrainDaten.GRAS_HOEHE, TerrainDaten.GRAS_BREITE, TerrainDaten.GRAS_BUESCHEL]]:
+		var k := Button.new()
+		k.text = art[0]
+		k.size_flags_horizontal = SIZE_EXPAND_FILL
+		k.tooltip_text = "Stellt die Regler darunter passend ein."
+		k.pressed.connect(func() -> void:
+			gras_halme = art[1]
+			gras_hoehe = art[2]
+			gras_breite = art[3]
+			gras_bueschel = art[4]
+			zeige_spaeter())
+		arten.add_child(k)
+	_optionen.add_child(arten)
+	_regler("Dichte", 1.0, 60.0, 1.0, gras_halme, "Halme", func(w: float) -> void: gras_halme = w, true).tooltip_text = "So viele Halme hat jedes Büschel.\nDichtes Gras kostet Leistung, vor allem auf Handys."
+	_regler("Höhe", 0.05, 3.0, 0.05, gras_hoehe, "m", func(w: float) -> void: gras_hoehe = w, true).tooltip_text = "Ab 0,5 m gilt es im Spiel als hohes Gras und löst dessen Signale aus."
+	_regler("Breite", 0.5, 30.0, 0.5, gras_breite, "cm", func(w: float) -> void: gras_breite = w, true).tooltip_text = "Breite eines Halms am Boden. Schmale Halme wirken feiner, brauchen aber mehr Dichte."
+	_regler("Büschel", 0.5, 20.0, 0.5, gras_bueschel, "/m²", func(w: float) -> void: gras_bueschel = w, true).tooltip_text = "So viele Büschel stehen auf einem Quadratmeter. Mehr schließt Lücken zwischen ihnen."
+
+
+## Waehlt ein Modell mit seiner eigenen Groesse und der Dichte, die dazu passt.
+func _waehle_grasmodell(g: TerrainGrasTyp) -> void:
+	gras_modell = g
+	if g:
+		modell_dichte = clampf(g.dichte, 0.5, 20.0)
+		modell_hoehe = snappedf(clampf(g.eigene_hoehe(), 0.05, 3.0), 0.05)
+		modell_breite = 100.0
+	zeige_spaeter()
+
+
+func _zeige_grasmodell() -> void:
+	_regler("Dichte", 0.5, 20.0, 0.5, modell_dichte, "/m²", func(w: float) -> void: modell_dichte = w, true).tooltip_text = "So viele Büschel stehen auf einem Quadratmeter.\nDichtes Gras kostet Leistung, vor allem auf Handys."
+	_regler("Höhe", 0.05, 3.0, 0.05, modell_hoehe, "m", func(w: float) -> void: modell_hoehe = w, true).tooltip_text = "Das Modell wächst als Ganzes mit. Ab 0,5 m gilt es im Spiel als hohes Gras und löst dessen Signale aus."
+	_regler("Breite", 30.0, 300.0, 5.0, modell_breite, "%", func(w: float) -> void: modell_breite = w, true).tooltip_text = "Macht die Büschel schmaler oder ausladender, ohne die Höhe zu ändern."
+	var mehr := Button.new()
+	mehr.text = "Weitere Einstellungen …"
+	mehr.tooltip_text = "Name, Modelle, Farbe, Wind und Ausweichen im Inspektor ändern."
+	mehr.pressed.connect(func() -> void:
+		_mache_gras_eigen()
+		EditorInterface.inspect_object(gras_modell, "", true))
+	_optionen.add_child(mehr)
+	_zeige_herkunft(gras_modell)
+
+
+## Mitgelieferte Typen nie im Addon-Ordner aendern, siehe _mache_eigen().
+func _mache_gras_eigen() -> void:
+	if not gras_modell.resource_path.begins_with(TerrainGrasTyp.MITGELIEFERTES_GRAS):
+		return
+	var ziel := TerrainGrasTyp.EIGENES_GRAS.path_join(gras_modell.resource_path.get_file())
+	DirAccess.make_dir_recursive_absolute(TerrainGrasTyp.EIGENES_GRAS)
+	if speichere(gras_modell.duplicate(), ziel):
+		gras_modell = load(ziel)
+		if is_instance_valid(_terrain):
+			_terrain.baue_neu()
+		lade_typen()
+
+
+func _erstelle_gras(dateien: Array) -> void:
+	var g := TerrainGrasTyp.new()
+	var stamm: String = dateien[0].resource_path.get_file().get_basename()
+	g.name = stamm.capitalize()
+	g.modelle.assign(dateien)
+	g.vorschau = Vorschau.neben(dateien[0].resource_path)
+	g.dichte = 5.0
+	DirAccess.make_dir_recursive_absolute(TerrainGrasTyp.EIGENES_GRAS)
+	var ziel := "%s/%s.tres" % [TerrainGrasTyp.EIGENES_GRAS, stamm]
+	var nr := 2
+	while FileAccess.file_exists(ziel):
+		ziel = "%s/%s_%d.tres" % [TerrainGrasTyp.EIGENES_GRAS, stamm, nr]
+		nr += 1
+	if speichere(g, ziel):
+		_waehle_grasmodell(load(ziel))
+		lade_typen()
+
+
 func _zeige_feste_hoehe() -> void:
 	_haken("Feste Höhe", "Zieht den Boden auf eine eingestellte Höhe statt auf die, an der du ansetzt.\nGemessen wird vom Ursprung des Terrains aus.", hoehe_fest, func(w: bool) -> void:
 		hoehe_fest = w
@@ -993,16 +1266,33 @@ func _zeige_hang() -> void:
 		_markiere_auswahl(k)
 		raster.add_child(k)
 	_optionen.add_child(raster)
-	if hang == Pinsel.Hang.TEXTUR:
-		_zeige_hangtexturen()
 
 
+## Erst den Abhang waehlen, dann seine Textur.
 func _zeige_hangtexturen() -> void:
 	var a := _aussehen() if _aussehen() else TerrainAussehen.new()
 	var arten := a.haenge()
 	var standard := a.hang_standard if a.hang_standard in arten else 0
-	if hang_textur not in arten:
+	var da := haenge.liste if haenge else ([] as Array[Dictionary])
+	if hang_nr >= da.size():
+		hang_nr = -1
+	if hang_nr >= 0:
+		hang_textur = da[hang_nr].art if da[hang_nr].art in arten else standard
+	elif hang_textur not in arten:
 		hang_textur = standard
+	var wahl := OptionButton.new()
+	wahl.fit_to_longest_item = false
+	wahl.clip_text = true
+	wahl.add_item("Bitte wählen …" if da else "Kein Abhang auf dieser Karte", 0)
+	for nr in da.size():
+		var art: int = da[nr].art if da[nr].art in arten else standard
+		wahl.add_icon_item(_hang_bild(a, art, int(18 * EditorInterface.get_editor_scale())), "%d · %s · %d m hoch%s" % [nr + 1, haenge.gegend(nr), maxi(roundi(da[nr].hoch - da[nr].tief), 1), " · gemischt" if da[nr].gemischt else ""], nr + 1)
+	wahl.select(hang_nr + 1)
+	wahl.disabled = da.is_empty()
+	wahl.tooltip_text = "Die Abhänge dieser Karte, der größte zuerst. Der gewählte ist im Gelände umrandet.\nAnklicken im Gelände geht auch. Was als Fels zu sehen ist, zählt als Abhang."
+	wahl.item_selected.connect(func(i: int) -> void: hang_gewaehlt.emit(i - 1))
+	_optionen.add_child(_zeile("Abhang", wahl))
+	_optionen.add_child(_ueberschrift("Textur für Abhang %d" % (hang_nr + 1) if hang_nr >= 0 else "Texturen"))
 	var raster := GridContainer.new()
 	raster.columns = 2
 	var gruppe := ButtonGroup.new()
@@ -1019,14 +1309,22 @@ func _zeige_hangtexturen() -> void:
 		k.size_flags_horizontal = SIZE_EXPAND_FILL
 		k.pressed.connect(func() -> void:
 			hang_textur = art
+			if hang_nr >= 0:
+				hangtextur_gewuenscht.emit(art)
 			zeige_spaeter())
 		_markiere_auswahl(k)
 		raster.add_child(k)
 	_optionen.add_child(raster)
+	if hang_nr >= 0 and da[hang_nr].art >= 0:
+		var zurueck := Button.new()
+		zurueck.text = "Zurück zum Standard"
+		zurueck.tooltip_text = "Dieser Abhang richtet sich wieder nach der Textur für alle Abhänge."
+		zurueck.pressed.connect(func() -> void: hangtextur_gewuenscht.emit(-1))
+		_optionen.add_child(zurueck)
 	var alle := Button.new()
 	alle.text = "Ist Standard für alle Abhänge" if hang_textur == standard else "Als Standard für alle Abhänge"
 	alle.disabled = hang_textur == standard
-	alle.tooltip_text = "Gilt überall, wo nichts anderes gemalt ist, auf allen Karten mit diesem Aussehen."
+	alle.tooltip_text = "Gilt für jeden Abhang, dem du keine eigene Textur gegeben hast, auf allen Karten mit diesem Aussehen."
 	alle.pressed.connect(func() -> void: boden_gewuenscht.emit(TerrainDaten.Boden.FELS, &"hang_standard", hang_textur))
 	_optionen.add_child(alle)
 	var neu := Button.new()
@@ -1060,6 +1358,133 @@ func _erstelle_hangtextur(textur: Texture2D) -> void:
 	t.groesse = 6.0 # Felswaende wirken mit grossen Kacheln besser.
 	hang_textur = platz - TerrainAussehen.HANG + TerrainAussehen.HANG_FEST
 	eigener_boden_gewuenscht.emit(t, platz)
+	if hang_nr >= 0:
+		hangtextur_gewuenscht.emit(hang_textur)
+
+#endregion
+
+#region Eigene Assets
+
+func _pruefe_assets_spaeter() -> void:
+	if not _assets_offen:
+		_assets_offen = true
+		_pruefe_assets.call_deferred()
+
+
+## Bringt die Typen auf den Stand der cfg und zeigt, was dabei auffiel.
+func _pruefe_assets() -> void:
+	_assets_offen = false
+	if EditorInterface.get_resource_filesystem().is_scanning():
+		return # Danach meldet sich Godot noch einmal.
+	var pfad := _import.cfg_pfad()
+	_assets_zeit = FileAccess.get_modified_time(pfad) if FileAccess.file_exists(pfad) else 0
+	var davor := Import.verwaist.duplicate()
+	_import.laufe(speichere)
+	if _import.geaendert or davor != Import.verwaist:
+		lade_typen()
+		zeige_spaeter()
+		if is_instance_valid(_terrain):
+			_terrain._typ_geaendert()
+	if _import.boden_texturen:
+		# Nicht selbst neu importieren: Mitten in einem verzoegerten Aufruf bringt das Godot zum Absturz. Beim Durchsuchen
+		# des Projekts sieht es die geaenderte Einstellung und erledigt das in Ruhe.
+		var umgestellt := false
+		for textur in _import.boden_texturen:
+			umgestellt = _schalte_mipmaps_ein(textur, false) or umgestellt
+		if umgestellt:
+			EditorInterface.get_resource_filesystem().scan.call_deferred()
+	for text in _import.hinweise if _import.geaendert else PackedStringArray():
+		_melde(text)
+	var fehler := "\n".join(_import.fehler)
+	if fehler and fehler != _assets_gemeldet[0]:
+		_melde("%s: %s" % [Import.DATEI, _import.fehler[0]] + (" Und %d weitere." % (_import.fehler.size() - 1) if _import.fehler.size() > 1 else ""), true)
+	var neue := "\n".join(_import.neue)
+	if neue and neue != _assets_gemeldet[1]:
+		_melde("%s in %s. Links in der Leiste eintragen." % [_anzahl_dateien(_import.neue.size()), _import.ordner])
+	_assets_gemeldet = [fehler, neue]
+	_zeige_assets()
+
+
+static func _anzahl_dateien(zahl: int) -> String:
+	return "Eine neue Datei" if zahl == 1 else "%d neue Dateien" % zahl
+
+
+func _zeige_assets() -> void:
+	for kind in _assets.get_children():
+		_assets.remove_child(kind)
+		kind.queue_free()
+	_assets.visible = _import.neue.size() > 0 or _import.fehler.size() > 0
+	if not _assets.visible:
+		return
+	_assets.add_child(_ueberschrift("Eigene Assets"))
+	if _import.neue:
+		var neu := Button.new()
+		neu.text = "%s eintragen" % _anzahl_dateien(_import.neue.size())
+		neu.icon = get_theme_icon(&"Add", &"EditorIcons")
+		neu.tooltip_text = "Schreibt passende Einträge in %s. Die Art rät das Addon aus Ordner und Dateiname, dort lässt sie sich ändern.\n\n%s" % [Import.DATEI, "\n".join(_import.neue.slice(0, 20)) + ("\n…" if _import.neue.size() > 20 else "")]
+		neu.pressed.connect(_trage_assets_ein)
+		_assets.add_child(neu)
+	for text in _import.fehler.slice(0, 3):
+		var zeile := Label.new()
+		zeile.text = text
+		zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		zeile.add_theme_color_override(&"font_color", get_theme_color(&"error_color", &"Editor"))
+		_assets.add_child(zeile)
+	if _import.fehler:
+		var auf := Button.new()
+		auf.text = "%s öffnen" % Import.DATEI
+		if _import.fehler.size() > 3:
+			auf.text += " (%d Fehler)" % _import.fehler.size()
+		auf.tooltip_text = "\n".join(_import.fehler)
+		auf.pressed.connect(_oeffne_assets)
+		_assets.add_child(auf)
+	_assets.add_child(HSeparator.new())
+
+
+func _trage_assets_ein() -> void:
+	var titel := _import.trage_ein()
+	if titel.is_empty():
+		_melde("%s lässt sich nicht schreiben." % _import.cfg_pfad(), true)
+		return
+	_melde("Eingetragen: %s. Stimmt eine Art nicht, ändere sie in %s." % [", ".join(titel), Import.DATEI])
+	_pruefe_assets_spaeter()
+
+
+func _oeffne_assets() -> void:
+	if not _import.bereite_vor():
+		_melde("%s lässt sich nicht anlegen." % _import.cfg_pfad(), true)
+		return
+	OS.shell_open(ProjectSettings.globalize_path(_import.cfg_pfad()))
+	EditorInterface.get_resource_filesystem().scan()
+
+
+## Ersetzte Modelle sollen auch auf den Karten neu erscheinen, die offen sind.
+func _modelle_neu_importiert(pfade: PackedStringArray) -> void:
+	for t: Resource in _typen + _foliage_typen + _gras_typen:
+		var feld := &"szenen" if t is TerrainObjektTyp else &"modelle"
+		var szenen: Array[PackedScene] = t.get(feld).duplicate()
+		var betroffen := false
+		for i in szenen.size():
+			if szenen[i] and pfade.has(szenen[i].resource_path):
+				# Godot behaelt die alte Fassung im Speicher, solange ein Typ sie benutzt.
+				szenen[i] = ResourceLoader.load(szenen[i].resource_path, "", ResourceLoader.CACHE_MODE_REPLACE_DEEP)
+				betroffen = true
+		if betroffen:
+			t.set(feld, szenen) # Meldet die Aenderung an alle offenen Karten.
+
+
+## Sagt bei einem Typ aus der cfg, was dort festgelegt ist. Das gewinnt immer gegen die Leiste.
+func _zeige_herkunft(t: Resource) -> void:
+	var marke: Dictionary = t.get_meta(&"asset", {}) if t else {}
+	if marke.is_empty():
+		return
+	var zeile := Label.new()
+	zeile.text = "Aus %s: %s" % [Import.DATEI, ", ".join(marke.schluessel)]
+	zeile.tooltip_text = "[%s/%s]\nDiese Werte bestimmt die cfg, Änderungen hier halten nicht. Alles andere kannst du hier einstellen." % [marke.art, marke.kennung]
+	zeile.mouse_filter = Control.MOUSE_FILTER_STOP
+	zeile.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	zeile.modulate.a = 0.75
+	_optionen.add_child(zeile)
 
 #endregion
 
@@ -1079,8 +1504,12 @@ func lade_typen(nur_neue := false) -> void:
 		var t := load(EIGENE.path_join(datei)) as TerrainObjektTyp
 		if t and not _typen.has(t):
 			_typen.append(t)
-	if typ == null or not _typen.has(typ):
-		_waehle_typ(typ.gueltige_fassung() if typ and _typen.has(typ.gueltige_fassung()) else (_typen[0] if _typen else null))
+	for w: int in REIHEN:
+		var bisher := (_reihentyp.get(w) as TerrainObjektTyp).gueltige_fassung() if _reihentyp.get(w) else null
+		var passende := _typen_fuer(w)
+		_reihentyp[w] = bisher if bisher in passende else (passende[0] if passende else null)
+	if REIHEN.has(werkzeug) and typ != _reihentyp[werkzeug]:
+		_waehle_typ(_reihentyp[werkzeug])
 	for i in streu_typen.size():
 		streu_typen[i] = streu_typen[i].gueltige_fassung()
 	streu_typen.assign(streu_typen.filter(func(t: TerrainObjektTyp) -> bool: return _typen.has(t)))
@@ -1100,7 +1529,7 @@ func lade_typen(nur_neue := false) -> void:
 			_gebiete.append(g)
 	if not _gebiete.has(gebiet):
 		gebiet = _gebiete[0] if _gebiete else null
-	var bisher := _foliage_typen.duplicate()
+	var bisheriges := _foliage_typen.duplicate()
 	_foliage_typen.clear()
 	for datei in _tres_dateien(TerrainFoliageTyp.MITGELIEFERT):
 		var f := load(TerrainFoliageTyp.MITGELIEFERT.path_join(datei)) as TerrainFoliageTyp
@@ -1115,6 +1544,18 @@ func lade_typen(nur_neue := false) -> void:
 		foliage_gewaehlt.append(_foliage_typen[0])
 	if not _foliage_typen.has(foliage_aktiv):
 		foliage_aktiv = foliage_gewaehlt[-1] if foliage_gewaehlt else null
+	var bisheriges_gras := _gras_typen.duplicate()
+	_gras_typen.clear()
+	for datei in _tres_dateien(TerrainGrasTyp.MITGELIEFERTES_GRAS):
+		var g := load(TerrainGrasTyp.MITGELIEFERTES_GRAS.path_join(datei)) as TerrainGrasTyp
+		if g:
+			_gras_typen.append(g.gueltige_fassung())
+	for datei in _tres_dateien(TerrainGrasTyp.EIGENES_GRAS):
+		var g := load(TerrainGrasTyp.EIGENES_GRAS.path_join(datei)) as TerrainGrasTyp
+		if g and not _gras_typen.has(g):
+			_gras_typen.append(g)
+	if gras_modell and not _gras_typen.has(gras_modell):
+		gras_modell = null
 	var bisherige := _aufkleber_typen.duplicate()
 	_aufkleber_typen.clear()
 	for datei in _tres_dateien(TerrainAufkleberTyp.MITGELIEFERT):
@@ -1127,48 +1568,143 @@ func lade_typen(nur_neue := false) -> void:
 			_aufkleber_typen.append(a)
 	if not _aufkleber_typen.has(aufkleber_typ):
 		_waehle_aufkleber(_aufkleber_typen[0] if _aufkleber_typen else null)
-	if (werkzeug in [W.REIHE, W.STREUEN] and (not nur_neue or vorher[0] != _typen)) or (werkzeug == W.ZONE and (not nur_neue or vorher[1] != _zonen)) \
+	if ((REIHEN.has(werkzeug) or werkzeug == W.STREUEN) and (not nur_neue or vorher[0] != _typen)) or (werkzeug == W.ZONE and (not nur_neue or vorher[1] != _zonen)) \
 			or (werkzeug == W.GEBIET and (not nur_neue or vorher[2] != _gebiete)) \
-			or (werkzeug == W.FOLIAGE and bisher != _foliage_typen) or (werkzeug == W.AUFKLEBER and bisherige != _aufkleber_typen):
+			or (werkzeug == W.GRAS and bisheriges_gras != _gras_typen) or (werkzeug == W.FOLIAGE and bisheriges != _foliage_typen) or (werkzeug == W.AUFKLEBER and bisherige != _aufkleber_typen):
 		_zeige_optionen()
 
 
 func _tres_dateien(ordner: String) -> Array:
-	return Array(DirAccess.get_files_at(ordner)).filter(func(d: String) -> bool: return d.get_extension() == "tres") if DirAccess.dir_exists_absolute(ordner) else []
+	return Array(DirAccess.get_files_at(ordner)).filter(func(d: String) -> bool: return d.get_extension() == "tres" and not Import.verwaist.has(ordner.path_join(d))) if DirAccess.dir_exists_absolute(ordner) else []
 
 
 func _waehle_typ(t: TerrainObjektTyp) -> void:
 	typ = t
 	if t:
 		abstand = t.abstand
+	if REIHEN.has(werkzeug):
+		_reihentyp[werkzeug] = t
+
+
+## Alle Typen, die unter diesem Werkzeug stehen.
+func _typen_fuer(w: int) -> Array[TerrainObjektTyp]:
+	return _typen.filter(func(t: TerrainObjektTyp) -> bool: return t.gruppe() == REIHEN[w][0])
+
+
+## Das Vorschaubild eines Typs. Fehlt es, steht dort ein Fragezeichen.
+func _typbild(t: Resource) -> Texture2D:
+	var bild := Vorschau.bild_von(t)
+	return ImageTexture.create_from_image(bild) if bild else _symbol("ohne_bild")
+
+
+## Auswahl mit Vorschaubildern. "gewaehlt" bekommt bei jedem Klick den Typ und ob er jetzt an ist.
+func _typenliste(typen: Array[TerrainObjektTyp], an: Array, mehrere: bool, gewaehlt: Callable) -> ItemList:
+	var skala := EditorInterface.get_editor_scale()
+	var liste := ItemList.new()
+	liste.auto_height = true
+	liste.icon_mode = ItemList.ICON_MODE_TOP
+	liste.fixed_icon_size = Vector2i.ONE * int(56 * skala)
+	liste.fixed_column_width = int(66 * skala)
+	liste.add_theme_font_size_override(&"font_size", int(get_theme_font_size(&"main_size", &"EditorFonts") * 0.72)) # Sonst brechen laengere Namen mitten im Wort um.
+	liste.max_columns = 0
+	liste.same_column_width = true
+	liste.max_text_lines = 2
+	liste.select_mode = ItemList.SELECT_TOGGLE if mehrere else ItemList.SELECT_SINGLE
+	for t in typen:
+		var i := liste.add_item(t.name, _typbild(t))
+		liste.set_item_tooltip(i, "%s\n%s\n%s%s" % [t.name, "Schließt lückenlos an" if t.art == TerrainObjektTyp.Art.KETTE else ("Einzeln, wächst an Abhängen" if t.am_hang() else "Einzeln, Abstand etwa %s m" % String.num(t.abstand, 1).replace(".", ",")),
+				t.resource_path, "" if Vorschau.pfad_von(t) else "\nDas Vorschaubild fehlt noch."])
+		if t in an:
+			liste.select(i, not mehrere)
+	if mehrere:
+		liste.multi_selected.connect(func(i: int, ist_an: bool) -> void: gewaehlt.call(typen[i], ist_an))
+	else:
+		liste.item_selected.connect(func(i: int) -> void: gewaehlt.call(typen[i], true))
+	return liste
 
 
 func _zeige_typen() -> void:
-	var liste := ItemList.new()
-	liste.auto_height = true
-	liste.fixed_icon_size = Vector2i.ONE * int(18 * EditorInterface.get_editor_scale())
-	for t in _typen:
-		var i := liste.add_item(t.name, _symbol("kette" if t.art == TerrainObjektTyp.Art.KETTE else "reihe"))
-		liste.set_item_tooltip(i, "%s\n%s" % ["Schließt lückenlos an" if t.art == TerrainObjektTyp.Art.KETTE else ("Einzeln, wächst an Abhängen" if t.am_hang() else "Einzeln mit Abstand"), t.resource_path])
-		if t == typ:
-			liste.select(i)
-	liste.item_selected.connect(func(i: int) -> void:
-		_waehle_typ(_typen[i])
+	var liste := _typenliste(_typen_fuer(werkzeug), [typ], false, func(t: TerrainObjektTyp, _an: bool) -> void:
+		_waehle_typ(t)
 		einstellung_geaendert.emit()
 		_zeige_optionen.call_deferred())
 	_typen_liste = liste
 	_optionen.add_child(liste)
+	var angaben: Array = REIHEN[werkzeug]
 	var neu := Button.new()
-	neu.text = "+ Neuer Typ …"
-	neu.tooltip_text = "Eigene Art von Hecke, Baum, Zaun, Laterne … anlegen. Lange Modelle werden automatisch zu Ketten."
-	neu.pressed.connect(func() -> void: _waehle_modelle("Modelle für den neuen Typ (mehrere werden gemischt)", true, _erstelle_typ))
+	neu.text = angaben[1]
+	neu.tooltip_text = "Erst die Modelle wählen, dann ein Vorschaubild. Heißt ein Bild im selben Ordner wie das Modell, wird es von selbst genommen.\nWas die Modelle erfüllen müssen, steht in addons/terrain_editor/MODELLE.md."
+	neu.pressed.connect(func() -> void: _waehle_modelle("Modelle für %s (mehrere werden gemischt)" % angaben[2], true, func(pfade: PackedStringArray) -> void: _erstelle_typ(pfade, angaben[0])))
 	_optionen.add_child(neu)
 	if typ == null:
 		return
-	if typ.art == TerrainObjektTyp.Art.EINZELN:
+	if werkzeug == W.BAUM:
+		_zeige_baum()
+	elif typ.art == TerrainObjektTyp.Art.EINZELN:
 		_regler("Abstand", 0.5, 15.0, 0.1, abstand, "m", func(w: float) -> void: abstand = w)
 		_regler("Reihen", 1, 5, 1, reihen, "×", func(w: float) -> void: reihen = int(w))
+	else:
+		var achse := OptionButton.new()
+		for name_: String in ["Längere Seite", "X", "Z"]:
+			achse.add_item(name_)
+		achse.select(typ.laengsachse)
+		achse.tooltip_text = "Welche Seite des Modells der Linie folgt. Liegen die Teile quer, hier umstellen."
+		achse.item_selected.connect(func(i: int) -> void: _aendere_typ(&"laengsachse", i))
+		_optionen.add_child(_zeile("Längs", achse))
+	if typ.spannt:
+		_regler("Wölbung", 0.0, 25.0, 1.0, typ.woelbung * 100.0, "%", func(w: float) -> void: _aendere_typ(&"woelbung", w / 100.0)).tooltip_text = "So weit hebt sich die Mitte, gemessen an der Länge der Brücke. 0 ist gerade."
+	_zeige_vorschau()
 	_zeige_modelle()
+
+
+func _zeige_baum() -> void:
+	_regler_groesse = _regler("Größe", 20.0, 300.0, 5.0, baum_groesse, "%", func(w: float) -> void: baum_groesse = w, true)
+	_regler_groesse.tooltip_text = "Schneller: Strg + Mausrad in der 3D-Ansicht"
+	_regler_drehung = _regler("Drehung", 0.0, 360.0, 1.0, baum_drehung, "°", func(w: float) -> void: baum_drehung = w)
+	_regler_drehung.tooltip_text = "Schneller: Strg + Umschalt + Mausrad in der 3D-Ansicht"
+	_haken("Jeden etwas anders", "Dreht jeden Baum zufällig, macht ihn etwas größer oder kleiner und wechselt die Modelle. Aus: Alle werden genau wie eingestellt.", baum_wuerfelt, func(w: bool) -> void:
+		baum_wuerfelt = w
+		wuerfle_baum()
+		zeige_spaeter())
+	if baum_wuerfelt or typ.szenen.size() < 2:
+		return
+	var modell := OptionButton.new()
+	modell.fit_to_longest_item = false
+	modell.clip_text = true
+	for szene in typ.szenen:
+		modell.add_item(szene.resource_path.get_file().get_basename().capitalize() if szene else "(fehlt)")
+	modell.select(baum_modell % typ.szenen.size())
+	modell.item_selected.connect(func(i: int) -> void:
+		baum_modell = i
+		einstellung_geaendert.emit())
+	_optionen.add_child(_zeile("Modell", modell))
+
+
+## Das Vorschaubild des gewaehlten Typs, zum Austauschen.
+func _zeige_vorschau() -> void:
+	var pfad := Vorschau.pfad_von(typ)
+	var k := Button.new()
+	k.text = pfad.get_file() if pfad else "Fehlt, bitte wählen …"
+	k.icon = _typbild(typ)
+	k.add_theme_constant_override(&"icon_max_width", int(24 * EditorInterface.get_editor_scale()))
+	k.clip_text = true
+	k.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	k.tooltip_text = "Vorschaubild für die Auswahl ändern, in jedem Bildformat.\n" + pfad
+	k.pressed.connect(func() -> void: _waehle_vorschau("Vorschaubild für %s wählen" % typ.name, func(neu: String) -> void: _aendere_typ(&"vorschau", neu)))
+	_optionen.add_child(_zeile("Vorschau", k))
+
+
+func _waehle_vorschau(titel: String, danach: Callable) -> void:
+	_oeffne_dialog(titel, false, ", ".join(Vorschau.ENDUNGEN.map(func(e: String) -> String: return "*." + e)), "Bilder", func(pfade: PackedStringArray) -> void:
+		if Vorschau.lies(pfade[0]) == null:
+			_melde("%s lässt sich nicht als Bild lesen." % pfade[0].get_file(), true)
+			return
+		danach.call(pfade[0]))
+
+
+func _aendere_typ(was: StringName, wert: Variant) -> void:
+	_mache_eigen()
+	typ_gewuenscht.emit(typ, was, wert)
 
 
 ## Die Modelle des gewaehlten Typs mit Knoepfen zum Ersetzen und Entfernen.
@@ -1210,6 +1746,7 @@ func _zeige_modelle() -> void:
 		_mache_eigen()
 		EditorInterface.inspect_object(typ, "", true))
 	_optionen.add_child(mehr)
+	_zeige_herkunft(typ)
 
 
 func _original() -> TerrainObjektTyp:
@@ -1295,6 +1832,7 @@ func _zeige_aufkleber() -> void:
 		_mache_aufkleber_eigen()
 		EditorInterface.inspect_object(aufkleber_typ, "", true))
 	_optionen.add_child(mehr)
+	_zeige_herkunft(aufkleber_typ)
 
 
 func _aendere_aufkleber(was: StringName, wert: Variant) -> void:
@@ -1489,7 +2027,17 @@ func _zeige_foliage() -> void:
 	if foliage_aktiv == null:
 		return
 	_optionen.add_child(_ueberschrift("Typ: " + foliage_aktiv.name))
-	_regler("Je m²", 0.1, 16.0, 0.1, foliage_aktiv.dichte, "", func(w: float) -> void: _aendere_foliage(&"dichte", w), true).tooltip_text = "Pflanzen je Quadratmeter bei voller Pinseldichte."
+	var dichte := _regler("Je m²", 0.1, 100.0, 0.1, foliage_aktiv.dichte, "", func(w: float) -> void:
+		_aendere_foliage(&"dichte", w)
+		_zeige_dichte_hinweis(), true)
+	dichte.tooltip_text = "Pflanzen je Quadratmeter bei voller Pinseldichte. Eintippen geht auch über den Regler hinaus.\nSehr dichter Bewuchs kostet Leistung, vor allem auf Handys. Eine kleinere Sichtweite gleicht das aus."
+	dichte.allow_greater = true
+	dichte.set_value_no_signal(foliage_aktiv.dichte)
+	_dichte_hinweis = Label.new()
+	_dichte_hinweis.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_dichte_hinweis.modulate = Color(1.0, 0.8, 0.4)
+	_optionen.add_child(_dichte_hinweis)
+	_zeige_dichte_hinweis()
 	if foliage_aktiv.bilder:
 		_regler("Höhe", 0.05, 3.0, 0.05, foliage_aktiv.bild_hoehe, "m", func(w: float) -> void: _aendere_foliage(&"bild_hoehe", w))
 	_regler("Wind", 0.0, 1.0, 0.05, foliage_aktiv.wind, "", func(w: float) -> void: _aendere_foliage(&"wind", w))
@@ -1533,6 +2081,14 @@ func _zeige_foliage() -> void:
 		_mache_foliage_eigen()
 		EditorInterface.inspect_object(foliage_aktiv, "", true))
 	_optionen.add_child(mehr)
+	_zeige_herkunft(foliage_aktiv)
+
+
+## Sagt, wie viele Pflanzen rund um die Kamera stehen koennen, wenn es viele sind.
+func _zeige_dichte_hinweis() -> void:
+	var rundum := foliage_aktiv.dichte * PI * foliage_aktiv.sichtweite * foliage_aktiv.sichtweite
+	_dichte_hinweis.visible = rundum > 100000.0
+	_dichte_hinweis.text = "Bis zu %d.000 Pflanzen in Sichtweite. Für Handys Sichtweite verkleinern oder dünner malen." % roundi(rundum / 1000.0)
 
 
 func _aendere_foliage(was: StringName, wert: Variant) -> void:
@@ -1614,23 +2170,23 @@ func _zeige_streuen() -> void:
 	for am_hang: bool in [false, true]:
 		if am_hang:
 			_optionen.add_child(_ueberschrift("Für Abhänge"))
-		for t in _typen:
-			if t.art != TerrainObjektTyp.Art.EINZELN or t.am_hang() != am_hang:
-				continue
-			_haken(t.name, "Abstand etwa %s m" % String.num(t.abstand, 1).replace(".", ","), streu_typen.has(t), func(an: bool) -> void:
-				if an:
-					streu_typen.append(t)
-				else:
-					streu_typen.erase(t))
+		var passende := _typen.filter(func(t: TerrainObjektTyp) -> bool: return t.art == TerrainObjektTyp.Art.EINZELN and t.am_hang() == am_hang)
+		var liste := _typenliste(passende, streu_typen, true, func(t: TerrainObjektTyp, an: bool) -> void:
+			streu_typen.erase(t)
+			if an:
+				streu_typen.append(t)
+			einstellung_geaendert.emit())
+		liste.tooltip_text = "Anklicken wählt aus oder ab. Alle gewählten werden gemischt."
+		_optionen.add_child(liste)
 	var neu := Button.new()
 	neu.text = "+ Eigener Typ …"
 	neu.tooltip_text = "Eigene Modelle zum Verstreuen, z. B. Pilze, Muscheln oder Baumstümpfe. Mehrere werden gemischt."
-	neu.pressed.connect(func() -> void: _waehle_modelle("Modelle zum Verstreuen", true, func(pfade: PackedStringArray) -> void: _erstelle_typ(pfade, true)))
+	neu.pressed.connect(func() -> void: _waehle_modelle("Modelle zum Verstreuen", true, func(pfade: PackedStringArray) -> void: _erstelle_typ(pfade, K.SONSTIGES, true)))
 	_optionen.add_child(neu)
 	var haengend := Button.new()
 	haengend.text = "+ Eigener Typ für Abhänge …"
-	haengend.tooltip_text = "Eigene Modelle, die aus einer Wand wachsen. +Z des Modells muss vom Hang weg zeigen.\nFür anliegende Pflanzen wie Efeu danach bei Reihen unter „Weitere Einstellungen …“ den Standort umstellen."
-	haengend.pressed.connect(func() -> void: _waehle_modelle("Modelle für Abhänge", true, func(pfade: PackedStringArray) -> void: _erstelle_typ(pfade, true, true)))
+	haengend.tooltip_text = "Eigene Modelle, die aus einer Wand wachsen. +Z des Modells muss vom Hang weg zeigen.\nFür anliegende Pflanzen wie Efeu danach bei „Blumen“ unter „Weitere Einstellungen …“ den Standort umstellen."
+	haengend.pressed.connect(func() -> void: _waehle_modelle("Modelle für Abhänge", true, func(pfade: PackedStringArray) -> void: _erstelle_typ(pfade, K.PFLANZE, true, true)))
 	_optionen.add_child(haengend)
 	_haken("Nur wo es passt", "Lässt Wege und Wasser frei. An Abhängen ab etwa 37° wachsen nur die Typen für Abhänge, alle anderen nur auf flacherer Wiese, Waldboden und Sand.", nur_passend, func(w: bool) -> void: nur_passend = w)
 
@@ -1919,13 +2475,16 @@ func _zeige_linie() -> void:
 	var text := Label.new()
 	text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if linie == null:
-		text.text = "Klick eine der farbigen Linien an." if linien_zahl else "Auf dieser Karte gibt es noch keine. Nur Linien, die ab jetzt gezogen werden, lassen sich nachträglich ändern."
+		text.text = "Klick eine der farbigen Linien an." if linien_zahl else "Auf dieser Karte gibt es noch keine. Flüsse und Straßen aus Karten vor Version 1.3 lassen sich nicht nachträglich ändern."
 		_optionen.add_child(text)
 		return
 	var e := linie.einstellungen
-	_optionen.add_child(_ueberschrift(["Fluss", "Straße", "Sprungkante"][linie.art]))
-	if linie.art != TerrainLinie.Art.KANTE:
-		_regler("Breite", 1.0, 40.0, 0.5, linie.radius() * 2.0, "m", func(w: float) -> void: _aendere_linie(&"radius", w * 0.5), true)
+	if linie.art == TerrainLinie.Art.REIHE:
+		_zeige_reihenlinie()
+		_zeige_linienknoepfe(REIHEN_NAMEN[linie.typ.gruppe()])
+		return
+	_optionen.add_child(_ueberschrift(["Fluss", "Straße"][linie.art]))
+	_regler("Breite", 1.0, 40.0, 0.5, linie.radius() * 2.0, "m", func(w: float) -> void: _aendere_linie(&"radius", w * 0.5), true)
 	match linie.art:
 		TerrainLinie.Art.FLUSS:
 			var hoechstens: float = Pinsel.MAX_TIEFE[TerrainDaten.Wasserart.FLUSS]
@@ -1941,24 +2500,83 @@ func _zeige_linie() -> void:
 			var namen := BELAEGE.duplicate()
 			namen.merge(_eigene_boeden())
 			_boden_wahl(namen, e[&"boden"], func(i: int) -> void: _aendere_linie(&"boden", i))
+			var ungenau: float = e.get(&"ungenau", 0.0)
+			_regler("Ungenau", 0.0, 100.0, 5.0, ungenau * 100.0, "%", func(w: float) -> void: _aendere_linie(&"ungenau", w / 100.0)).tooltip_text = UNGENAU
+			var anders := Button.new()
+			anders.text = "Anderer Rand"
+			anders.icon = get_theme_icon(&"RandomNumberGenerator", &"EditorIcons")
+			anders.tooltip_text = "Würfelt den ungenauen Rand neu."
+			anders.pressed.connect(func() -> void:
+				if linie and linie.einstellungen.get(&"ungenau", 0.0) > 0.0:
+					_aendere_linie(&"ungenau_form", randi() % 100000)
+				else:
+					_melde("Stell erst „Ungenau“ über 0."))
+			_optionen.add_child(anders)
 			_haken("Boden darunter ebnen", "Glättet den Boden unter der Straße.", e[&"strasse_ebnen"], func(w: bool) -> void: _aendere_linie(&"strasse_ebnen", w))
-		TerrainLinie.Art.KANTE:
-			_regler("Höhe", 0.5, 2.0, 0.1, e[&"kanten_hoehe"], "m", func(w: float) -> void: _aendere_linie(&"kanten_hoehe", w))
-			var drehen := Button.new()
-			drehen.text = "Richtung umdrehen"
-			drehen.pressed.connect(func() -> void: _aendere_linie(&"umkehren", not linie.einstellungen[&"umkehren"]))
-			_optionen.add_child(drehen)
-	if linie.art != TerrainLinie.Art.KANTE:
-		var neu := Button.new()
-		neu.text = "An Gelände anpassen"
-		neu.icon = get_theme_icon(&"Reload", &"EditorIcons")
-		neu.tooltip_text = "Zieht die Linie auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast."
-		neu.pressed.connect(func() -> void: linie_gewuenscht.emit({}))
-		_optionen.add_child(neu)
+	var neu := Button.new()
+	neu.text = "An Gelände anpassen"
+	neu.icon = get_theme_icon(&"Reload", &"EditorIcons")
+	neu.tooltip_text = "Zieht die Linie auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast."
+	neu.pressed.connect(func() -> void: linie_gewuenscht.emit({}))
+	_optionen.add_child(neu)
+	_zeige_linienknoepfe(["anderem Fluss", "anderer Straße"][linie.art])
+
+
+const REIHEN_NAMEN := { K.STEG: "anderem Steg", K.BRUECKE: "anderer Brücke", K.MAUER: "anderer Mauer", K.BUSCH: "anderer Hecke", K.BAUM: "anderer Reihe", K.PFLANZE: "anderer Reihe", K.SONSTIGES: "anderer Reihe" }
+
+## Woraus eine Mauer, Hecke, Bruecke oder ein Steg besteht und wo sie Ecken hat.
+func _zeige_reihenlinie() -> void:
+	_optionen.add_child(_ueberschrift(linie.typ.name))
+	var passende := _typen.filter(func(t: TerrainObjektTyp) -> bool: return t.art == TerrainObjektTyp.Art.KETTE and t.gruppe() == linie.typ.gruppe())
+	var liste := _typenliste(passende, [linie.typ], false, func(t: TerrainObjektTyp, _an: bool) -> void: _aendere_linie(&"typ", t))
+	liste.tooltip_text = "Tauscht die ganze Reihe gegen eine andere aus."
+	_optionen.add_child(liste)
+	var innen := linien_punkt > 0 and linien_punkt < linie.punkte.size() - 1
+	_haken("Punkt ist eine Ecke", "Hier knickt die Reihe scharf ab, statt rund weiterzulaufen.", innen and linien_punkt < linie.ecken.size() and linie.ecken[linien_punkt] == 1, func(an: bool) -> void:
+		var ecken := linie.ecken.duplicate()
+		ecken.resize(linie.punkte.size())
+		ecken[linien_punkt] = int(an)
+		_aendere_linie(&"ecken", ecken))
+	var haken := _optionen.get_child(-1) as CheckBox
+	haken.disabled = not innen
+	if not innen:
+		haken.tooltip_text = "Markiere erst einen Punkt mitten auf der Linie."
+
+
+## Verbinden und loeschen, fuer alle Arten von Linien.
+func _zeige_linienknoepfe(anderer: String) -> void:
+	if linien_am_punkt > 1:
+		var los := Button.new()
+		los.text = "Von der Kreuzung lösen"
+		los.icon = get_theme_icon(&"Unlinked", &"EditorIcons")
+		los.tooltip_text = "Hier hängen %d Linien zusammen und bewegen sich gemeinsam. Danach lässt sich diese allein wegziehen." % linien_am_punkt
+		los.pressed.connect(func() -> void: loesen_gewuenscht.emit())
+		_optionen.add_child(los)
+	for ende in 2:
+		if linie.haengt(ende):
+			var an := Label.new()
+			var pfad := linie.verbinder[ende]
+			an.text = "%s hängt an „%s“." % [["Der Anfang", "Das Ende"][ende], pfad.get_slice("/", maxi(pfad.get_slice_count("/") - 2, 0))]
+			an.tooltip_text = "%s\nBewegst du das Objekt, zieht die Linie nach. Zieh den Punkt weg, um sie zu lösen." % pfad
+			an.mouse_filter = Control.MOUSE_FILTER_STOP
+			an.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			_optionen.add_child(an)
+	var dazu := Button.new()
+	dazu.text = "Jetzt die andere Linie anklicken …" if verbindet else "Mit %s verbinden …" % anderer
+	dazu.icon = _symbol("verbinden")
+	dazu.add_theme_constant_override(&"icon_max_width", int(16 * EditorInterface.get_editor_scale()))
+	dazu.toggle_mode = true
+	dazu.button_pressed = verbindet
+	dazu.tooltip_text = "Macht aus zwei Linien eine. Verbunden werden die beiden Enden, die am nächsten beieinander liegen, eine Lücke dazwischen wird gefüllt.\nModell, Breite und alle anderen Einstellungen gibt die markierte Linie vor. Esc bricht ab."
+	dazu.toggled.connect(func(an: bool) -> void:
+		verbindet = an
+		verbinden_gewuenscht.emit()
+		zeige_spaeter())
+	_optionen.add_child(dazu)
 	var weg := Button.new()
 	weg.text = "Linie löschen"
 	weg.icon = get_theme_icon(&"Remove", &"EditorIcons")
-	weg.tooltip_text = "Der Boden darunter wird wieder, wie er vorher war."
+	weg.tooltip_text = "Entfernt alle ihre Teile." if linie.art == TerrainLinie.Art.REIHE else "Der Boden darunter wird wieder, wie er vorher war."
 	weg.pressed.connect(func() -> void: linie_weg_gewuenscht.emit())
 	_optionen.add_child(weg)
 
@@ -2093,27 +2711,27 @@ func speichere(was: Resource, ziel := "") -> bool:
 	return true
 
 
-func _erstelle_typ(pfade: PackedStringArray, zum_streuen := false, am_hang := false) -> void:
-	var t := TerrainObjektTyp.new()
-	var breite := 0.5
-	var ketten := 0
-	var szenen := _lade_modelle(pfade, false, false, am_hang)
+## Ein Typ braucht ein Vorschaubild. Liegt keines neben dem ersten Modell, fragt ein zweiter Dialog danach.
+func _erstelle_typ(pfade: PackedStringArray, kategorie: TerrainObjektTyp.Kategorie, zum_streuen := false, am_hang := false) -> void:
+	var szenen := _lade_modelle(pfade, kategorie in [K.STEG, K.BRUECKE, K.MAUER], kategorie in [K.STEG, K.BRUECKE], am_hang)
 	if szenen.is_empty():
 		return
-	for szene in szenen:
-		var vorlage := Vorlage.new(szene)
-		breite = maxf(breite, vorlage.laenge)
-		if vorlage.laenge > minf(vorlage.masse.size.x, vorlage.masse.size.z) * 1.5:
-			ketten += 1
-	t.szenen = szenen
-	if am_hang:
-		t.standort = TerrainObjektTyp.Standort.HANG_AUFRECHT
+	var t := Import.typ_aus(szenen, kategorie, zum_streuen, am_hang)
 	t.name = pfade[0].get_file().get_basename().capitalize()
-	if ketten == szenen.size() and not zum_streuen:
-		t.art = TerrainObjektTyp.Art.KETTE
-	else:
-		t.abstand = snappedf(breite * 0.9, 0.1)
-	var stamm := EIGENE.path_join(pfade[0].get_file().get_basename())
+	if Vorschau.neben(pfade[0]):
+		t.vorschau = Vorschau.neben(pfade[0])
+		_lege_typ_an(t, pfade[0], zum_streuen)
+		return
+	# Erst wenn der Dialog fuer die Modelle ganz zu ist, geht der naechste auf.
+	(func() -> void:
+		_melde("Jeder Typ braucht ein Vorschaubild. Wähle eines für „%s“, sonst wird er nicht angelegt." % t.name)
+		_waehle_vorschau("Vorschaubild für „%s“ wählen (nötig)" % t.name, func(bild: String) -> void:
+			t.vorschau = bild
+			_lege_typ_an(t, pfade[0], zum_streuen))).call_deferred()
+
+
+func _lege_typ_an(t: TerrainObjektTyp, modell: String, zum_streuen: bool) -> void:
+	var stamm := EIGENE.path_join(modell.get_file().get_basename())
 	var ziel := stamm + ".tres"
 	var nr := 2
 	while FileAccess.file_exists(ziel):

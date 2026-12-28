@@ -22,10 +22,10 @@ signal gebiet_betreten(gebiet: TerrainGebiet)
 signal gebiet_verlassen(gebiet: TerrainGebiet)
 ## Der Spieler hat ein Gebiet betreten, bei dem unter "ereignis" etwas eingetragen ist.
 signal gebiet_ereignis(ereignis: StringName, gebiet: TerrainGebiet)
-## Der Spieler hat eine Sprungkante erreicht. "richtung" zeigt dorthin, wo es hinuntergeht.
-signal sprungkante(richtung: Vector3)
 ## Die Rastergroesse wurde umgestellt.
 signal raster_geaendert
+## Der Boden-Shader wurde umgestellt.
+signal boden_shader_geaendert
 
 const Vorlage := preload("terrain_vorlage.gd")
 const Kette := preload("terrain_kette.gd")
@@ -34,6 +34,7 @@ const Foliage := preload("terrain_foliage.gd")
 const Aufkleber := preload("terrain_aufkleber.gd")
 const Relief := preload("terrain_relief.gd")
 const Wellen := preload("terrain_wellen.gd")
+const Meer := preload("terrain_meer.gd")
 const Felsen := preload("terrain_felsen.gd")
 const Sicht := preload("terrain_sicht.gd")
 const Blende := preload("terrain_blende.gd")
@@ -59,10 +60,12 @@ const RASTER: Array[int] = [8, 16, 32] ## Waehlbare Kantenlaengen eines Blocks i
 const ZELLE := TerrainDaten.ZELLE
 const HANG_SCHWENK := deg_to_rad(28.0) ## So weit drehen sich Hangpflanzen hoechstens zur Seite.
 const FERN_AB := 70.0 ## Ab hier zeichnet ein groeberes Gitter. Bis dahin hat sich das feine schon angeglichen.
+const FERN_AB_SCHNELL := 35.0 ## Dasselbe mit dem schnellen Boden-Shader. Handys kosten viele Dreiecke mehr als Pixel in der Ferne.
 const SCHUERZE := 1.0
 const STUFE := 0.45 ## Groessere Spruenge des Spiegels zwischen zwei Punkten gehoeren zu einem Wasserfall.
+const HALME_JE_MODELL := 7 ## So viele Halme hat das Modell eines Grasbueschels.
 const WATEN := 0.3 ## Bis zu dieser Tiefe kann man ins Wasser laufen.
-const WAND := 2.5 ## Hoehe der unsichtbaren Waende ueber Wasser und Sprungkanten.
+const WAND := 2.5 ## Hoehe der unsichtbaren Waende ueber dem Wasser.
 const KEIN_WASSER := TerrainDaten.KEIN_WASSER
 ## So weit vor der Kante beginnt das Wasser zu ziehen, so weit hinter dem Aufprall beruhigt es sich.
 const FALL_VORLAUF := 6.0
@@ -90,6 +93,14 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export var stroemung_schiebt := true
 ## Ringe und Kielwasser um Spielfigur, Monster und alles mit einem TerrainSchwimmer.
 @export var wellen := true
+@export_group("Meer", "meer_")
+## So hoch werden die Wellen am Meer. Sie laufen auf den Strand und wieder zurueck. 0 laesst das Meer still liegen. Karten, die
+## aneinandergrenzen, brauchen dieselben drei Werte.
+@export_range(0.0, 1.5, 0.05, "suffix:m") var meer_wellenhoehe := 0.35: set = _setze_wellenhoehe
+## Von einem Wellenkamm zum naechsten.
+@export_range(4.0, 30.0, 0.5, "suffix:m") var meer_wellenabstand := 9.0: set = _setze_wellenabstand
+## So schnell laufen sie auf das Ufer zu.
+@export_range(0.3, 6.0, 0.1, "suffix:m/s") var meer_tempo := 2.2
 @export_group("Wasserfall")
 @export var wasserfall_nebel := true: set = _setze_nebel
 ## Wie dick das Wasser faellt. 1 passt zu Tiefe und Stroemung des Flusses.
@@ -106,6 +117,12 @@ const FALL_TEMPO := 2.2 ## Meter je Sekunde an der Kante.
 @export_range(-60.0, 12.0, 0.5, "suffix:dB") var wasserfall_lautstaerke := -8.0
 @export var wasserfall_bus := &"Master"
 @export_group("Leistung")
+## Schnell zeichnet den Boden etwas einfacher, ohne Parallax und mit hoechstens zwei Boeden je Bildpunkt. Handys schaffen die
+## volle Fassung nicht fluessig. Automatisch nimmt auf Android und iOS die schnelle, sonst die volle.
+@export_enum("Automatisch", "Voll", "Schnell") var boden_shader := 0: set = _setze_boden_shader
+## Nur mit dem schnellen Boden-Shader: Das Licht des Himmels wird fuer den Boden einmal ausgerechnet und nicht je Bildpunkt.
+## Aendert sich der Himmel, etwa im Lauf eines Tages, rechnet der Boden so lange wieder genau.
+@export var himmelslicht_fest := true: set = _setze_himmelslicht_fest
 ## Normal Maps auf dem Boden.
 @export var relief := true: set = _setze_relief
 ## Raeumliche Tiefe von Steinen und Fugen in der Naehe. Braucht das Relief.
@@ -146,6 +163,7 @@ var _fels_blenden := {} ## [von, bis] -> Kopie davon fuer eine LOD-Stufe.
 var _fels_stufen := {} ## Form -> ihre LOD-Stufen.
 var _fels_koerper: StaticBody3D
 var _formvorschau: MeshInstance3D ## Nur im Editor, siehe zeige_form().
+var _objektvorschau: Node3D ## Ebenso, siehe zeige_objekt().
 var _textur_h: ImageTexture
 var _textur_a: ImageTexture
 var _textur_b: ImageTexture
@@ -162,13 +180,15 @@ var _objekte: Array[Node3D] = []
 var _gesetzt := {} ## Block -> was in _objekte steht. Bleibt es gleich, bleibt auch der Node.
 var _wasser: Array[MeshInstance3D] = []
 var _wasser_stand := {} ## Block -> Fingerabdruck von allem, woraus seine Wasserflaeche entstand.
+var _meer: Meer ## Null ohne Meer oder ohne Wellen.
+var _meer_nebenan: Array[TerrainWelt] = [] ## Karten, deren Ufer dabei mitzaehlt.
+var _textur_feuchte: ImageTexture
 var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
-var _kanten_sperre: StaticBody3D
-var _kanten: MeshInstance3D
 var _faelle: MeshInstance3D
 var _fall_liste: Array[Dictionary] = [] ## Sichtbare Wasserfaelle, siehe _suche_faelle.
 var _spawner: Node
 var _foliage: Foliage
+var _gras_modelle: Foliage ## Liefert Meshes und Materialien der Grasmodelle, zeichnet selbst nichts.
 var _aufkleber: Aufkleber
 var _sicht: Sicht ## Nur im Spiel.
 var _verdecker: Verdecker ## Nur im Spiel und nur mit huegel_verdecken.
@@ -187,8 +207,14 @@ var _biegbar := {} ## Vorlage und Laufrichtung -> Kette.Form oder null.
 var _gebogen := {} ## Schon gebogene Glieder, damit ein neuer Strich nur die neuen rechnet.
 var _boxen := {}
 var _bereit := false
+var _himmel_fest := false ## Rechnet der Boden gerade mit festem Himmelslicht?
+var _himmel_stand := 0 ## Fingerabdruck des Himmels, siehe _pruefe_himmel().
+var _himmel_ruhe := 0 ## So oft in Folge war er unveraendert.
+var _himmel_uhr := 0.0
+var _vorzeichnen := 3 ## So viele Bilder dauert der Start noch, siehe _zeichne_vor().
 var _typen_offen := false
 var _foliage_offen := false
+var _gras_offen := false
 var _im_gras := false
 var _im_wasser := false
 var _gras_weg := 0.0
@@ -203,7 +229,7 @@ static var _rauschen: ImageTexture
 static var _mittelwerte := {}
 static var merke_relief := Engine.is_editor_hint() ## Berechnete Reliefs im Aussehen speichern.
 static var _relief_ebenen := {} ## Zusammenstellung der Bilder -> Texture2DArray
-static var _boden_shader := {} ## [Plaetze, mit gemalten Hangtexturen] -> Shader
+static var _boden_shader := {} ## [Plaetze, mit gemalten Hangtexturen, schnell] -> Shader
 static var _hang_ebenen := {} ## Zusammenstellung der Hangtexturen -> Texture2DArray
 static var _nebel_mesh: QuadMesh
 static var _tropfen_mesh: SphereMesh
@@ -220,6 +246,7 @@ func _ready() -> void:
 	set_process(not Engine.is_editor_hint())
 	_bereit = true
 	baue_neu()
+	_pruefe_meer_an_grenzen.call_deferred()
 	_setze_spieler(spieler)
 	set_notify_transform(true)
 	if not Engine.is_editor_hint():
@@ -261,7 +288,12 @@ func hoehe_bei(welt: Vector3) -> float:
 
 ## Steht an dieser Stelle hohes Gras?
 func ist_hohes_gras(welt: Vector3) -> bool:
-	return daten.gras_bei(_lokal(welt))
+	return daten.grashoehe_bei(_lokal(welt)) >= TerrainDaten.HOHES_GRAS_AB
+
+
+## Hoehe des Grases an dieser Stelle in Metern, 0 ohne Gras.
+func grashoehe_bei(welt: Vector3) -> float:
+	return daten.grashoehe_bei(_lokal(welt))
 
 
 ## Name des Bodens, z. B. fuer Schrittgeraeusche: Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies, Wasser
@@ -294,16 +326,30 @@ func wasserart_bei(welt: Vector3) -> StringName:
 	return [&"Fluss", &"See", &"Meer"][art] if art >= 0 else &""
 
 
-## Wassertiefe in Metern, 0 an Land.
+## Wassertiefe in Metern, 0 an Land. Ohne die Wellen des Meers.
 func wassertiefe_bei(welt: Vector3) -> float:
-	return wasserhoehe_bei(welt) - hoehe_bei(welt)
+	return wasserhoehe_bei(welt, false) - hoehe_bei(welt)
 
 
-## Hoehe des Wasserspiegels in Weltkoordinaten. Ohne Wasser die Hoehe des Bodens.
-func wasserhoehe_bei(welt: Vector3) -> float:
+## Hoehe des Wasserspiegels in Weltkoordinaten. Ohne Wasser die Hoehe des Bodens. Am Meer geht sie mit den Wellen auf und ab,
+## mit "mit_wellen" false bleibt sie ruhig.
+func wasserhoehe_bei(welt: Vector3, mit_wellen := true) -> float:
 	var p := _lokal(welt)
 	var h := daten.wasser_bei(p)
-	return to_global(Vector3(p.x, h, p.y)).y if h > KEIN_WASSER else hoehe_bei(welt)
+	if h <= KEIN_WASSER:
+		return hoehe_bei(welt)
+	return to_global(Vector3(p.x, h + (meereswelle_bei(welt) if mit_wellen else 0.0), p.y)).y
+
+
+## Wie weit das Meer hier gerade ueber oder unter seinem ruhigen Spiegel steht, in Metern. 0 auf Fluessen, Seen und an Land.
+func meereswelle_bei(welt: Vector3) -> float:
+	if _meer == null or meer_wellenhoehe <= 0.0:
+		return 0.0
+	var p := _lokal(welt)
+	if daten.wasserart_bei(p) != TerrainDaten.Wasserart.MEER:
+		return 0.0
+	var werte: Vector4 = _meer.werte_bei(p)
+	return Meer.welle(Vector2(welt.x, welt.z), werte.x, _meer_takt(), meer_wellenhoehe, meer_wellenabstand) * werte.y
 
 
 ## Stroemung in Metern je Sekunde und Weltrichtung, null an Land und in stillem Wasser. Fuer eigene Figuren:
@@ -352,7 +398,7 @@ static func _im_becken(f: Dictionary, weg: float, spiegel: float) -> bool:
 func mache_welle(welt: Vector3, staerke := 0.8) -> void:
 	if wellen and ist_wasser(welt):
 		var v := stroemung_bei(welt)
-		Wellen.ring(Vector3(welt.x, wasserhoehe_bei(welt), welt.z), staerke, Vector2(v.x, v.z))
+		Wellen.ring(Vector3(welt.x, wasserhoehe_bei(welt, false), welt.z), staerke, Vector2(v.x, v.z))
 
 
 ## Laesst einen Node im Wasser Wellen ziehen. Jeden Physik-Schritt aufrufen. "unten" ist sein tiefster Punkt.
@@ -365,7 +411,7 @@ func mache_spur(wer: Node3D, unten := INF) -> void:
 	if unten > spiegel - 0.05 or unten < spiegel - 2.5:
 		return # Darueber oder weit unter der Oberflaeche.
 	var v := stroemung_bei(ort)
-	Wellen.spur(wer.get_instance_id(), Vector3(ort.x, spiegel, ort.z), unten, Vector2(v.x, v.z))
+	Wellen.spur(wer.get_instance_id(), Vector3(ort.x, wasserhoehe_bei(ort, false), ort.z), unten, Vector2(v.x, v.z))
 
 
 ## Die Karte unter diesem Ort, wenn mehrere in der Szene liegen. Sonst null.
@@ -419,7 +465,7 @@ func entferne_monster() -> void:
 
 func _eigene_koerper() -> Array[RID]:
 	var aus: Array[RID] = []
-	for k: StaticBody3D in [_koerper, _sperre, _kanten_sperre, _fels_koerper]:
+	for k: StaticBody3D in [_koerper, _sperre, _fels_koerper]:
 		if k:
 			aus.append(k.get_rid())
 	return aus
@@ -445,6 +491,19 @@ func ist_auf_karte(welt: Vector3) -> bool:
 func _process(delta: float) -> void:
 	Wellen.weiter(delta)
 	Wellen.stelle_ein(_wasser_material)
+	if _meer:
+		_wasser_material.set_shader_parameter(&"meer_takt", _meer_takt())
+		if _textur_feuchte:
+			_material.set_shader_parameter(&"meer_takt", _meer_takt())
+	if Engine.is_editor_hint():
+		return
+	if himmelslicht_fest and _material and not Engine.is_editor_hint() and ist_schnell():
+		_himmel_uhr -= delta
+		if _himmel_uhr <= 0.0:
+			_himmel_uhr = 0.5
+			_pruefe_himmel()
+	if _vorzeichnen > 0:
+		_zeichne_vor()
 
 
 func _physics_process(delta: float) -> void:
@@ -467,12 +526,14 @@ func _physics_process(delta: float) -> void:
 			_gras_weg = fmod(_gras_weg, 1.0)
 			hohes_gras_schritt.emit()
 	# Auf einem Steg steht man ueber dem Wasser, nicht darin.
-	var nass := ist_wasser(ort) and ort.y < wasserhoehe_bei(ort) - 0.05
+	# Im Meer zaehlt auch der ruhige Spiegel, sonst ginge man mit jeder Welle rein und raus.
+	var spiegel := maxf(wasserhoehe_bei(ort), wasserhoehe_bei(ort, false))
+	var nass := ist_wasser(ort) and ort.y < spiegel - 0.05
 	if nass:
 		mache_spur(spieler)
 		if stroemung_schiebt and spieler is CharacterBody3D:
 			# Im flachen Wasser steht man fest, brusttief nimmt es einen ganz mit.
-			var halt := smoothstep(WATEN, 1.2, wasserhoehe_bei(ort) - ort.y)
+			var halt := smoothstep(WATEN, 1.2, spiegel - ort.y)
 			var schub := stroemung_bei(ort) * halt * delta
 			for versuch in 3: # An Ufer und Steinen entlanggleiten statt haengen zu bleiben.
 				if schub.length_squared() < 0.0000001:
@@ -491,31 +552,8 @@ func _physics_process(delta: float) -> void:
 			wasser_betreten.emit()
 		else:
 			wasser_verlassen.emit()
-	if daten.kanten and _letzter_ort != Vector3.INF and _letzter_ort != ort:
-		_pruefe_kanten(_lokal(_letzter_ort), _lokal(ort), ort)
 	_letzter_ort = ort
 
-
-func _pruefe_kanten(von: Vector2, nach: Vector2, ort: Vector3) -> void:
-	if von.distance_squared_to(nach) > 9.0 or absf(ort.y - hoehe_bei(ort)) > 3.0:
-		return # Teleportiert oder hoch in der Luft.
-	var k := daten.kanten
-	for i in range(0, k.size(), 4):
-		var a := Vector2(k[i], k[i + 1])
-		if a.distance_squared_to(nach) > 9.0:
-			continue
-		var b := Vector2(k[i + 2], k[i + 3])
-		var richtung := TerrainDaten.sprungrichtung(a, b)
-		if (nach - von).dot(richtung) > 0.0 and _kanten_fall(a, b) >= WATEN and Geometry2D.segment_intersects_segment(von, nach, a, b) != null:
-			sprungkante.emit((global_basis * Vector3(richtung.x, 0, richtung.y)).normalized())
-			return
-
-
-## Um wie viel der Boden an dieser Kante abfaellt. Eingeebnete Kanten zaehlen nicht mehr.
-func _kanten_fall(a: Vector2, b: Vector2) -> float:
-	var mitte := (a + b) * 0.5
-	var vorn := TerrainDaten.sprungrichtung(a, b) * 0.6
-	return daten.hoehe_bei(mitte - vorn) - daten.hoehe_bei(mitte + vorn)
 
 #endregion
 
@@ -544,6 +582,24 @@ func _setze_spieler(wert: Node3D) -> void:
 	set_physics_process(wert != null and not Engine.is_editor_hint())
 
 
+func _setze_boden_shader(wert: int) -> void:
+	boden_shader = wert
+	_aktualisiere_aussehen()
+	if _material:
+		_stelle_ferne_ein()
+		if not Engine.is_editor_hint():
+			_aufkleber.baue_neu() # Mit der schnellen Fassung sind sie Flaechen statt Decals.
+	boden_shader_geaendert.emit()
+
+
+func _setze_himmelslicht_fest(wert: bool) -> void:
+	himmelslicht_fest = wert
+	_himmel_stand = 0
+	if not wert and _himmel_fest:
+		_himmel_fest = false
+		_waehle_shader()
+
+
 func _setze_relief(wert: bool) -> void:
 	relief = wert
 	_aktualisiere_aussehen()
@@ -563,14 +619,18 @@ func _setze_gras_sichtweite(wert: float) -> void:
 	gras_sichtweite = wert
 	if _gras_material:
 		_gras_material.set_shader_parameter(&"sichtweite", wert)
+	if _gras_modelle:
+		_gras_modelle.stelle_sichtweite_ein(wert)
 	for g in _gras:
-		g.visibility_range_end = wert + raster_groesse * 0.75
+		for m: GeometryInstance3D in [g] + g.get_children():
+			m.visibility_range_end = wert + raster_groesse * 0.75
 
 
 func _setze_gras_schatten(wert: bool) -> void:
 	gras_schatten = wert
 	for g in _gras:
-		g.cast_shadow = _schatten(wert)
+		for m: GeometryInstance3D in [g] + g.get_children():
+			m.cast_shadow = _schatten(wert)
 
 
 func _setze_modell_details(wert: float) -> void:
@@ -748,13 +808,16 @@ func _aktualisiere_aussehen() -> void:
 	while quellen.size() < TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
 		quellen.append(-1)
 	_material.set_shader_parameter(&"quellen", quellen)
-	_material.shader = _hole_shader(PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())], _textur_hang != null)
+	_waehle_shader()
 	_material.set_shader_parameter(&"farben", farben)
 	if not _stapelt():
 		_material.set_shader_parameter(&"texturen", texturen.slice(0, EINZELN))
 	_material.set_shader_parameter(&"mit_textur", mit_textur)
 	_material.set_shader_parameter(&"textur_groessen", groessen)
 	_material.set_shader_parameter(&"mit_randstein", randsteine)
+	var stein := randsteine.map(func(an: bool) -> float: return float(an))
+	_material.set_shader_parameter(&"randstein_a", Vector4(stein[1], stein[2], 0.0, stein[4]))
+	_material.set_shader_parameter(&"randstein_b", Vector4(stein[5], stein[6], stein[7], 0.0))
 	_material.set_shader_parameter(&"lose", lose)
 	_material.set_shader_parameter(&"vorhanden", vorhanden)
 	# Bei 90 Grad liegt die Grenze unter null, dann erscheint nie Fels.
@@ -767,6 +830,135 @@ func _aktualisiere_aussehen() -> void:
 		material.set_shader_parameter(&"farbe_flach", a.wasser_flach)
 		material.set_shader_parameter(&"farbe_tief", a.wasser_tief)
 	_wasser_material.set_shader_parameter(&"farbe_tiefsee", a.wasser_tiefsee)
+
+
+func _waehle_shader() -> void:
+	var plaetze := PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())]
+	_material.shader = _hole_shader(plaetze, _textur_hang != null, ist_schnell(), _textur_toenung != null, _himmel_fest, _textur_feuchte != null)
+
+
+## Ab wo das grobe Gitter zeichnet.
+func _fern_ab() -> float:
+	return FERN_AB_SCHNELL if ist_schnell() else FERN_AB
+
+
+func _stelle_ferne_ein() -> void:
+	_material.set_shader_parameter(&"grob_von", _fern_ab() * 0.6)
+	_material.set_shader_parameter(&"grob_ab", _fern_ab())
+	for i in _kacheln.size() / 2:
+		_trenne_gitter(i)
+
+
+## Umgeschaltet wird erst, wenn jeder Punkt des Blocks weit genug weg ist, um schon ganz angeglichen zu sein.
+func _trenne_gitter(i: int) -> void:
+	var ab := _fern_ab() + _kacheln[i * 2].custom_aabb.size.length() * 0.5
+	_kacheln[i * 2].visibility_range_end = ab
+	_kacheln[i * 2 + 1].visibility_range_begin = ab
+
+
+## Misst das Licht des Himmels, sobald er eine Weile gleich geblieben ist. Bewegt er sich, gilt wieder die genaue Rechnung.
+func _pruefe_himmel() -> void:
+	var umgebung := _hole_umgebung()
+	var stand := _himmel_merkmale(umgebung)
+	if stand != _himmel_stand:
+		# Beim Start gilt er als ruhig. So uebersetzt der Grafikchip gleich den richtigen Shader und haengt nicht kurz danach.
+		_himmel_ruhe = 1 if _himmel_stand == 0 else 0
+		_himmel_stand = stand
+		if _himmel_ruhe == 1 and _miss_himmel(umgebung):
+			_himmel_ruhe = 2
+			_himmel_fest = true
+			_waehle_shader()
+			if _vorzeichnen > 0: # Vor dem ersten Bild ist der Himmel noch schwarz. _zeichne_vor() misst gleich noch einmal.
+				_material.set_shader_parameter(&"himmel_oben", Vector3.ONE * 0.4)
+				_material.set_shader_parameter(&"himmel_seite", Vector3.ONE * 0.4)
+		elif _himmel_fest:
+			_himmel_fest = false
+			_waehle_shader()
+	elif not _himmel_fest and _himmel_ruhe < 2:
+		_himmel_ruhe += 1
+		if _himmel_ruhe == 2 and _miss_himmel(umgebung):
+			_himmel_fest = true
+			_waehle_shader()
+
+
+## Zeichnet beim Start zwei Bilder lang alles: was ausserhalb des Blicks liegt, ausgeblendete Raster, ferne LOD-Stufen und
+## jede Pflanzensorte. Jedes Material wird beim ersten Zeichnen uebersetzt, das dauert auf Handys bis zu 0,2 s und soll
+## beim Laden passieren, nicht beim Umsehen. Die Nodes selbst bleiben unveraendert.
+func _zeichne_vor() -> void:
+	_vorzeichnen -= 1
+	if _vorzeichnen < 2 and _himmel_fest and not _miss_himmel(_hole_umgebung()):
+		_himmel_fest = false
+		_waehle_shader()
+	if _vorzeichnen == 1 or not _hat_grafikgeraet():
+		return
+	var alles := _vorzeichnen == 2
+	if _foliage:
+		_foliage.zeige_muster(alles)
+	for n: GeometryInstance3D in find_children("*", "GeometryInstance3D", true, false):
+		var rid := n.get_instance()
+		RenderingServer.instance_set_extra_visibility_margin(rid, 16384.0 if alles else n.extra_cull_margin)
+		RenderingServer.instance_set_visible(rid, alles or n.is_visible_in_tree())
+		if alles:
+			RenderingServer.instance_geometry_set_visibility_range(rid, 0.0, 0.0, 0.0, 0.0, RenderingServer.VISIBILITY_RANGE_FADE_DISABLED)
+		else:
+			RenderingServer.instance_geometry_set_visibility_range(rid, n.visibility_range_begin, n.visibility_range_end, n.visibility_range_begin_margin, n.visibility_range_end_margin, n.visibility_range_fade_mode as int)
+
+
+func _hole_umgebung() -> Environment:
+	var kamera := spielkamera()
+	if kamera and kamera.environment:
+		return kamera.environment
+	var welt := get_world_3d()
+	return welt.environment if welt.environment else welt.fallback_environment
+
+
+static func _himmel_merkmale(umgebung: Environment) -> int:
+	if umgebung == null:
+		return 1
+	var werte := [umgebung.get_rid(), umgebung.background_mode, umgebung.background_color, umgebung.background_energy_multiplier,
+			umgebung.ambient_light_source, umgebung.ambient_light_color, umgebung.ambient_light_energy, umgebung.ambient_light_sky_contribution]
+	var himmel := umgebung.sky.sky_material if umgebung.sky else null
+	if himmel:
+		for e in himmel.get_property_list():
+			if e.usage & PROPERTY_USAGE_STORAGE:
+				var wert: Variant = himmel.get(e.name)
+				werte.append(wert.get_instance_id() if wert is Object else wert)
+	return hash(werte)
+
+
+## Zeichnet Godot mit Vulkan oder Aehnlichem statt mit OpenGL? Im Browser fehlt schon die Abfrage dafuer. Stuende sie hier
+## fest im Code, liesse sich dieses Skript dort gar nicht laden.
+static func _hat_grafikgeraet() -> bool:
+	return RenderingServer.has_method(&"get_rendering_device") and RenderingServer.call(&"get_rendering_device") != null
+
+
+## Legt fest, wie hell und in welcher Farbe der Himmel ebenen Boden und senkrechte Waende beleuchtet. Falsch, wenn das nicht geht.
+func _miss_himmel(umgebung: Environment) -> bool:
+	if umgebung == null or not _hat_grafikgeraet():
+		return false
+	# Andere Himmel haengen von der Sonne oder der Zeit ab.
+	var himmel := umgebung.sky.sky_material if umgebung.sky else null
+	if himmel and not (himmel is ProceduralSkyMaterial or himmel is PanoramaSkyMaterial):
+		return false
+	# Eingebackenes Licht und Spiegelungssonden bringen ihr eigenes Umgebungslicht mit.
+	for art: String in ["ReflectionProbe", "LightmapGI"]:
+		if get_tree().root.find_children("*", art, true, false):
+			return false
+	var bild := RenderingServer.environment_bake_panorama(umgebung.get_rid(), true, Vector2i(32, 16))
+	if bild == null or bild.is_empty():
+		return false
+	# Die oberste Zeile blickt senkrecht nach oben, die beiden mittleren zum Horizont.
+	var oben := Vector3.ZERO
+	var seite := Vector3.ZERO
+	for x in 32:
+		var o := bild.get_pixel(x, 0)
+		oben += Vector3(o.r, o.g, o.b) / 32.0
+		for y: int in [7, 8]:
+			var s := bild.get_pixel(x, y)
+			seite += Vector3(s.r, s.g, s.b) / 64.0
+	_material.set_shader_parameter(&"himmel_oben", oben)
+	_material.set_shader_parameter(&"himmel_seite", seite)
+	return true
 
 #endregion
 
@@ -784,11 +976,17 @@ func baue_neu() -> void:
 	_gebogen.clear()
 	_boxen.clear()
 	_stelle_fassung_um()
+	_vergiss_alte_linien()
+	_ergaenze_halme()
 	_nutze_eigene_typen()
 	if _material == null:
 		_material = ShaderMaterial.new()
-		_material.shader = _hole_shader(8, false)
+		_material.shader = _hole_shader(8, false, ist_schnell())
+		# Der Boden fuellt das Bild. Zuletzt gezeichnet, rechnet er nichts aus, was hinter Baeumen und Figuren liegt.
+		# Davor kommen Gras und Bewuchs, ebenfalls erst nach den Baeumen.
+		_material.render_priority = 2
 		_gras_material = ShaderMaterial.new()
+		_gras_material.render_priority = 1
 		_gras_material.shader = GRAS_SHADER
 		_wasser_material = ShaderMaterial.new()
 		_wasser_material.shader = WASSER_SHADER
@@ -804,8 +1002,8 @@ func baue_neu() -> void:
 	_fall_material.set_shader_parameter(&"rauschen", _rauschen)
 	_fels_material.set_shader_parameter(&"rauschen", _rauschen)
 	_material.set_shader_parameter(&"zelle", ZELLE)
-	_material.set_shader_parameter(&"grob_von", FERN_AB * 0.6)
-	_material.set_shader_parameter(&"grob_ab", FERN_AB)
+	_material.set_shader_parameter(&"grob_von", _fern_ab() * 0.6)
+	_material.set_shader_parameter(&"grob_ab", _fern_ab())
 	_gras_material.set_shader_parameter(&"sichtweite", gras_sichtweite)
 	_material.set_shader_parameter(&"punkte", daten.punkte())
 	_material.set_shader_parameter(&"rauschen", _rauschen)
@@ -836,10 +1034,6 @@ func baue_neu() -> void:
 		add_child(w, false, INTERNAL_MODE_BACK)
 		_wasser.append(w)
 
-	_kanten = MeshInstance3D.new()
-	_kanten.material_override = _material
-	_kanten.layers |= Aufkleber.EBENE
-	add_child(_kanten, false, INTERNAL_MODE_BACK)
 	_faelle = MeshInstance3D.new()
 	_faelle.material_override = _fall_material
 	_faelle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -855,6 +1049,9 @@ func baue_neu() -> void:
 	_foliage = Foliage.new()
 	_foliage.terrain = self
 	add_child(_foliage, false, INTERNAL_MODE_BACK)
+	_gras_modelle = Foliage.new()
+	_gras_modelle.terrain = self
+	add_child(_gras_modelle, false, INTERNAL_MODE_BACK)
 	aktualisiere(daten.alles(), TerrainDaten.Ebene.ALLES)
 	_foliage.baue_neu()
 	_aufkleber = Aufkleber.new()
@@ -890,6 +1087,24 @@ func _stelle_fassung_um() -> void:
 	daten.geaendert = true
 
 
+## Traegt nach, wie viele Halme ein Bueschel hat, wo die Karte es noch nicht wusste. Sonst mischte sich an Kartengrenzen
+## eine 0 ein.
+func _ergaenze_halme() -> void:
+	if daten.gras_form.is_empty() or daten.gras_form.count(0) == 0:
+		return
+	for i in range(3, daten.gras_form.size(), 4):
+		if daten.gras_form[i] == 0:
+			daten.gras_form[i] = int(TerrainDaten.GRAS_HALME)
+
+
+## Bis Version 1.6 gab es auch Sprungkanten. Ihr Boden bleibt, wie er ist, als Linie gibt es sie nicht mehr.
+func _vergiss_alte_linien() -> void:
+	var bleibt := daten.linien.filter(func(l: TerrainLinie) -> bool: return l != null and l.art in TerrainLinie.Art.values() and (l.art != TerrainLinie.Art.REIHE or l.typ != null))
+	if bleibt.size() != daten.linien.size():
+		daten.linien.assign(bleibt)
+		daten.geaendert = true
+
+
 ## Tauscht mitgelieferte Typen gegen deine angepassten und beobachtet alle auf Aenderungen.
 func _nutze_eigene_typen() -> void:
 	for nr in daten.typen.size():
@@ -902,6 +1117,9 @@ func _nutze_eigene_typen() -> void:
 			daten.geaendert = true
 		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_typ_geaendert):
 			gueltig.changed.connect(_typ_geaendert)
+	for l in daten.linien:
+		if l.typ:
+			l.typ = l.typ.gueltige_fassung()
 	for nr in daten.foliage_typen.size():
 		var typ := daten.foliage_typen[nr]
 		if typ == null:
@@ -912,6 +1130,16 @@ func _nutze_eigene_typen() -> void:
 			daten.geaendert = true
 		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_foliage_geaendert):
 			gueltig.changed.connect(_foliage_geaendert)
+	for nr in daten.gras_typen.size():
+		var typ := daten.gras_typen[nr]
+		if typ == null:
+			continue
+		var gueltig := typ.gueltige_fassung() as TerrainGrasTyp
+		if gueltig != typ:
+			daten.gras_typen[nr] = gueltig
+			daten.geaendert = true
+		if Engine.is_editor_hint() and not gueltig.changed.is_connected(_gras_geaendert):
+			gueltig.changed.connect(_gras_geaendert)
 	for nr in daten.aufkleber_typen.size():
 		var typ := daten.aufkleber_typen[nr]
 		if typ == null:
@@ -928,6 +1156,19 @@ func _typ_geaendert() -> void:
 	if is_inside_tree() and not _typen_offen:
 		_typen_offen = true
 		_baue_alle_objekte.call_deferred()
+
+
+## Ein Grasmodell sieht anders aus als bisher.
+func _gras_geaendert() -> void:
+	if not is_inside_tree() or _gras_modelle == null or _gras_offen:
+		return
+	_gras_offen = true
+	(func() -> void:
+		_gras_offen = false
+		if _gras_modelle:
+			_gras_modelle.vergiss_modelle()
+			for i in _gras.size():
+				_baue_gras(i)).call_deferred()
 
 
 func _aufkleber_geaendert() -> void:
@@ -954,7 +1195,7 @@ func _baue_alle_objekte() -> void:
 
 
 func _raeume_auf() -> void:
-	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _kanten_sperre, _kanten, _faelle, _spawner, _foliage, _aufkleber, _sicht, _verdecker]]:
+	for liste: Array in [_kacheln, _gras, _objekte, _wasser, [_koerper, _sperre, _faelle, _spawner, _foliage, _gras_modelle, _aufkleber, _sicht, _verdecker]]:
 		for knoten: Node in liste:
 			if knoten:
 				remove_child(knoten)
@@ -967,13 +1208,13 @@ func _raeume_auf() -> void:
 	_wasser_stand.clear()
 	_spawner = null
 	_foliage = null
+	_gras_modelle = null
 	_aufkleber = null
 	_sicht = null
 	_verdecker = null
 	_treffbar.clear()
 	_koerper = null
 	_sperre = null
-	_kanten_sperre = null
 	_form = null
 
 
@@ -1061,6 +1302,8 @@ func vorschau(bereich: Rect2i, ebenen: int) -> void:
 func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 	_lade_texturen(ebenen)
 	var e := TerrainDaten.Ebene
+	if Engine.is_editor_hint() and ebenen & (e.OBJEKTE | e.FOLIAGE | e.AUFKLEBER | e.GRAS):
+		_nutze_eigene_typen() # Auch ein gerade erst benutzter Typ soll melden, wenn er sich aendert.
 	if ebenen & e.GEBIETE and _gebiet_oben >= 0:
 		zeige_gebiete(_gebiet_gewaehlt)
 	if ebenen & e.HOEHE:
@@ -1084,19 +1327,27 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 		for i in _suche_faelle():
 			if i not in bloecke:
 				bloecke.append(i)
+		if (_meer == null or _meer.betrifft(daten, bereich.grow(1).intersection(daten.alles()))) and _pruefe_meer(): # Eine neue Uferlinie veraendert die Wellen auch weiter draussen.
+			for i in _bloecke_in(bereich, roundi(Meer.WEIT / ZELLE) + 2):
+				if i not in bloecke:
+					bloecke.append(i)
+			if Engine.is_editor_hint() or nur_zeichnen: # Beim Malen am Rand sollen auch die Wellen nebenan stimmen.
+				for t in _meer_nebenan:
+					if is_instance_valid(t) and t._bereit and t._meer:
+						t._baue_meer_neu()
 		for i in bloecke:
 			_baue_wasser(i)
 		var ort := Rect2(Vector2(bereich.position) * ZELLE - Vector2.ONE * daten.groesse * 0.5, Vector2(bereich.size) * ZELLE)
 		if faelle_davor != _fall_liste or _fall_liste.any(func(f: Dictionary) -> bool: return ort.grow(_reichweite(f)).has_point(f.mitte)):
 			_baue_faelle()
-	if ebenen & (e.HOEHE | e.KANTEN):
-		_baue_kanten()
-	if ebenen & (e.HOEHE | e.WASSER | e.KANTEN) and _braucht_kollision():
+	if ebenen & (e.HOEHE | e.WASSER) and _braucht_kollision():
 		_baue_sperren()
 	if ebenen & e.OBJEKTE:
 		_baue_objekte(range(_objekte.size()))
 	elif ebenen & (e.HOEHE | e.WASSER):
-		_baue_objekte(_bloecke_in(bereich, 8)) # Objekte am Rand reichen in den Nachbarblock.
+		# Objekte am Rand reichen in den Nachbarblock, und eine Bruecke richtet sich nach ihren Enden, die weit weg sein koennen.
+		var spannt := daten.typen.any(func(typ: TerrainObjektTyp) -> bool: return typ != null and typ.spannt)
+		_baue_objekte(range(_objekte.size()) if spannt else _bloecke_in(bereich, 8))
 	_sicht_neu()
 
 
@@ -1145,6 +1396,22 @@ func zeige_zonen(an: bool) -> void:
 	else:
 		_textur_zonen = null
 	_material.set_shader_parameter(&"zonenkarte", _textur_zonen)
+
+
+## Umrandet im Editor einen Abhang. "umriss" kommt aus terrain_haenge.gd, leer blendet ihn aus.
+func zeige_umriss(umriss: PackedByteArray, farbe := Color.WHITE) -> void:
+	if _material == null:
+		return
+	zeige_zonen(false)
+	if umriss.is_empty():
+		return
+	var farben := PackedColorArray()
+	farben.resize(32)
+	farben[1] = farbe
+	_textur_zonen = ImageTexture.create_from_image(_bild(umriss, Image.FORMAT_R8, daten.punkte()))
+	_material.set_shader_parameter(&"zonen_farben", farben)
+	_material.set_shader_parameter(&"zonenkarte", _textur_zonen)
+	_material.set_shader_parameter(&"zeige_zonen", true)
 
 
 ## Blendet die Gebiete farbig ein, das gewaehlte zuoberst. Wo sich zwei ueberlappen, wechseln sich ihre Farben in Streifen ab.
@@ -1294,18 +1561,30 @@ func _stelle_haenge_ein(a: TerrainAussehen, boeden: Array) -> Array[Dictionary]:
 
 
 ## Der Compatibility-Renderer laeuft auch dort, wo ein Shader nur 16 Texturen lesen darf, etwa im Browser und auf dem iPad.
-## Dann kommen alle Bodentexturen in einen Stapel, der nur einen dieser Plaetze braucht.
-static func _stapelt() -> bool:
+## Dann kommen alle Bodentexturen in einen Stapel, der nur einen dieser Plaetze braucht. Die schnelle Fassung liest sie immer so.
+func _stapelt() -> bool:
+	return ist_schnell() or _wenig_texturen()
+
+
+static func _wenig_texturen() -> bool:
 	return RenderingServer.get_current_rendering_method() == "gl_compatibility"
+
+
+## Zeichnet gerade die schnelle Fassung des Boden-Shaders?
+func ist_schnell() -> bool:
+	return boden_shader == 2 or boden_shader == 0 and OS.has_feature("mobile")
 
 
 ## Der Boden-Shader mit so vielen Plaetzen und nur dem, was die Karte braucht. Ungenutzte Plaetze kosten sonst spuerbar
 ## Zeit: Mit allen 24 dauert der Boden fast dreimal so lang wie mit 8.
-static func _hole_shader(plaetze: int, hangkarte: bool) -> Shader:
-	var schluessel := [plaetze, hangkarte]
+static func _hole_shader(plaetze: int, hangkarte: bool, schnell := false, toenung := true, himmel_fest := false, meer := false) -> Shader:
+	meer = meer and not schnell and not _wenig_texturen()
+	var schluessel := [plaetze, hangkarte, schnell, toenung or not schnell, himmel_fest and schnell, meer]
 	if not _boden_shader.has(schluessel):
 		var s := Shader.new()
-		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte)).replace("#define STAPEL 0", "#define STAPEL %d" % int(_stapelt()))
+		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte)).replace("#define STAPEL 0", "#define STAPEL %d" % int(schnell or _wenig_texturen())).replace("#define SCHNELL 0", "#define SCHNELL %d" % int(schnell)).replace("#define ANZEIGEN 1", "#define ANZEIGEN %d" % int(not schnell or Engine.is_editor_hint())).replace("#define MEER 0", "#define MEER %d" % int(meer))
+		if schnell:
+			s.code = s.code.replace("#define TOENUNG 1", "#define TOENUNG %d" % int(toenung)).replace("#define LICHTFEST 0", "#define LICHTFEST %d" % int(himmel_fest))
 		_boden_shader[schluessel] = s
 	return _boden_shader[schluessel]
 
@@ -1510,16 +1789,29 @@ func _lade_hangarten(n: int) -> void:
 	for wert in range(1, 1 + TerrainAussehen.HANG_FEST + TerrainAussehen.HANG_MAX) if daten.hang_art else []:
 		if daten.hang_art.has(wert):
 			benutzt.append(wert)
-	if benutzt.is_empty():
+	var bedeckt := daten.hang_deckung.count(0) < daten.hang_deckung.size()
+	var ohne := _textur_hang == null
+	if benutzt.is_empty() and not bedeckt:
 		_textur_hang = null
-	elif _textur_hang and _textur_hang.get_width() == n:
-		_textur_hang.update(_bild(daten.hang_art, Image.FORMAT_R8, n))
 	else:
-		_textur_hang = ImageTexture.create_from_image(_bild(daten.hang_art, Image.FORMAT_R8, n))
+		var leer := PackedByteArray()
+		leer.resize(n * n)
+		var bild := _verschraenke(daten.hang_art if daten.hang_art else leer, daten.hang_deckung if bedeckt else leer, n)
+		if _textur_hang and _textur_hang.get_width() == n:
+			_textur_hang.update(bild)
+		else:
+			_textur_hang = ImageTexture.create_from_image(bild)
 	_material.set_shader_parameter(&"hangkarte", _textur_hang)
-	if benutzt != _hang_benutzt:
+	if benutzt != _hang_benutzt or ohne != (_textur_hang == null):
 		_hang_benutzt = benutzt
 		_aktualisiere_aussehen() # Laedt neu benutzte Texturen nach und laesst andere wieder los.
+
+
+## Zwei Felder als Rot und Gruen eines Bildes. Gedreht wird, weil Image das viel schneller kann als eine Schleife hier.
+func _verschraenke(rot: PackedByteArray, gruen: PackedByteArray, n: int) -> Image:
+	var streifen := Image.create_from_data(n * n, 2, false, Image.FORMAT_R8, gruen + rot)
+	streifen.rotate_90(CLOCKWISE)
+	return _bild(streifen.get_data(), Image.FORMAT_RG8, n)
 
 
 func _bild(bytes: PackedByteArray, format: Image.Format, n: int) -> Image:
@@ -1543,10 +1835,7 @@ func _setze_box(i: int, spanne: Vector2) -> void:
 	var box := AABB(Vector3(0, spanne.x - SCHUERZE, 0), Vector3(raster_groesse, spanne.y - spanne.x + SCHUERZE + 0.1, raster_groesse))
 	_kacheln[i * 2].custom_aabb = box
 	_kacheln[i * 2 + 1].custom_aabb = box
-	# Umgeschaltet wird erst, wenn jeder Punkt des Blocks weit genug weg ist, um schon ganz angeglichen zu sein.
-	var ab := FERN_AB + box.size.length() * 0.5
-	_kacheln[i * 2].visibility_range_end = ab
-	_kacheln[i * 2 + 1].visibility_range_begin = ab
+	_trenne_gitter(i)
 
 
 func _passe_box_an(i: int, spanne: Vector2) -> void:
@@ -1565,47 +1854,224 @@ func _baue_gras(block: int) -> void:
 	var je := roundi(raster_groesse / ZELLE)
 	var start := Vector2i(_kachel_start(block) / ZELLE)
 	var halb := daten.groesse * 0.5
+	var form := daten.gras_form
 	var puffer := PackedFloat32Array()
+	var ende := 0
+	var je_punkt := TerrainDaten.GRAS_BUESCHEL * ZELLE * ZELLE
+	var halme := int(TerrainDaten.GRAS_HALME)
+	var hoch := 1.0 # Hoehe und Breite im Vergleich zum ueblichen Bueschel.
+	var breit := 1.0
+	var arten := daten.gras_art
+	var modelle := {} ## Nummer -> { hoch, zahl, puffer }, siehe _hole_grasmodell().
 	for z in range(start.y, start.y + je):
 		for x in range(start.x, start.x + je):
 			var i := z * n + x
 			if b[i * 4 + 3] < 128 or (wasser and wasser[i] > h[i]):
 				continue
-			# Fester Zufall je Punkt, damit das Gras beim Malen nicht springt.
-			var zufall := hash(i)
-			var u := (zufall & 0xff) / 255.0
-			var v := ((zufall >> 8) & 0xff) / 255.0
-			var w := ((zufall >> 16) & 0xff) / 255.0
-			var fx := u * 0.6
-			var fz := v * 0.6
 			var hier := h[i]
 			var rechts := h[i + 1] - hier
 			var unten := h[i + n] - hier
 			if absf(rechts) > 0.5 or absf(unten) > 0.5:
 				continue # An Steilhaengen waechst nichts.
-			var c := cos(w * TAU) * (0.9 + u * 0.3)
-			var s := sin(w * TAU) * (0.9 + u * 0.3)
-			puffer.append_array(PackedFloat32Array([
-				c, 0.0, s, x * ZELLE - halb + fx * ZELLE,
-				0.0, 0.85 + v * 0.35, 0.0, hier + rechts * fx + unten * fz - 0.03,
-				-s, 0.0, c, z * ZELLE - halb + fz * ZELLE,
-			]))
+			if form:
+				je_punkt = form[i * 4] / TerrainDaten.GRAS_STUFEN.x * ZELLE * ZELLE
+				hoch = form[i * 4 + 1] / TerrainDaten.GRAS_STUFEN.y / TerrainDaten.GRAS_HOEHE
+				breit = form[i * 4 + 2] / TerrainDaten.GRAS_STUFEN.z / TerrainDaten.GRAS_BREITE
+				halme = maxi(form[i * 4 + 3], 1)
+			# Fester Zufall je Punkt, damit das Gras beim Malen nicht springt.
+			var zufall := hash(i)
+			if arten and arten[i]:
+				if not modelle.has(arten[i]):
+					modelle[arten[i]] = _hole_grasmodell(daten.gras_typ_an(i))
+				var modell: Dictionary = modelle[arten[i]]
+				if modell.zahl:
+					# Hoehe in Metern durch die des Modells, die Breite waechst mit und laesst sich eigens strecken.
+					var skala: float = hoch * TerrainDaten.GRAS_HOEHE / modell.hoch
+					_setze_grasmodelle(modell, zufall, je_punkt, Vector2(x * ZELLE - halb, z * ZELLE - halb), Vector3(hier, rechts, unten), skala, skala * breit * TerrainDaten.GRAS_BREITE / 10.0)
+				continue
+			var weite := 0.6 if je_punkt <= 1.0 else 1.0
+			for k in int(je_punkt + ((zufall >> 24) & 0xff) / 256.0):
+				if k:
+					zufall = hash(zufall + k)
+				var u := (zufall & 0xff) / 255.0
+				var v := ((zufall >> 8) & 0xff) / 255.0
+				var w := ((zufall >> 16) & 0xff) / 255.0
+				var fx := u * weite
+				var fz := v * weite
+				# Das Modell hat HALME_JE_MODELL Halme. Fuer mehr stehen mehrere gedreht ineinander, was beim letzten zu viel ist,
+				# laesst der Shader weg.
+				var rest := halme
+				while rest > 0:
+					var c := cos(w * TAU) * (0.9 + u * 0.3)
+					var s := sin(w * TAU) * (0.9 + u * 0.3)
+					if ende == puffer.size():
+						puffer.resize(maxi(ende * 2, 4096)) # Neues ist ueberall 0.
+					puffer[ende] = c
+					puffer[ende + 2] = s
+					puffer[ende + 3] = x * ZELLE - halb + fx * ZELLE
+					puffer[ende + 5] = (0.85 + v * 0.35) * hoch
+					puffer[ende + 7] = hier + rechts * fx + unten * fz - 0.03
+					puffer[ende + 8] = -s
+					puffer[ende + 10] = c
+					puffer[ende + 11] = z * ZELLE - halb + fz * ZELLE
+					puffer[ende + 12] = breit
+					puffer[ende + 13] = mini(rest, HALME_JE_MODELL)
+					ende += 16
+					rest -= HALME_JE_MODELL
+					# Das naechste steht gedreht und ein Stueck enger oder weiter, damit sich keine Halme decken.
+					w = fposmod(w + 0.382, 1.0)
+					u = fposmod(u + 0.618, 1.0)
+					v = fposmod(v + 0.414, 1.0)
+	puffer.resize(ende)
 	var g := _gras[block]
+	for kind in g.get_children():
+		g.remove_child(kind)
+		kind.queue_free()
+	for modell: Dictionary in modelle.values():
+		_zeige_grasmodelle(g, modell)
 	if puffer.is_empty():
 		g.multimesh = null
 		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true # Rot ist die Breite der Halme, Gruen ihre Zahl.
 	mm.mesh = _gras_mesh
-	mm.instance_count = puffer.size() / 12
+	mm.instance_count = puffer.size() / 16
 	mm.buffer = puffer
 	g.multimesh = mm
+
+
+func _hole_grasmodell(typ: TerrainGrasTyp) -> Dictionary:
+	var varianten := _gras_modelle._hole_varianten(typ) if typ and not typ.ist_leer() else []
+	var puffer: Array[PackedFloat32Array] = []
+	for k in int(varianten[-1].art) + 1 if varianten else 0:
+		puffer.append(PackedFloat32Array())
+	return { hoch = typ.eigene_hoehe() if typ else 1.0, zahl = puffer.size(), puffer = puffer, varianten = varianten }
+
+
+## Setzt die Modelle rund um einen Rasterpunkt. "boden" ist die Hoehe hier und der Unterschied zum naechsten Punkt.
+func _setze_grasmodelle(modell: Dictionary, zufall: int, zahl: float, ort: Vector2, boden: Vector3, hoch: float, breit: float) -> void:
+	var weite := 0.6 if zahl <= 1.0 else 1.0
+	for k in int(zahl + ((zufall >> 24) & 0xff) / 256.0):
+		if k:
+			zufall = hash(zufall + k)
+		var u := (zufall & 0xff) / 255.0 * weite
+		var v := ((zufall >> 8) & 0xff) / 255.0 * weite
+		var w := ((zufall >> 16) & 0xff) / 255.0 * TAU
+		var gross := 0.85 + (zufall & 0x1f) / 31.0 * 0.3
+		var c := cos(w) * breit * gross
+		var s := sin(w) * breit * gross
+		modell.puffer[(zufall >> 5) % modell.zahl].append_array(PackedFloat32Array([c, 0.0, s, ort.x + u * ZELLE, 0.0, hoch * gross, 0.0, boden.x + boden.y * u + boden.z * v - 0.02, -s, 0.0, c, ort.y + v * ZELLE]))
+
+
+func _zeige_grasmodelle(g: MultiMeshInstance3D, modell: Dictionary) -> void:
+	for v: Dictionary in modell.varianten:
+		var werte: PackedFloat32Array = modell.puffer[v.art]
+		if werte.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = v.mesh
+		mm.instance_count = werte.size() / 12
+		mm.buffer = werte
+		if v.lage != Transform3D.IDENTITY:
+			for i in mm.instance_count:
+				mm.set_instance_transform(i, mm.get_instance_transform(i) * v.lage)
+		var m := MultiMeshInstance3D.new()
+		m.multimesh = mm
+		m.visibility_range_end = g.visibility_range_end
+		m.cast_shadow = g.cast_shadow
+		g.add_child(m)
 
 #endregion
 
 #region Wasser
 
 ## Baut die Wasserflaeche eines Blocks, nur dort, wo der Spiegel ueber dem Grund liegt.
+## Misst das Meer neu. Liefert, ob es eines gibt oder gab.
+func _pruefe_meer() -> bool:
+	var davor := _meer
+	var nebenan := Callable()
+	_meer_nebenan = _karten_nebenan() if daten.wasser_art.count(TerrainDaten.Wasserart.MEER) else ([] as Array[TerrainWelt])
+	if _meer_nebenan:
+		nebenan = _boden_nebenan.bind(_meer_nebenan)
+	_meer = Meer.suche(daten, meer_wellenhoehe, nebenan)
+	var hatte := _textur_feuchte != null
+	_textur_feuchte = null
+	if _meer and not ist_schnell() and not _wenig_texturen():
+		_textur_feuchte = ImageTexture.create_from_image(_bild(_meer.feuchte(daten), Image.FORMAT_R8, daten.punkte()))
+	_material.set_shader_parameter(&"feuchte", _textur_feuchte)
+	if hatte != (_textur_feuchte != null) and _kacheln:
+		_waehle_shader()
+	_stelle_wellen_ein()
+	if Engine.is_editor_hint():
+		set_process(_meer != null)
+	return _meer != null or davor != null
+
+
+## Karten, die so nah liegen, dass ihr Ufer die Wellen hier mitbestimmt.
+func _karten_nebenan() -> Array[TerrainWelt]:
+	var aus: Array[TerrainWelt] = []
+	if not is_inside_tree():
+		return aus
+	for t: TerrainWelt in get_tree().get_nodes_in_group(&"terrain_welt"):
+		if t == self or t.daten == null or t.get_world_3d() != get_world_3d():
+			continue
+		var ab := (t.global_position - global_position).abs()
+		var soll := (daten.groesse + t.daten.groesse) * 0.5 + 0.1
+		if ab.x < soll and ab.z < soll and ab.y < 1.0:
+			aus.append(t)
+	return aus
+
+
+## Boden, Spiegel und Art des Wassers auf den Karten daneben, z ist -1, wo keine liegt.
+func _boden_nebenan(ort: Vector2, andere: Array[TerrainWelt]) -> Vector3:
+	var welt := to_global(Vector3(ort.x, 0, ort.y))
+	for t in andere:
+		var p := t._lokal(welt)
+		if t.daten.ist_auf_karte(p):
+			var ab := t.global_position.y - global_position.y
+			var spiegel := t.daten.wasser_bei(p)
+			return Vector3(t.daten.hoehe_bei(p) + ab, spiegel + ab if spiegel > KEIN_WASSER else KEIN_WASSER, maxi(t.daten.wasserart_bei(p), 0))
+	return Vector3(0, KEIN_WASSER, -1)
+
+
+## Beim Laden kennen sich die Karten noch nicht. Danach passen die Wellen auch ueber die Grenze zusammen.
+func _pruefe_meer_an_grenzen() -> void:
+	for t in _karten_nebenan() + ([self] as Array[TerrainWelt]):
+		if t._meer and t._karten_nebenan() != t._meer_nebenan:
+			t._baue_meer_neu()
+
+
+func _baue_meer_neu() -> void:
+	if _pruefe_meer():
+		for i in _wasser.size():
+			_baue_wasser(i)
+
+
+## Wie viele Wellen seit dem Start am Ufer angekommen sind. Alle Karten zaehlen nach derselben Uhr.
+func _meer_takt() -> float:
+	return Wellen.zeit * meer_tempo / meer_wellenabstand
+
+
+func _stelle_wellen_ein() -> void:
+	for m: ShaderMaterial in [_wasser_material, _material]:
+		if m:
+			m.set_shader_parameter(&"meer_hoehe", meer_wellenhoehe if _meer else 0.0)
+			m.set_shader_parameter(&"meer_laenge", meer_wellenabstand)
+
+
+func _setze_wellenhoehe(wert: float) -> void:
+	meer_wellenhoehe = wert
+	if _bereit:
+		_baue_meer_neu()
+
+
+func _setze_wellenabstand(wert: float) -> void:
+	meer_wellenabstand = wert
+	_stelle_wellen_ein()
+
+
 func _baue_wasser(block: int) -> void:
 	var anzeige := _wasser[block]
 	var w := daten.wasser
@@ -1621,13 +2087,18 @@ func _baue_wasser(block: int) -> void:
 	var faelle := _faelle_bei(block)
 	# Ein Strich beruehrt oft Bloecke, in denen sich am Wasser nichts getan hat. Die bleiben stehen.
 	var nass := PackedByteArray() ## Je Zeile, ob dort Wasser gespeichert ist.
-	var stand := [faelle]
+	var stand := [faelle, _meer.stand(start, start + Vector2i.ONE * je) if _meer else []]
 	for z in range(start.y - 1, start.y + je + 2):
 		var zeile := clampi(z, 0, n - 1) * n
 		var von := zeile + maxi(start.x - 1, 0)
 		var bis := zeile + mini(start.x + je + 2, n)
 		var spiegel := w.slice(von, bis)
 		nass.append(int(spiegel.count(KEIN_WASSER) < spiegel.size()))
+		if _meer:
+			var strand: PackedFloat32Array = _meer.land_weg.slice(von, bis)
+			if strand.count(Meer.LAND) < strand.size():
+				nass[-1] = 1
+				stand.append_array([strand, _meer.land_grat.slice(von, bis)])
 		if nass[-1]:
 			stand.append_array([z, spiegel, h.slice(von, bis), daten.stroemung_x.slice(von, bis), daten.stroemung_z.slice(von, bis)])
 	var abdruck := hash(stand)
@@ -1650,16 +2121,22 @@ func _baue_wasser(block: int) -> void:
 			continue
 		for x in range(start.x, start.x + je):
 			var i := z * n + x
-			if not (w[i] > h[i] or w[i + 1] > h[i + 1] or w[i + n] > h[i + n] or w[i + n + 1] > h[i + n + 1]):
+			var am_strand := _meer != null and (_meer.land_weg[i] >= 0.0 or _meer.land_weg[i + 1] >= 0.0 or _meer.land_weg[i + n] >= 0.0 or _meer.land_weg[i + n + 1] >= 0.0)
+			if not am_strand and not (w[i] > h[i] or w[i + 1] > h[i + 1] or w[i + n] > h[i + n] or w[i + n + 1] > h[i + n + 1]):
 				continue
 			if _ist_stufe(w[i], w[i + 1], w[i + n], w[i + n + 1]):
 				continue # Hier stuerzt ein Wasserfall hinab, der hat sein eigenes Mesh.
 			# Am Rand fehlende Ecken auf Hoehe der Nachbarn ergaenzen, das Ufer verdeckt sie.
 			var ersatz := maxf(maxf(w[i], w[i + 1]), maxf(w[i + n], w[i + n + 1]))
+			if am_strand and ersatz <= KEIN_WASSER:
+				for k: int in [i, i + 1, i + n, i + n + 1]:
+					if _meer.land_weg[k] >= 0.0:
+						ersatz = maxf(ersatz, _meer.land_spiegel[k])
 			var ecken := PackedInt32Array()
 			for k: int in [i, i + 1, i + n, i + n + 1]:
 				# Ergaenzte Ecken koennen in Nachbarzellen verschieden hoch liegen und zaehlen dann getrennt.
-				var y := w[k] if w[k] > KEIN_WASSER else ersatz
+				var weg: float = _meer.land_weg[k] if _meer else Meer.LAND
+				var y := w[k] if w[k] > KEIN_WASSER else (_meer.land_spiegel[k] if weg >= 0.0 else ersatz)
 				var schluessel := Vector2i(k, roundi(y * 20.0))
 				if not nummern.has(schluessel):
 					nummern[schluessel] = punkte.size()
@@ -1670,14 +2147,22 @@ func _baue_wasser(block: int) -> void:
 					var tiefe := minf(y - h[k], INF if w[k] > KEIN_WASSER else -0.15)
 					for f in faelle:
 						tiefe = minf(tiefe, _platz_am_fall(f, punkte[-1]))
-					tiefen.append(Vector2(tiefe, 0))
+					var see := Vector4.ZERO # Abstand zum Ufer, Kraft, Richtung hinaus.
+					if weg >= 0.0:
+						tiefe = y - maxf(h[k], _meer.land_grat[k])
+						see = Vector4(-weg, _meer.land_kraft[k], 0.0, 0.0)
+					elif _meer and w[k] > h[k] and daten.wasser_art[k] == TerrainDaten.Wasserart.MEER:
+						see = _meer.werte_an(kx, kz)
+					elif am_strand:
+						tiefe = minf(y - h[k], -0.15)
+					tiefen.append(Vector2(tiefe, see.x))
 					var g := Vector2.ZERO
 					if kx > 0 and kx < n - 1 and absf(w[k - 1] - w[k]) < STUFE and absf(w[k + 1] - w[k]) < STUFE:
 						g.x = w[k - 1] - w[k + 1]
 					if kz > 0 and kz < n - 1 and absf(w[k - n] - w[k]) < STUFE and absf(w[k + n] - w[k]) < STUFE:
 						g.y = w[k - n] - w[k + n]
 					gefaelle.append(g / (2.0 * ZELLE))
-					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
+					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized() if see.y <= 0.0 else Vector3(see.z, sqrt(maxf(1.0 - see.z * see.z - see.w * see.w, 0.0)), see.w))
 					if faelle:
 						_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
 					else:
@@ -1686,6 +2171,8 @@ func _baue_wasser(block: int) -> void:
 					var v := daten.stroemung_an(k)
 					fluss.append(v.x)
 					fluss.append(v.y)
+					fluss.append(see.y)
+					fluss.append(0.0)
 				ecken.append(nummern[schluessel])
 			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
 	if punkte.is_empty():
@@ -1703,53 +2190,9 @@ func _baue_wasser(block: int) -> void:
 	var mesh := ArrayMesh.new()
 	const VIER := Mesh.ARRAY_CUSTOM_RGBA_FLOAT
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder, [], {},
-			VIER << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT | Mesh.ARRAY_CUSTOM_RG_FLOAT << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
+			VIER << Mesh.ARRAY_FORMAT_CUSTOM0_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM1_SHIFT | VIER << Mesh.ARRAY_FORMAT_CUSTOM2_SHIFT)
 	anzeige.mesh = mesh
-
-
-## Baut die sichtbaren Felskanten: oben laeuft der Boden weiter, vorn faellt er senkrecht ab.
-## Sie nutzen das Material des Gelaendes, dadurch passen Wiese und Fels von selbst.
-func _baue_kanten() -> void:
-	_kanten.mesh = null
-	var orte := PackedVector3Array()
-	var normalen := PackedVector3Array()
-	var indizes := PackedInt32Array()
-	for linie in _kanten_linien():
-		_baue_kante(linie, orte, normalen, indizes)
-	if indizes.is_empty():
-		return
-	var felder := []
-	felder.resize(Mesh.ARRAY_MAX)
-	felder[Mesh.ARRAY_VERTEX] = orte
-	felder[Mesh.ARRAY_NORMAL] = normalen
-	felder[Mesh.ARRAY_INDEX] = indizes
-	var schwarz := PackedColorArray() # Daran erkennt der Shader, dass er dieses Mesh nicht verformen darf.
-	schwarz.resize(orte.size())
-	schwarz.fill(Color.BLACK)
-	felder[Mesh.ARRAY_COLOR] = schwarz
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, felder)
-	_kanten.mesh = mesh
-
-
-## Fasst die einzelnen Strecken zu Linien zusammen. Ganz eingeebnete fallen weg.
-func _kanten_linien() -> Array[PackedVector2Array]:
-	var aus: Array[PackedVector2Array] = []
-	var k := daten.kanten
-	var hoch := false
-	for i in range(0, k.size(), 4):
-		var a := Vector2(k[i], k[i + 1])
-		var b := Vector2(k[i + 2], k[i + 3])
-		if aus.is_empty() or not aus[-1][-1].is_equal_approx(a):
-			if aus and not hoch:
-				aus.pop_back()
-			aus.append(PackedVector2Array([a]))
-			hoch = false
-		aus[-1].append(b)
-		hoch = hoch or _kanten_fall(a, b) >= 0.15
-	if aus and not hoch:
-		aus.pop_back()
-	return aus
+	anzeige.extra_cull_margin = meer_wellenhoehe if _meer else 0.0
 
 
 ## Hoehe des Gelaendes, wie man es sieht: Der Shader teilt jede Zelle auf der Diagonale mit dem kleineren Unterschied.
@@ -1766,58 +2209,6 @@ func _gezeichnete_hoehe(ort: Vector2) -> float:
 	if absf(a - d) < absf(b - c):
 		return a + (b - a) * t.x + (d - b) * t.y if t.x > t.y else a + (d - c) * t.x + (c - a) * t.y
 	return a + (b - a) * t.x + (c - a) * t.y if t.x + t.y < 1.0 else d + (c - d) * (1.0 - t.x) + (b - d) * (1.0 - t.y)
-
-
-func _baue_kante(linie: PackedVector2Array, orte: PackedVector3Array, normalen: PackedVector3Array, indizes: PackedInt32Array) -> void:
-	# Quer zur Kante, von hinten nach vorn. Hinten steckt die Platte knapp im Boden und taucht unsichtbar daraus auf. Ab
-	# 0,8 m vor der Linie sinkt das Gelaende auf dem Raster schon ab, dort liegt sie deutlich darueber.
-	const QUER: Array[float] = [-1.7, -1.4, -1.1, -0.8, -0.4, 0.0]
-	const HUB: Array[float] = [-0.03, 0.0, 0.015, 0.025, 0.025, 0.025]
-	const JE_REIHE := 10
-	var schritte := 4 # Je Meter, damit Biegungen rund werden.
-	var lang := (linie.size() - 1) * schritte
-	for i in lang + 1:
-		var s := mini(i / schritte, linie.size() - 2)
-		var t := i / float(schritte) - s
-		var vor := linie[s - 1] if s > 0 else linie[0] * 2.0 - linie[1]
-		var nach := linie[s + 2] if s + 2 < linie.size() else linie[-1] * 2.0 - linie[-2]
-		var p := linie[s].cubic_interpolate(linie[s + 1], vor, nach, t)
-		var weg := linie[s].bezier_derivative(linie[s] + (linie[s + 1] - vor) / 6.0, linie[s + 1] - (nach - linie[s]) / 6.0, linie[s + 1], t)
-		var v := TerrainDaten.sprungrichtung(Vector2.ZERO, weg)
-		var v3 := Vector3(v.x, 0, v.y)
-		# So liefe der Boden ohne den Abbruch weiter.
-		var h := daten.hoehe_bei(p - v * 0.95)
-		var steigung := clampf((h - daten.hoehe_bei(p - v * 1.55)) / 0.6, -1.0, 0.35)
-		var davor := daten.hoehe_bei(p + v * 0.7)
-		var eigentlich := func(quer: float) -> float:
-			if quer <= -0.95:
-				return daten.hoehe_bei(p + v * quer)
-			return h + steigung * (minf(quer, -0.3) + 0.95) + minf(steigung, steigung * 0.5) * maxf(quer + 0.3, 0.0)
-		# Wo der Fall aufhoert, zieht sie sich in den Boden zurueck, statt als Platte abzubrechen.
-		var fall: float = eigentlich.call(0.0) - davor
-		var da := smoothstep(0.02, 0.1, fall) * smoothstep(0.0, 2.0, minf(i, lang - i) as float)
-		var hinten := p - v * 1.4
-		var oben := Vector3(daten.hoehe_bei(hinten - Vector2(ZELLE, 0)) - daten.hoehe_bei(hinten + Vector2(ZELLE, 0)), 2.0 * ZELLE,
-				daten.hoehe_bei(hinten - Vector2(0, ZELLE)) - daten.hoehe_bei(hinten + Vector2(0, ZELLE))).normalized()
-		for q in QUER.size():
-			var ort := p + v * QUER[q]
-			var boden := _gezeichnete_hoehe(ort)
-			orte.append(Vector3(ort.x, lerpf(boden - 0.035, maxf(eigentlich.call(QUER[q]), boden) + HUB[q], da), ort.y))
-			normalen.append(oben)
-		# Die Vorderkante ist leicht unregelmaessig und oben gerundet.
-		var zufall := (sin(p.x * 1.9 + p.y * 1.3) + sin(p.x * 3.1 - p.y * 2.3) * 0.6) * 0.04
-		var rand := p + v * (0.5 + zufall) * smoothstep(0.0, 0.35, fall) # Zu den Enden hin laeuft sie spitz zu.
-		var kante := Vector3(rand.x, lerpf(daten.hoehe_bei(rand) - 0.035, eigentlich.call(0.5) + 0.025, da), rand.y)
-		var fuss := minf(daten.hoehe_bei(rand + v * 0.1), kante.y) - 0.15
-		orte.append_array(PackedVector3Array([kante - v3 * 0.1 * da, kante - v3 * 0.1 * da, kante + Vector3.DOWN * 0.08 * da, Vector3(rand.x, fuss, rand.y) - v3 * 0.05]))
-		normalen.append_array(PackedVector3Array([oben, (oben + v3 * 0.4).normalized(), (v3 + Vector3.UP * 0.6).normalized(), v3]))
-		if i == 0:
-			continue
-		var n := orte.size() - JE_REIHE
-		for zeile: int in [0, 1, 2, 3, 4, 5, 7, 8]:
-			var links := n - JE_REIHE + zeile
-			var rechts := n + zeile
-			indizes.append_array(PackedInt32Array([links, rechts, links + 1, rechts, rechts + 1, links + 1]))
 
 
 ## Springt der Wasserspiegel innerhalb einer Zelle?
@@ -1847,7 +2238,7 @@ func _suche_faelle() -> PackedInt32Array:
 	for i in range(0, daten.faelle.size(), 4):
 		var a := Vector2(daten.faelle[i], daten.faelle[i + 1])
 		var b := Vector2(daten.faelle[i + 2], daten.faelle[i + 3])
-		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var vorn := TerrainDaten.rechts_von(a, b)
 		var mitte := (a + b) * 0.5
 		var oben := _spiegel_um(mitte, -vorn)
 		var unten := _spiegel_um(mitte, vorn)
@@ -2449,26 +2840,12 @@ func _setze_nebel(wert: bool) -> void:
 		_baue_faelle()
 
 
-## Unsichtbare Waende am Ufer und an Sprungkanten. Sie halten nur von einer Seite auf:
-## Aus dem Wasser und die Kante hinunter kommt man immer.
+## Unsichtbare Waende am Ufer. Sie halten nur von einer Seite auf: Aus dem Wasser kommt man immer.
 func _baue_sperren() -> void:
-	for alt: StaticBody3D in [_sperre, _kanten_sperre]:
-		if alt:
-			remove_child(alt)
-			alt.queue_free()
+	if _sperre:
+		remove_child(_sperre)
+		_sperre.queue_free()
 	_sperre = null
-	_kanten_sperre = null
-	# Auf der Felskante kann man stehen, davor ragt die Wand auf.
-	var kanten := _kanten.mesh.get_faces() if _kanten.mesh else PackedVector3Array()
-	for i in range(0, daten.kanten.size(), 4):
-		var a := Vector2(daten.kanten[i], daten.kanten[i + 1])
-		var b := Vector2(daten.kanten[i + 2], daten.kanten[i + 3])
-		if _kanten_fall(a, b) < WATEN:
-			continue
-		var vorn := TerrainDaten.sprungrichtung(a, b)
-		var oben := daten.hoehe_bei((a + b) * 0.5 - vorn * 0.6)
-		_wand(kanten, a + vorn * 0.5, b + vorn * 0.5, oben - 3.0, oben + WAND, vorn)
-	_kanten_sperre = _neue_sperre(kanten)
 	if daten.wasser.is_empty():
 		return
 	var ufer := _finde_ufer()
@@ -2563,8 +2940,6 @@ func _oeffne_bruecken(ufer: PackedFloat32Array) -> void:
 	hoehen.fill(WAND)
 	var offen := false
 	var ausser: Array[RID] = [_sperre.get_rid(), _koerper.get_rid()]
-	if _kanten_sperre:
-		ausser.append(_kanten_sperre.get_rid())
 	if _fels_koerper:
 		ausser.append(_fels_koerper.get_rid())
 	if spieler is CollisionObject3D:
@@ -2629,7 +3004,8 @@ func _baue_objekte(bloecke: Variant) -> void:
 		if typ == null or typ.szenen.is_empty():
 			continue
 		var liste := daten.objekte[nr]
-		var glieder := Kette.verbinde(liste, typ.senkrecht, _auflage.bind(typ.schwimmt)) if typ.art == TerrainObjektTyp.Art.KETTE else {}
+		var auflage := _spanne(typ, liste) if typ.spannt and typ.art == TerrainObjektTyp.Art.KETTE else _auflage.bind(typ.schwimmt)
+		var glieder := Kette.verbinde(liste, typ.senkrecht, auflage) if typ.art == TerrainObjektTyp.Art.KETTE else {}
 		for i in range(0, liste.size(), TerrainDaten.SCHRITT):
 			var bx := clampi(int((liste[i] + halb) / raster_groesse), 0, letzte)
 			var bz := clampi(int((liste[i + 1] + halb) / raster_groesse), 0, letzte)
@@ -2645,10 +3021,10 @@ func _baue_objekte(bloecke: Variant) -> void:
 			var teile := maxi(1, roundi(meter / laenge_von(typ)))
 			var weg := Vector2.from_angle(liste[i + 2]) * meter / teile
 			for k in teile:
-				if glieder.has(i) and _merke_bogen(boegen[block], typ, int(liste[i + 5]) + k, glieder[i], k / float(teile), (k + 1.0) / teile):
+				if glieder.has(i) and _merke_bogen(boegen[block], typ, int(liste[i + 5]) + k, glieder[i], k / float(teile), (k + 1.0) / teile, auflage):
 					continue
 				var mitte := ort + weg * (k - (teile - 1) * 0.5)
-				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile))
+				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile, auflage))
 	for block: int in gemeint:
 		var gesetzt := [gemeint[block], {}]
 		for vorlage: Vorlage in boegen[block]:
@@ -2685,7 +3061,7 @@ func _waehle_vorlage(typ: TerrainObjektTyp, zufall: int) -> Vorlage:
 
 
 ## Merkt ein Glied, das sich zwischen den Anteilen von und bis biegt. false, wenn das Modell gerade bleiben muss.
-func _merke_bogen(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied: Kette.Glied, von: float, bis: float) -> bool:
+func _merke_bogen(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied: Kette.Glied, von: float, bis: float, auflage: Callable) -> bool:
 	var vorlage := _waehle_vorlage(typ, zufall)
 	if vorlage == null:
 		return false
@@ -2701,7 +3077,7 @@ func _merke_bogen(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied
 	if not gruppen.has(vorlage):
 		gruppen[vorlage] = []
 	gruppen[vorlage].append({ form = _biegbar[schluessel], glied = glied, von = von, bis = bis, entlang_x = entlang_x,
-			lage = _lage_kette(vorlage, typ, (a + b) * 0.5, (b - a).angle(), a.distance_to(b)) })
+			lage = _lage_kette(vorlage, typ, (a + b) * 0.5, (b - a).angle(), a.distance_to(b), auflage) })
 	return true
 
 
@@ -2748,14 +3124,70 @@ func _auflage(ort: Vector2, schwimmt: bool) -> float:
 	return maxf(h, daten.wasser_bei(ort) + 0.2) if schwimmt else h
 
 
-func _lage_kette(vorlage: Vorlage, typ: TerrainObjektTyp, ort: Vector2, drehung: float, meter: float) -> Transform3D:
+## Die Auflage fuer Bruecken: Jede spannt sich von einem Ende zum anderen, in der Mitte um die Woelbung hoeher. Ragt der Boden
+## dazwischen darueber hinaus, liegt sie auf ihm.
+func _spanne(typ: TerrainObjektTyp, liste: PackedFloat32Array) -> Callable:
+	var bruecken: Array[PackedVector2Array] = []
+	for i in range(0, liste.size(), TerrainDaten.SCHRITT):
+		var ort := Vector2(liste[i], liste[i + 1])
+		var halb := Vector2.from_angle(liste[i + 2]) * liste[i + 4] * 0.5
+		var hier := PackedVector2Array([ort - halb, ort + halb])
+		# Haengt das Glied an vorhandenen Bruecken, werden sie zusammen eine. Es kann auch zwei verbinden.
+		for k in range(bruecken.size() - 1, -1, -1):
+			var verbunden := _fuege_an(bruecken[k], hier)
+			if verbunden:
+				hier = verbunden
+				bruecken.remove_at(k)
+		bruecken.append(hier)
+	var hoehen: Array[PackedFloat32Array] = []
+	for b in bruecken:
+		var weg := PackedFloat32Array([0.0])
+		for k in range(1, b.size()):
+			weg.append(weg[-1] + b[k].distance_to(b[k - 1]))
+		var von := _auflage(b[0], typ.schwimmt)
+		var bis := _auflage(b[-1], typ.schwimmt)
+		var hoch := PackedFloat32Array()
+		for k in b.size():
+			var t := weg[k] / maxf(weg[-1], 0.01)
+			hoch.append(maxf(lerpf(von, bis, t) + 4.0 * t * (1.0 - t) * weg[-1] * typ.woelbung, _auflage(b[k], typ.schwimmt)))
+		hoehen.append(hoch)
+	return func(ort: Vector2) -> float:
+		var naechste := INF
+		var aus := 0.0
+		for nr in bruecken.size():
+			var b := bruecken[nr]
+			for k in range(1, b.size()):
+				var am := Geometry2D.get_closest_point_to_segment(ort, b[k - 1], b[k])
+				var ab := am.distance_squared_to(ort)
+				if ab < naechste:
+					naechste = ab
+					aus = lerpf(hoehen[nr][k - 1], hoehen[nr][k], b[k - 1].distance_to(am) / maxf(b[k - 1].distance_to(b[k]), 0.001))
+		return aus
+
+
+## Haengt zwei Verlaeufe aneinander, wenn sich ihre Enden treffen. Leer, wenn nicht.
+static func _fuege_an(a: PackedVector2Array, b: PackedVector2Array) -> PackedVector2Array:
+	for wende_a: bool in [false, true]:
+		for wende_b: bool in [false, true]:
+			var vorn := a.duplicate()
+			var hinten := b.duplicate()
+			if wende_a: vorn.reverse()
+			if wende_b: hinten.reverse()
+			if vorn[-1].distance_to(hinten[0]) <= Kette.TREFFER:
+				return vorn + hinten.slice(1)
+	return PackedVector2Array()
+
+
+func _lage_kette(vorlage: Vorlage, typ: TerrainObjektTyp, ort: Vector2, drehung: float, meter: float, auflage := Callable()) -> Transform3D:
+	if auflage.is_null():
+		auflage = _auflage.bind(typ.schwimmt)
 	var entlang_x := _folgt_x(typ, vorlage)
 	var laenge := maxf(vorlage.masse.size.x if entlang_x else vorlage.masse.size.z, 0.1)
 	var halb := Vector2.from_angle(drehung) * meter * 0.5
 	var a := ort - halb
 	var b := ort + halb
-	var von := Vector3(a.x, _auflage(a, typ.schwimmt), a.y)
-	var bis := Vector3(b.x, _auflage(b, typ.schwimmt), b.y)
+	var von := Vector3(a.x, auflage.call(a), a.y)
+	var bis := Vector3(b.x, auflage.call(b), b.y)
 	var weg := bis - von
 	var streckung := weg.length() / laenge
 	var d := weg.normalized()
@@ -3042,17 +3474,20 @@ static func _baue_grasbueschel() -> ArrayMesh:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var zufall := RandomNumberGenerator.new()
 	zufall.seed = 3
-	for i in 7:
-		var winkel := i * TAU / 7.0 + zufall.randf() * 0.5
+	for i in HALME_JE_MODELL:
+		var winkel := i * TAU / HALME_JE_MODELL + zufall.randf() * 0.5
 		var aussen := Vector3(cos(winkel), 0, sin(winkel))
 		var quer := aussen.cross(Vector3.UP) * 0.055
 		var fuss := aussen * (0.05 + zufall.randf() * 0.2)
 		var hoch := 0.6 + zufall.randf() * 0.3
 		var mitte := fuss + aussen * 0.07 + Vector3.UP * hoch * 0.55
 		var spitze := fuss + aussen * (0.2 + zufall.randf() * 0.1) + Vector3.UP * hoch
-		for p: Array in [[fuss - quer, 0.0], [fuss + quer, 0.0], [mitte - quer * 0.8, 0.55], [mitte - quer * 0.8, 0.55], [fuss + quer, 0.0], [mitte + quer * 0.8, 0.55], [mitte - quer * 0.8, 0.55], [mitte + quer * 0.8, 0.55], [spitze, 1.0]]:
+		# Die Breite steht extra, erst der Shader zieht den Halm auseinander. So laesst sie sich fuer jedes Bueschel einstellen.
+		for p: Array in [[fuss, 0.0, -1.0], [fuss, 0.0, 1.0], [mitte, 0.55, -0.8], [mitte, 0.55, -0.8], [fuss, 0.0, 1.0], [mitte, 0.55, 0.8], [mitte, 0.55, -0.8], [mitte, 0.55, 0.8], [spitze, 1.0, 0.0]]:
 			st.set_normal(Vector3.UP)
-			st.set_uv(Vector2(0.5, p[1]))
+			# In dieser Reihenfolge fallen Halme weg, reihum statt von einer Seite.
+			st.set_uv(Vector2(i * 3 % HALME_JE_MODELL + 0.5, p[1]))
+			st.set_uv2(Vector2(quer.x, quer.z) * p[2])
 			st.add_vertex(p[0])
 	st.index()
 	return st.commit()
@@ -3061,9 +3496,11 @@ static func _baue_grasbueschel() -> ArrayMesh:
 
 #region Editor
 
-## Zeigt den Pinselkreis an einer lokalen Stelle. Radius 0 blendet ihn aus.
-func zeige_pinsel(ort: Vector2, radius: float, eckig: bool, farbe: Color, neigung := Vector2(0.0, 90.0)) -> void:
+## Zeigt den Pinselkreis an einer lokalen Stelle. Radius 0 blendet ihn aus. Mit "halb" ist es stattdessen eine Flaeche mit
+## diesen halben Kantenlaengen, rund oder eckig.
+func zeige_pinsel(ort: Vector2, radius: float, eckig: bool, farbe: Color, neigung := Vector2(0.0, 90.0), halb := Vector2.ZERO) -> void:
 	if _material:
+		_material.set_shader_parameter(&"pinsel_halb", halb)
 		_material.set_shader_parameter(&"pinsel", Vector4(ort.x + daten.groesse * 0.5, ort.y + daten.groesse * 0.5, radius, 1.0 if eckig else 0.0))
 		_material.set_shader_parameter(&"pinsel_farbe", farbe)
 		_material.set_shader_parameter(&"pinsel_neigung", neigung)
@@ -3104,6 +3541,28 @@ func zeige_form(ort: Vector2, radius: float, form: Texture2D, drehung := 0.0, hu
 		m.set_shader_parameter(was, werte[was])
 
 
+## Zeigt vorab, wie ein einzelnes Objekt an dieser Stelle steht. Ohne "typ" verschwindet es.
+func zeige_objekt(typ: TerrainObjektTyp, ort := Vector2.ZERO, drehung := 0.0, skala := 1.0, zufall := 0) -> void:
+	var vorlage := _waehle_vorlage(typ, zufall) if typ and typ.szenen else null
+	if is_instance_valid(_objektvorschau) and (vorlage == null or _objektvorschau.get_meta(&"vorlage") != vorlage):
+		_objektvorschau.queue_free()
+		_objektvorschau = null
+	if vorlage == null:
+		return
+	if not is_instance_valid(_objektvorschau):
+		_objektvorschau = Node3D.new()
+		_objektvorschau.set_meta(&"vorlage", vorlage)
+		for i in vorlage.meshes.size():
+			var m := MeshInstance3D.new()
+			m.mesh = vorlage.meshes[i]
+			m.transform = vorlage.mesh_lagen[i]
+			m.transparency = 0.35
+			m.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_objektvorschau.add_child(m)
+		add_child(_objektvorschau, false, Node.INTERNAL_MODE_BACK)
+	_objektvorschau.transform = _lage_am_hang(ort, drehung, skala, typ.standort) if typ.am_hang() else _lage_einzeln(ort, drehung, skala)
+
+
 ## Stellt einen Ausschnitt wieder her (Rueckgaengig und Wiederholen).
 func wende_an(zustand: Dictionary) -> void:
 	daten.schreibe(zustand)
@@ -3117,7 +3576,6 @@ func wende_an(zustand: Dictionary) -> void:
 		ebenen |= TerrainDaten.Ebene.OBJEKTE
 		_nutze_eigene_typen()
 	if zustand.has("wasser"): ebenen |= TerrainDaten.Ebene.WASSER
-	if zustand.has("kanten"): ebenen |= TerrainDaten.Ebene.KANTEN
 	if zustand.has("zonen"): ebenen |= TerrainDaten.Ebene.ZONEN
 	if zustand.has("gebiete"): ebenen |= TerrainDaten.Ebene.GEBIETE
 	if zustand.has("toenung"): ebenen |= TerrainDaten.Ebene.FARBE

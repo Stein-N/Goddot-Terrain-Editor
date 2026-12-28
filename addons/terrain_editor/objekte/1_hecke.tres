@@ -6,5 +6,6 @@
 [resource]
 script = ExtResource("1_vydod")
 name = "Hecke"
+kategorie = 5
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_x7b2x")])

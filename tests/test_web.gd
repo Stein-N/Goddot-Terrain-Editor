@@ -72,7 +72,7 @@ func _bild(t: TerrainWelt, b: Node3D) -> Dictionary:
 	gruppen.sort_custom(func(x: Array, y: Array) -> bool: return str(x.slice(0, 3)) < str(y.slice(0, 3)))
 	return {
 		objekte = t._objekte.map(_abdruck), lagen = t._gesetzt.values().map(func(g: Array) -> Array: return g[0].values() + g[1].values()),
-		faelle = _abdruck(t._faelle), wasser = t._wasser.map(_abdruck), kanten = _abdruck(t._kanten), aufkleber = gruppen }
+		faelle = _abdruck(t._faelle), wasser = t._wasser.map(_abdruck), aufkleber = gruppen }
 
 
 func _pruefe_wo_objekte() -> void:
@@ -95,7 +95,7 @@ func _pruefe_striche() -> void:
 	var bild := _aufkleber(t)
 	await process_frame
 	var d := t.daten
-	_pruefe(t._sperre == null and t._kanten_sperre == null and t.find_children("*", "CollisionShape3D", true, false).all(func(f: Node) -> bool: return f == t._form), "Auf dem Tablet gibt es keine Kollision")
+	_pruefe(t._sperre == null and t.find_children("*", "CollisionShape3D", true, false).all(func(f: Node) -> bool: return f == t._form), "Auf dem Tablet gibt es keine Kollision")
 	_pruefe(t._aufkleber.get_child_count() == 0 and bild._gruppen.size() > 3, "Aufkleber liegen als Gitter da, nicht als Decals (%d Gruppen)" % bild._gruppen.size())
 	var fall: Vector2 = t._fall_liste[0].mitte
 	var klebt := Vector2(d.aufkleber[0][0], d.aufkleber[0][2])

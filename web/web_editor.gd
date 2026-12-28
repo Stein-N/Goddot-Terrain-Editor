@@ -15,17 +15,21 @@ const Katalog := preload("web_katalog.gd")
 const Aufkleberbild := preload("web_aufkleber.gd")
 const Vorwaermen := preload("web_vorwaermen.gd")
 const Linienbild := preload("web_linien.gd")
+const Linien := preload("res://addons/terrain_editor/terrain_linien.gd")
 const Welt := preload("web_welt.gd")
 const Grenzen := preload("res://addons/terrain_editor/terrain_grenzen.gd")
+const Haenge := preload("res://addons/terrain_editor/terrain_haenge.gd")
 const W := Pinsel.Werkzeug
 const WERKZEUGE := {
 	hoeher = W.HOEHER, tiefer = W.TIEFER, glaetten = W.GLAETTEN, ebnen = W.EBNEN, plateau = W.PLATEAU, rampe = W.RAMPE, hang = W.HANG,
 	boden = W.BODEN, strasse = W.STRASSE, toenung = W.TOENUNG, aufkleber = W.AUFKLEBER,
 	fluss = W.FLUSS, see = W.SEE, meer = W.MEER, ufer = W.UFER,
-	reihe = W.REIHE, streuen = W.STREUEN, foliage = W.FOLIAGE, gras = W.GRAS, kante = W.KANTE,
+	hangtextur = W.HANGTEXTUR, mauer = W.MAUER, steg = W.STEG, bruecke = W.BRUECKE, baum = W.BAUM, busch = W.BUSCH, pflanze = W.PFLANZE, objekt = W.OBJEKT,
+	streuen = W.STREUEN, foliage = W.FOLIAGE, gras = W.GRAS,
 	radierer = W.RADIERER, linie = W.LINIE, anschluss = W.ANSCHLUSS,
 }
-enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT } ## Was der Zeiger tut, der gerade arbeitet.
+const REIHEN := [W.MAUER, W.STEG, W.BRUECKE, W.BUSCH, W.PFLANZE, W.OBJEKT] ## Setzen alle eine Reihe, nur aus anderen Typen.
+enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT, ZIEHT_FLAECHE } ## Was der Zeiger tut, der gerade arbeitet.
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
 const FARBE_GLATT := Color(0.45, 0.8, 1.0)
@@ -60,12 +64,21 @@ var _e := {
 	groesse = 8.0, staerke = 40.0, glattstaerke = 50.0, eckig = false, umkehren = false, glaetten = false, gerade = false, winkel = false,
 	boden = 1, stufe = 2.0, begrenzt = false, form = "", stempelt = true, stempel_hoehe = 6.0, form_drehung = 0.0, form_wuerfelt = false,
 	neigung = false, neigung_von = 0.0, neigung_bis = 30.0, hoehe_fest = false, feste_hoehe = 0.0, nimmt_hoehe = false,
-	hang = 0, hang_textur = 0, unruhe = 40.0, hang_uebergang = 2.0, strasse_ebnen = true, auch_boden = false,
+	hang = 0, unruhe = 40.0, hang_uebergang = 2.0, strasse_ebnen = true, strasse_ungenau = 0.0, auch_boden = false,
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
-	farbe = "#b89e4d", kanten_hoehe = 0.8, seite = 0, uebergang = 10.0, grenzen = false,
+	farbe = "#b89e4d", seite = 0, uebergang = 10.0, grenzen = false,
 	finger = false, druck = true, linien = 0.0, rasten = false,
+	gras_modell = -1, modell_dichte = 5.0, modell_hoehe = 0.5, modell_breite = 100.0,
+	gras_halme = TerrainDaten.GRAS_HALME, gras_bueschel = TerrainDaten.GRAS_BUESCHEL, gras_hoehe = TerrainDaten.GRAS_HOEHE, gras_breite = TerrainDaten.GRAS_BREITE,
+	baum_groesse = 100.0, baum_drehung = 0.0, baum_wuerfelt = true,
+	flaeche = false, gleichseitig = false, flaechen_hoehe = 2.0, flaechen_rand = 3.0,
 }
+var _haenge: Haenge ## Die Abhaenge der gewaehlten Karte, nur beim Werkzeug dafuer.
+var _haenge_stand := []
+var _hang_nr := -1
+var _baum_modell := 0 ## Modell und Groesse des naechsten Baums, siehe _wuerfle_baum().
+var _baum_faktor := 1.0
 var _toenungsform: Image
 
 var _zeiger := {} ## Nummer des Zeigers -> { art, ort, taste, ruht }. "ort" geht von 0 bis 1 ueber das Bild.
@@ -258,7 +271,11 @@ func _stelle_ein(was: String, wert: String) -> void:
 		_werkzeug = WERKZEUGE.get(wert, W.HOEHER)
 		for w in _welten:
 			w.linien.an = _werkzeug == W.LINIE
+			w.linien.verbindet = false
 			w.bild.zeige_vorschau(null, {}, {})
+		_waehle_hang(-1)
+		if _werkzeug == W.HANGTEXTUR:
+			_lies_haenge()
 	elif _e.has(was):
 		if was == "grenzen" and wert == "1" and not _e.grenzen:
 			_gleiche_an()
@@ -350,8 +367,17 @@ func _befiehl(was: String, wert: String) -> void:
 			_stelle_linie_ein(wert)
 		"linie_neu":
 			_linien.stelle_ein({})
+		"hang":
+			_waehle_hang(wert.to_int())
+		"hangtextur":
+			_setze_hangtextur(wert.to_int())
+		"verbinden":
+			_linien.verbindet = wert == "1" and _linien.nr >= 0
+			_melde_linie()
 		"linie_weg":
 			_linien.setze(null)
+		"loesen":
+			_linien.loese()
 		"punkt_weg":
 			_linien.loesche_punkt()
 
@@ -442,14 +468,23 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 		_zeiger[nr].ruht = true
 		return true
 	_waehle_welt(_unter)
+	if _werkzeug == W.HANGTEXTUR:
+		_lies_haenge()
+		_waehle_hang(_haenge.bei(_w.lokal(_ort)))
+		_zeiger[nr].ruht = true
+		return true
 	_maler = nr
 	_druck = druck
 	_umgekehrt = umkehren
 	_glatt = _kann_glaetten() and (strg or _e.glaetten)
 	_start_hoehe = _hoehe_bei(_ort)
 	_ansatz = _ort
-	if _stempelt() and not _glatt:
+	if (_stempelt() and not _glatt) or _werkzeug == W.BAUM:
 		_tut = Tut.STEMPELT # Gesetzt wird beim Loslassen. So laesst sich auch ohne Maus vorher sehen, was entsteht.
+		_zeige_pinsel()
+		return true
+	if _zieht_flaeche():
+		_tut = Tut.ZIEHT_FLAECHE # Gefuellt wird erst beim Loslassen.
 		_zeige_pinsel()
 		return true
 	_beginne_auf(_w)
@@ -475,6 +510,13 @@ func _ziehe(bild: Vector2) -> void:
 		Tut.KLEBT:
 			_finde_ort(bild)
 			_klebe()
+		Tut.ZIEHT_FLAECHE:
+			_finde_ort(bild)
+			if _e.gleichseitig:
+				var ab := _ort - _ansatz
+				var weit := maxf(absf(ab.x), absf(ab.y))
+				_ort = _ansatz + Vector2(weit if ab.x >= 0.0 else -weit, weit if ab.y >= 0.0 else -weit)
+			_zeige_pinsel()
 		Tut.ZIEHT_LINIE:
 			_finde_ort(bild)
 			if _pfad[-1].distance_to(_ort) > 0.2:
@@ -530,6 +572,8 @@ func _finde_ort(bild: Vector2) -> void:
 
 
 func _zeige_pinsel(umschalt := false, strg := false) -> void:
+	var zieht_auf := _maler >= 0 and _tut == Tut.ZIEHT_FLAECHE
+	var halb := ((_ort - _ansatz) * 0.5).abs().max(Vector2.ONE * 0.1) if zieht_auf else Vector2.ZERO
 	var malt := _maler >= 0
 	var weg: bool = _umgekehrt if malt else umschalt != _e.umkehren
 	var glatt: bool = _glatt if malt else _kann_glaetten() and (strg or _e.glaetten)
@@ -537,14 +581,58 @@ func _zeige_pinsel(umschalt := false, strg := false) -> void:
 	_zeige_form(frei and _stempelform() != null and not glatt and (not malt or _tut == Tut.STEMPELT), weg)
 	if _werkzeug == W.AUFKLEBER:
 		_zeige_naechsten_aufkleber(weg)
+	if _zeige_baum(weg):
+		return
 	var farbe := FARBE_GLATT if glatt else (FARBE_WEG if weg or _werkzeug == W.RADIERER else FARBE)
 	for w in _sichtbare(): # Der Kreis laeuft ueber die Grenze weiter.
 		if not frei or _werkzeug in [W.LINIE, W.ANSCHLUSS, W.AUFKLEBER]:
 			w.terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
-		elif _e.nimmt_hoehe:
+		elif _e.nimmt_hoehe or _werkzeug == W.HANGTEXTUR:
 			w.terrain.zeige_pinsel(w.lokal(_ort), 0.25, false, FARBE)
+		elif zieht_auf:
+			w.terrain.zeige_pinsel(w.lokal((_ort + _ansatz) * 0.5), minf(halb.x, halb.y), _e.eckig, farbe, _neigungsbereich(), halb)
+		elif _zieht_flaeche():
+			w.terrain.zeige_pinsel(w.lokal(_ort), 0.25, _e.eckig, farbe)
 		else:
 			w.terrain.zeige_pinsel(w.lokal(_ort), _radius(), _e.eckig and _hat_ecken(), farbe, _neigungsbereich() if not glatt else Vector2(0.0, 90.0))
+
+
+## Zeigt den Baum, der als Naechstes gesetzt wird, oder den, der verschwindet. Liefert false bei anderen Werkzeugen.
+func _zeige_baum(weg: bool) -> bool:
+	var hier := _welt_bei(_ort) if _werkzeug == W.BAUM and _ort != Vector2.INF else null
+	for w in _welten:
+		if w != hier or weg:
+			w.terrain.zeige_objekt(null)
+		if hier and w != hier:
+			w.terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
+	if hier == null:
+		return false
+	var ort := hier.lokal(_ort)
+	if not weg:
+		_stelle_pinsel_ein(false, hier.pinsel)
+		hier.terrain.zeige_objekt(hier.pinsel.typ, ort, hier.pinsel.setz_drehung, hier.pinsel.setz_skala, _baum_modell)
+		hier.terrain.zeige_pinsel(ort, 0.25, false, FARBE)
+		return true
+	var d := hier.terrain.daten
+	var stelle := Pinsel.naechster_baum(d, ort)
+	if stelle.x >= 0:
+		ort = Vector2(d.objekte[stelle.x][stelle.y], d.objekte[stelle.x][stelle.y + 1])
+	hier.terrain.zeige_pinsel(ort, 1.0 if stelle.x >= 0 else 0.25, false, FARBE_WEG)
+	return true
+
+
+func _baum_skala() -> float:
+	return _e.baum_groesse / 100.0 * (_baum_faktor if _e.baum_wuerfelt else 1.0)
+
+
+func _wuerfle_baum(typ: TerrainObjektTyp) -> void:
+	if not _e.baum_wuerfelt or typ == null:
+		return
+	_baum_modell = randi() % 10000
+	_baum_faktor = randf_range(typ.skala_min, typ.skala_max)
+	_e.baum_drehung = float(randi_range(0, 359))
+	if _web:
+		_web.wert("baum_drehung", _e.baum_drehung)
 
 
 func _zeige_form(an: bool, umkehren: bool) -> void:
@@ -596,7 +684,12 @@ func _stempelt() -> bool:
 
 
 func _kann_glaetten() -> bool:
-	return _werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.SEE, W.MEER] or (_werkzeug == W.HANG and _e.hang != Pinsel.Hang.TEXTUR)
+	return not _zieht_flaeche() and _werkzeug in [W.HOEHER, W.TIEFER, W.GLAETTEN, W.EBNEN, W.PLATEAU, W.SEE, W.MEER, W.HANG]
+
+
+## Zieht das Werkzeug eine Flaeche auf, statt zu malen?
+func _zieht_flaeche() -> bool:
+	return _e.flaeche and _werkzeug in Pinsel.FLAECHEN and _stempelform() == null
 
 
 func _hat_ecken() -> bool:
@@ -609,25 +702,40 @@ func _neigungsbereich() -> Vector2:
 
 ## Uebertraegt alle Einstellungen auf den Pinsel, wie stelle_ein() in leiste.gd.
 func _stelle_pinsel_ein(glaetten: bool, p := _pinsel) -> void:
-	p.werkzeug = ((W.UFER if _werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else _werkzeug) as Pinsel.Werkzeug
+	p.werkzeug = ((W.UFER if _werkzeug in [W.SEE, W.MEER] else W.GLAETTEN) if glaetten else (W.REIHE if _werkzeug in REIHEN else _werkzeug)) as Pinsel.Werkzeug
 	p.radius = _radius()
 	p.staerke = clampf((1.0 if p.werkzeug == W.UFER and glaetten else (_e.glattstaerke if glaetten else _e.staerke) / 100.0), 0.01, 1.0)
-	p.eckig = _e.eckig and _hat_ecken()
+	p.eckig = _e.eckig and (_hat_ecken() or _zieht_flaeche())
 	p.boden = _e.boden
 	p.stufe = _e.stufe
 	p.begrenzt = _e.begrenzt
 	p.form = _stempelform()
 	p.form_drehung = deg_to_rad(_e.form_drehung)
-	p.stempel_hoehe = _e.stempel_hoehe if _e.stempelt else 0.0
+	p.stempel_hoehe = _e.flaechen_hoehe if _zieht_flaeche() else (_e.stempel_hoehe if _e.stempelt else 0.0)
+	p.flaechen_rand = _e.flaechen_rand
 	var bereich := _neigungsbereich()
 	p.neigung_von = bereich.x
 	p.neigung_bis = bereich.y
 	p.feste_hoehe = _e.feste_hoehe if _e.hoehe_fest else NAN
 	p.hang = _e.hang
-	p.hang_textur = _e.hang_textur
+	p.fels_ab = _fels_ab()
 	p.unruhe = _e.unruhe / 100.0
 	p.hang_uebergang = _e.hang_uebergang
 	p.strasse_ebnen = _e.strasse_ebnen
+	p.ungenau = _e.strasse_ungenau / 100.0
+	p.gras_halme = _e.gras_halme
+	p.gras_bueschel = _e.gras_bueschel
+	p.gras_hoehe = _e.gras_hoehe
+	p.gras_breite = _e.gras_breite
+	p.gras_typ = _katalog.gras[_e.gras_modell] if _e.gras_modell >= 0 and _e.gras_modell < _katalog.gras.size() else null
+	if p.gras_typ:
+		p.gras_halme = 1.0
+		p.gras_bueschel = _e.modell_dichte
+		p.gras_hoehe = _e.modell_hoehe
+		p.gras_breite = _e.modell_breite / 10.0
+	p.setz_drehung = deg_to_rad(_e.baum_drehung)
+	p.setz_skala = _baum_skala()
+	p.setz_modell = _baum_modell
 	p.auch_boden = _e.auch_boden
 	p.tiefe_modus = _e.tiefe_modus
 	p.tiefe = _e.tiefe
@@ -644,7 +752,6 @@ func _stelle_pinsel_ein(glaetten: bool, p := _pinsel) -> void:
 	p.form_bild = _toenungsform
 	p.aufkleber_typ = _katalog.aufkleber[clampi(_e.aufkleber, 0, _katalog.aufkleber.size() - 1)] if _katalog.aufkleber else null
 	p.streuung = _e.streuung
-	p.kanten_hoehe = _e.kanten_hoehe
 	p.typ = _katalog.objekte[clampi(_e.typ, 0, _katalog.objekte.size() - 1)] if _katalog.objekte else null
 	p.reihen = _e.reihen
 	if p.typ:
@@ -783,8 +890,7 @@ func _zeige_linie() -> void:
 	for w in _welten:
 		if w.malt:
 			w.terrain.vorschau(w.pinsel.bereich, w.pinsel.ebenen)
-	if not _pinsel.ebenen & TerrainDaten.Ebene.KANTEN: # Kanten fehlen in der Vorschau, sie loesen die Spur gleich selbst ab.
-		_entferne_band()
+	_entferne_band()
 
 
 ## Zeichnet die gezogene Linie auf jede Karte, ueber die sie laeuft. Jede bekommt sie ganz und sieht dabei auch das Gelaende
@@ -804,10 +910,33 @@ func _ziehe_linie(netz_spaeter := false) -> void:
 			pfad = w.pfad_gemeinsam(w.pinsel._schliesse_reihe_an(w.pfad_lokal(pfad)))
 	for w in dabei:
 		w.pinsel.umgebung = _umgebung.bind(w) if dabei.size() > 1 else Callable()
+	_verankere(pfad, dabei)
 	for w in dabei:
 		w.pinsel.netz_spaeter = netz_spaeter
 		w.pinsel.linie(w.pfad_lokal(pfad))
 		w.pinsel.netz_spaeter = false
+
+
+## Laesst Anfang und Ende an einer vorhandenen Linie derselben Art einrasten.
+func _verankere(pfad: PackedVector2Array, dabei: Array[Welt]) -> void:
+	var art: int = { W.FLUSS: TerrainLinie.Art.FLUSS, W.STRASSE: TerrainLinie.Art.STRASSE, W.REIHE: TerrainLinie.Art.REIHE }.get(_pinsel.werkzeug, -1)
+	for w in dabei:
+		w.pinsel.partner.clear()
+		w.pinsel.feste_enden = Vector2i.ZERO
+		w.pinsel.anschluesse = [{}, {}]
+	if art < 0 or pfad.size() < 2 or (art == TerrainLinie.Art.REIHE and (_pinsel.typ == null or _pinsel.typ.art != TerrainObjektTyp.Art.KETTE)):
+		return
+	var davor := Vector2.INF
+	for ende in 2:
+		for w in dabei:
+			if not w.enthaelt(pfad[-ende]):
+				continue
+			var a := Linien.anschluss_bei(w.terrain.daten, w.lokal(pfad[-ende]), art, _pinsel.typ)
+			if a and w.gemeinsam(a.ort).distance_to(davor) > 1.0:
+				davor = w.gemeinsam(a.ort)
+				pfad[-ende] = davor
+				w.pinsel.anschluesse[ende] = a
+				break
 
 
 ## Hoehe und Wasserspiegel neben einer Karte, wie sie vor dem Strich waren, gesehen von dieser Karte aus.
@@ -833,11 +962,21 @@ func _beende_strich() -> void:
 		Tut.STEMPELT:
 			_maler = -1
 			_ansatz = _ort
-			_beginne_auf(_w)
-			_tupfe_einmal(_ort, 0.033)
+			if _werkzeug == W.BAUM: # Nur auf der Karte, auf der er steht.
+				_waehle_welt(_welt_bei(_ort))
+				_beginne_auf(_w)
+				_w.pinsel.tupfe(_w.lokal(_ort))
+				if not _umgekehrt:
+					_wuerfle_baum(_w.pinsel.typ)
+			else:
+				_beginne_auf(_w)
+				_tupfe_einmal(_ort, 0.033)
 		Tut.ZIEHT_LINIE:
 			if not gezeigt:
 				_ziehe_linie()
+		Tut.ZIEHT_FLAECHE:
+			_maler = -1
+			_fuelle()
 		Tut.MALT:
 			if _zuletzt != _ort:
 				_male_weiter(0.016)
@@ -861,10 +1000,22 @@ func _beende_strich() -> void:
 		teile.append_array(_schliesse_naehte(gemalt))
 		_merke(teile)
 	_entferne_band() # Erst jetzt ist das Ergebnis an seiner Stelle.
-	if _tut == Tut.STEMPELT and _e.form_wuerfelt:
+	if _tut == Tut.STEMPELT and _werkzeug != W.BAUM and _e.form_wuerfelt:
 		_e.form_drehung = float(randi_range(0, 359))
 		_web.wert("form_drehung", _e.form_drehung)
 	_zeige_pinsel()
+
+
+## Bearbeitet die aufgezogene Flaeche auf jeder Karte, die sie erreicht.
+func _fuelle() -> void:
+	var um := Rect2(_ansatz, Vector2.ZERO).expand(_ort)
+	_beginne_auf(_w)
+	for w in _sichtbare():
+		if w != _w and w.flaeche().grow(RAND_WEITE).intersects(um, true):
+			_beginne_auf(w)
+	for w in _welten:
+		if w.malt:
+			w.pinsel.fuelle(w.lokal(_ansatz), w.lokal(_ort))
 
 
 func _verwirf_strich() -> void:
@@ -877,6 +1028,7 @@ func _verwirf_strich() -> void:
 	for w in _welten:
 		if w.malt:
 			w.malt = false
+			w.pinsel.umgebung = Callable()
 			var strich := w.pinsel.beende()
 			if strich:
 				_stelle_her(w, strich.vorher)
@@ -975,6 +1127,8 @@ func _wende_an(schritt: Dictionary, wohin: String) -> void:
 
 func _geaendert(welten: Array[Welt]) -> void:
 	_sichern_in = 0.7
+	if _werkzeug == W.HANGTEXTUR:
+		_lies_haenge()
 	for w in welten:
 		w.striche += 1
 		w.ungesendet = true
@@ -997,23 +1151,12 @@ func _zeige_band() -> void:
 		return
 	pfad = Pinsel._mit_ende(Pinsel.verteile(pfad, maxf(0.5, _abstand * 0.01)), pfad[-1])
 	var halb := _pinsel.radius
-	if _pinsel.werkzeug == W.REIHE:
+	if _pinsel.werkzeug == W.REIHE: # Auch Stege, Mauern und Baeume.
 		halb = 0.3
 		if _pinsel.typ and _pinsel.typ.art == TerrainObjektTyp.Art.EINZELN:
 			halb = maxf(0.3, (_pinsel.reihen - 1) * _pinsel.abstand * 0.5)
-	elif _pinsel.werkzeug == W.KANTE:
-		halb = 0.15
-	var formen := PackedStringArray([_als_form(Pinsel._versetze(pfad, halb), Pinsel._versetze(pfad, -halb))])
-	if _pinsel.werkzeug == W.KANTE:
-		# Pfeile in Sprungrichtung, einer je zwei Meter.
-		pfad = Pinsel.verteile(pfad, 0.5)
-		for i in range(1, pfad.size(), 4):
-			var a := pfad[i - 1]
-			var laengs := (pfad[i] - a).normalized()
-			var vorn := TerrainDaten.sprungrichtung(a, pfad[i]) * (-1.0 if _pinsel.umkehren else 1.0)
-			formen.append(_als_form(PackedVector2Array([a - laengs * 0.45 + vorn * 0.4, a + laengs * 0.45 + vorn * 0.4, a + vorn * 1.4])))
 	var bild := get_viewport().get_visible_rect().size
-	_web.spur("".join(formen), bild.x, bild.y, "wasser" if _pinsel.werkzeug == W.FLUSS else "")
+	_web.spur(_als_form(Pinsel._versetze(pfad, halb), Pinsel._versetze(pfad, -halb)), bild.x, bild.y, "wasser" if _pinsel.werkzeug == W.FLUSS else "")
 
 
 ## Umriss aus Punkten auf dem Boden, "zurueck" laeuft rueckwaerts, als Pfad fuer SVG.
@@ -1204,6 +1347,8 @@ func _waehle_welt(w: Welt) -> void:
 	if w == null or w == _w:
 		return
 	_w = w
+	if _werkzeug == W.HANGTEXTUR:
+		_lies_haenge()
 	_melde_zustand()
 	_melde_karten()
 
@@ -1302,6 +1447,50 @@ func _melde_karten() -> void:
 			# Alle liegen in derselben Szene, darum genuegt hier der Name des Nodes.
 			liste.append({ name = w.name.get_slice(" – ", 1) if w.name.contains(" – ") else w.name, groesse = w.terrain.daten.groesse, sichtbar = w.sichtbar, gewaehlt = w == _w })
 		_web.karten(JSON.stringify(liste))
+
+#endregion
+
+#region Abhaenge
+
+func _fels_ab() -> float:
+	return _terrain.aussehen.fels_ab_winkel if _terrain.aussehen else 45.0
+
+
+## Sucht die Abhaenge der gewaehlten Karte, sobald sich ihr Boden geaendert hat.
+func _lies_haenge() -> void:
+	var d := _terrain.daten
+	var stand := [d.get_instance_id(), _fels_ab(), hash(d.hoehen), hash(d.boden_a), hash(d.hang_art)]
+	if _haenge == null or stand != _haenge_stand:
+		var dieselbe: bool = _haenge != null and _haenge_stand[0] == stand[0]
+		var war := _haenge.liste[_hang_nr].stelle as Vector2 if dieselbe and _hang_nr >= 0 else Vector2.INF
+		_haenge = Haenge.new(d, _fels_ab())
+		_haenge_stand = stand
+		_hang_nr = _haenge.bei(war) if war != Vector2.INF else -1
+	_waehle_hang(_hang_nr)
+
+
+func _waehle_hang(nr: int) -> void:
+	_hang_nr = nr if _werkzeug == W.HANGTEXTUR and _haenge and nr < _haenge.liste.size() else -1
+	for w in _welten:
+		w.terrain.zeige_umriss(_haenge.umriss(_hang_nr) if w == _w and _hang_nr >= 0 else PackedByteArray(), FARBE)
+	if _web and _werkzeug == W.HANGTEXTUR and _haenge:
+		_web.haenge(JSON.stringify({ nr = _hang_nr, liste = range(_haenge.liste.size()).map(func(i: int) -> Dictionary:
+			var h := _haenge.liste[i]
+			return { nr = i, art = h.art, name = "%d · %s · %d m hoch" % [i + 1, _haenge.gegend(i), maxi(roundi(h.hoch - h.tief), 1)] }) }))
+
+
+func _setze_hangtextur(art: int) -> void:
+	if _haenge == null or _werkzeug != W.HANGTEXTUR:
+		return
+	var e := _haenge.setze(_terrain.daten, _hang_nr, art)
+	if e.is_empty():
+		return
+	_haenge_stand[-1] = hash(_terrain.daten.hang_art)
+	_terrain.aktualisiere(e.bereich, e.ebenen)
+	var teile: Array[Dictionary] = [{ welt = _w, vorher = e.vorher, nachher = e.nachher }]
+	if _e.grenzen and _hole_grenzen().am_rand(_grenz_welten.find(_w), e.bereich):
+		teile.append_array(_gleiche_grenzen_an([_w]))
+	_merke(teile)
 
 #endregion
 
@@ -1531,6 +1720,9 @@ func _melde_stand() -> void:
 		text = "Höhe %s m · Neigung %d°" % [("%.2f" % (hier - w.ort.y)).replace(".", ","), roundi(w.terrain.daten.neigung_bei(w.lokal(_ort)))]
 		if _maler >= 0 and _tut in [Tut.MALT, Tut.ZIEHT_LINIE]:
 			text += " · seit Ansatz %s m" % ("%+.2f" % (hier - _start_hoehe)).replace(".", ",")
+	if _maler >= 0 and _tut == Tut.ZIEHT_FLAECHE:
+		var ab := (_ort - _ansatz).abs()
+		text += (" · Fläche %.1f × %.1f m" % [ab.x, ab.y]).replace(".", ",")
 	_web.stand(Engine.get_frames_per_second(), text)
 
 
@@ -1539,10 +1731,16 @@ func _melde_linie() -> void:
 	if _web == null or not _linien.an:
 		return
 	var l := _linien.markiert()
-	var aus := { zahl = _sichtbare().reduce(func(zahl: int, w: Welt) -> int: return zahl + w.linien.nummern.size(), 0), punkt = _linien.punkt, art = -1 }
+	var aus := { zahl = _sichtbare().reduce(func(zahl: int, w: Welt) -> int: return zahl + w.linien.nummern.size(), 0), punkt = _linien.punkt, art = -1, verbindet = _linien.verbindet }
 	if l:
 		aus.art = l.art
+		if l.typ:
+			aus.typ = _katalog.objekte.find(l.typ)
+			aus.gruppe = l.typ.gruppe()
+			aus.ecke = _linien.punkt >= 0 and _linien.punkt < l.ecken.size() and l.ecken[_linien.punkt] == 1
+			aus.innen = _linien.punkt > 0 and _linien.punkt < l.punkte.size() - 1
 		aus.punkte = l.punkte.size()
+		aus.kreuzung = _linien.am_punkt()
 		for was: StringName in l.einstellungen:
 			if typeof(l.einstellungen[was]) in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]:
 				aus[String(was)] = l.einstellungen[was]
@@ -1556,6 +1754,19 @@ func _stelle_linie_ein(wert: String) -> void:
 	if l == null or not neu is Dictionary:
 		return
 	var aus := {}
+	if l.typ and neu.has("typ") and int(neu.typ) >= 0 and int(neu.typ) < _katalog.objekte.size():
+		aus[&"typ"] = _katalog.objekte[int(neu.typ)]
+		aus[&"abstand"] = _terrain.laenge_von(aus[&"typ"])
+	if l.typ and neu.has("ecke") and _linien.punkt > 0:
+		var ecken := l.ecken.duplicate()
+		ecken.resize(l.punkte.size())
+		ecken[_linien.punkt] = int(neu.ecke)
+		aus[&"ecken"] = ecken
+	if l.art == TerrainLinie.Art.STRASSE: # Strassen von frueher kennen das noch nicht.
+		if neu.has("ungenau"):
+			aus[&"ungenau"] = clampf(float(neu.ungenau), 0.0, 1.0)
+		if neu.has("ungenau_form"):
+			aus[&"ungenau_form"] = int(neu.ungenau_form)
 	for was: String in neu:
 		if l.einstellungen.has(StringName(was)):
 			aus[StringName(was)] = type_convert(neu[was], typeof(l.einstellungen[StringName(was)]))

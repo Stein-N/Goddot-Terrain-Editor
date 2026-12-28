@@ -89,8 +89,8 @@ void fragment() {
 	wert += 0.30 * (1.0 - smoothstep(0.0, 0.45, luft)) * smoothstep(0.02, 0.10, fall);
 
 	// Wenige klare Farbstufen statt eines weichen Verlaufs, nach unten heller.
-	vec3 farbe = mix(farbe_tief, farbe_flach, 0.12 + 0.42 * fall);
-	farbe = mix(farbe, farbe_flach, 0.34 * stufe(wert, 0.50) + 0.34 * stufe(wert, 0.575));
+	vec3 farbe = mix(ins_lineare(farbe_tief), ins_lineare(farbe_flach), 0.12 + 0.42 * fall);
+	farbe = mix(farbe, ins_lineare(farbe_flach), 0.34 * stufe(wert, 0.50) + 0.34 * stufe(wert, 0.575));
 	farbe *= 0.82 + 0.30 * h; // Die Wuelste werfen weiter Schatten.
 	float schaum = stufe(wert, 0.645);
 
@@ -100,10 +100,10 @@ void fragment() {
 
 	// Zum Rand des Umrisses hin schaut man durch mehr Wasser und auf die Kante.
 	float streif = pow(1.0 - clamp(abs(dot(n, VIEW)), 0.0, 1.0), 3.0);
-	farbe = mix(farbe, farbe_flach * 1.15, streif * 0.6 * im_fall);
+	farbe = mix(farbe, ins_lineare(farbe_flach) * 1.15, streif * 0.6 * im_fall);
 
 	vec3 weiss = mix(schaumfarbe(muster + 0.12), vec3(0.93, 0.97, 0.98) * (0.84 + 0.18 * h), im_fall);
-	ALBEDO = mix(farbe, weiss, schaum);
+	ALBEDO = fuers_bild(mix(farbe, weiss, schaum));
 	// So dickes Wasser ist kaum durchsichtig. Oben schneidet das Ufer den Koerper zu, unten die Wasserflaeche: Sie
 	// schreibt Tiefe und wird vorher gezeichnet.
 	ALPHA = mix(0.97, 1.0, im_fall) * COLOR.r * mix(smoothstep(0.0, 0.06, ufer), 1.0, im_fall);

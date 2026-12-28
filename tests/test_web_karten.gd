@@ -18,6 +18,10 @@ func _init() -> void:
 func _laufe() -> void:
 	_pruefe_wie_eine()
 	_pruefe_bedienung()
+	_pruefe_flaeche()
+	_pruefe_hang()
+	_pruefe_verbinden()
+	_pruefe_reihe_und_baum()
 	_pruefe_angleichen()
 	_pruefe_senden()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -173,7 +177,7 @@ func _pruefe_bedienung() -> void:
 	_ziehe(e, [griff, griff + Vector2(0, 3)])
 	_pruefe(e._zurueck.size() == davor + 1 and e._zurueck[-1].teile[0].welt == e._welten[1], "Ziehen aendert sie")
 	e._befiehl("zurueck", "")
-	e._stelle_ein("werkzeug", "reihe")
+	e._stelle_ein("werkzeug", "busch")
 	_ziehe(e, [Vector2(20, -10), Vector2(44, -10)])
 	var zahl: Array = e._welten.map(func(w: RefCounted) -> int: return w.terrain.daten.objekte.reduce(func(s: int, o: PackedFloat32Array) -> int: return s + o.size() / TerrainDaten.SCHRITT, 0))
 	_pruefe(zahl[0] > 0 and zahl[1] > 0 and zahl[2] == 0, "Eine Reihe steht auf beiden Karten (%s)" % [zahl])
@@ -187,6 +191,159 @@ func _pruefe_bedienung() -> void:
 	e._e.groesse = 20.0
 	_ziehe(e, [Vector2(32, 32)])
 	_pruefe(e._zurueck[-1].teile.size() == 4 and _offen(e) == 0, "Ein Stempel ebenso")
+	e.free()
+
+
+func _pruefe_flaeche() -> void:
+	print("Flaechen")
+	var e := _vier()
+	var alt := _staende(e)
+	e._stelle_ein("werkzeug", "ebnen")
+	e._e.flaeche = true
+	e._e.eckig = true
+	e._e.staerke = 100.0
+	e._e.hoehe_fest = true
+	e._e.feste_hoehe = 5.0
+	_ziehe(e, [Vector2(20, 22), Vector2(30, 30), Vector2(44, 42)])
+	var hoehen: Array = [Vector2(28, 28), Vector2(36, 28), Vector2(28, 36), Vector2(36, 36), Vector2(32, 32)].map(func(p: Vector2) -> float: return e._hoehe_bei(p))
+	_pruefe(hoehen.all(func(h: float) -> bool: return is_equal_approx(h, 5.0)) and _offen(e) == 0 and e._zurueck.size() == 1 and e._zurueck[0].teile.size() == 4, "Eine Flaeche ueber vier Karten ist ueberall gleich hoch %s" % [hoehen])
+	e._befiehl("zurueck", "")
+	_pruefe(_staende(e) == alt, "Rueckgaengig")
+	e._stelle_ein("werkzeug", "boden")
+	e._e.boden = 2
+	e._e.gleichseitig = true
+	_ziehe(e, [Vector2(-20, -10), Vector2(-15, -8), Vector2(-8, -6)])
+	var d: TerrainDaten = e._welten[0].terrain.daten
+	_pruefe(d.boden_bei(Vector2(-10, 0)) == 2 and d.boden_bei(Vector2(-10, 4)) != 2, "Mit gleich langen Seiten wird es ein Quadrat")
+	var davor: int = e._zurueck.size()
+	e._e.gleichseitig = false
+	_ziehe(e, [Vector2(10, 10)])
+	_pruefe(e._zurueck.size() == davor and e._maler < 0, "Nur angetippt geschieht nichts")
+	e.free()
+
+
+func _pruefe_hang() -> void:
+	print("Hangtextur")
+	var karten: Array[TerrainDaten] = [TerrainDaten.neu(64), TerrainDaten.neu(64)]
+	for d in karten:
+		var p: RefCounted = load("res://addons/terrain_editor/terrain_pinsel.gd").new()
+		p.werkzeug = p.Werkzeug.PLATEAU
+		p.radius = 8.0
+		p.stufe = 5.0
+		p.beginne(d, Vector2.ZERO)
+		p.tupfe(Vector2.ZERO)
+		p.beende()
+	var e := _editor(karten, [Vector3.ZERO, Vector3(64, 0, 0)])
+	e._stelle_ein("werkzeug", "hangtextur")
+	_pruefe(e._haenge.liste.size() == 1 and e._hang_nr == -1, "Beim Waehlen des Werkzeugs sind die Abhaenge bekannt")
+	_ziehe(e, [Vector2(64, 8.2)])
+	_pruefe(e._w == e._welten[1] and e._hang_nr == 0 and e._maler < 0, "Antippen waehlt den Abhang samt seiner Karte")
+	e._befiehl("hangtextur", "2")
+	_pruefe(karten[1].hangart_bei(Vector2(0, 8.2)) == 2 and karten[1].hangart_bei(Vector2(-8.2, 0)) == 2 and karten[0].hang_art.is_empty(), "Er bekommt ganz die neue Textur, der andere nicht")
+	e._befiehl("zurueck", "")
+	_pruefe(karten[1].hangart_bei(Vector2(0, 8.2)) == -1 and e._hang_nr == 0 and e._haenge.liste[0].art == -1, "Rueckgaengig, gewaehlt bleibt er")
+	e._stelle_ein("werkzeug", "hoeher")
+	_pruefe(e._hang_nr == -1, "Mit einem anderen Werkzeug ist keiner mehr gewaehlt")
+	e.free()
+
+
+func _pruefe_verbinden() -> void:
+	print("Linien verbinden")
+	var e := _editor([TerrainDaten.neu(64)] as Array[TerrainDaten], [Vector3.ZERO] as Array[Vector3])
+	var d: TerrainDaten = e._terrain.daten
+	e._stelle_ein("werkzeug", "strasse")
+	e._e.gerade = true
+	_ziehe(e, [Vector2(-20, 0), Vector2(-12, 0), Vector2(-4, 0)])
+	_ziehe(e, [Vector2(4, 2), Vector2(12, 2), Vector2(20, 2)])
+	e._stelle_ein("werkzeug", "linie")
+	_ziehe(e, [Vector2(-12, 0)])
+	e._befiehl("verbinden", "1")
+	var bereit: bool = d.linien.size() == 2 and e._linien.verbindet
+	_ziehe(e, [Vector2(12, 2)])
+	_pruefe(bereit and d.linien.size() == 1 and not e._linien.verbindet and d.boden_bei(Vector2(0, 1)) == 1, "Antippen der zweiten macht daraus eine")
+	e._befiehl("zurueck", "")
+	_pruefe(d.linien.size() == 2, "Rueckgaengig")
+	e.free()
+
+
+func _pruefe_reihe_und_baum() -> void:
+	print("Reihen aendern, Baeume und Gras")
+	var e := _editor([TerrainDaten.neu(64), TerrainDaten.neu(64)] as Array[TerrainDaten], [Vector3.ZERO, Vector3(64, 0, 0)] as Array[Vector3])
+	var d: TerrainDaten = e._terrain.daten
+	var nr := func(datei: String) -> int: return e._katalog.objekte.find_custom(func(t: TerrainObjektTyp) -> bool: return t.resource_path.get_file() == datei)
+	e._stelle_ein("werkzeug", "mauer")
+	e._e.typ = nr.call("2b_ziegelmauer.tres")
+	e._e.gerade = true
+	_ziehe(e, [Vector2(-20, 0), Vector2(-10, 0), Vector2(0, 0)])
+	e._stelle_ein("werkzeug", "linie")
+	_ziehe(e, [Vector2(-10, 0)])
+	_ziehe(e, [Vector2(-10, 0), Vector2(-10, 3), Vector2(-10, 6)])
+	_pruefe(d.linien.size() == 1 and d.linien[0].punkte.size() == 3 and e._linien.punkt == 1, "Eine Mauer laesst sich an einem neuen Punkt verbiegen")
+	e._stelle_linie_ein('{"ecke":1}')
+	_pruefe(d.linien[0].ecken == PackedByteArray([0, 1, 0]), "Der Punkt wird zur Ecke")
+	e._stelle_linie_ein('{"typ":%d}' % nr.call("2c_stadtmauer.tres"))
+	_pruefe(d.linien[0].typ.name == "Stadtmauer" and d.objekte[0].is_empty(), "Und die Mauer zur Stadtmauer")
+	e._befiehl("linie_weg", "")
+	_pruefe(d.objekte.all(func(l: PackedFloat32Array) -> bool: return l.is_empty()), "Loeschen")
+	e._stelle_ein("werkzeug", "gras")
+	e._e.gras_modell = 2
+	e._e.modell_hoehe = 1.1
+	_ziehe(e, [Vector2(-15, 15), Vector2(-14, 15), Vector2(-13, 15)])
+	_pruefe(d.gras_typ_an(d._naechster_punkt(Vector2(-14, 15))) == e._katalog.gras[2] and absf(d.grashoehe_bei(Vector2(-14, 15)) - 1.1) < 0.02, "Ein Grasmodell malen")
+	e._e.gras_modell = -1
+	e._stelle_ein("werkzeug", "strasse")
+	e._e.strasse_ungenau = 60.0
+	_ziehe(e, [Vector2(-24, -14), Vector2(0, -14), Vector2(24, -14)])
+	var strasse: TerrainLinie = d.linien[-1] if d.linien else null
+	_pruefe(strasse != null and strasse.art == TerrainLinie.Art.STRASSE and is_equal_approx(strasse.einstellungen[&"ungenau"], 0.6), "Eine ungenaue Strasse")
+	e._stelle_ein("werkzeug", "linie")
+	_ziehe(e, [Vector2(4, -14)])
+	d.linien[-1].einstellungen.erase(&"ungenau") # Wie eine Strasse von frueher.
+	e._stelle_linie_ein('{"ungenau":0.25,"ungenau_form":9}')
+	_pruefe(is_equal_approx(d.linien[-1].einstellungen[&"ungenau"], 0.25) and d.linien[-1].einstellungen[&"ungenau_form"] == 9, "Der Rand laesst sich nachtraeglich einstellen, auch bei alten Strassen")
+	e._befiehl("linie_weg", "")
+	# Eine Kreuzung: ansetzen, zusammen verschieben, loesen.
+	e._stelle_ein("werkzeug", "strasse")
+	e._e.gerade = true
+	var zuvor := d.linien.size()
+	_ziehe(e, [Vector2(-24, -14), Vector2(24, -14)])
+	_ziehe(e, [Vector2(5, 10), Vector2(5, -4), Vector2(5, -13.4)])
+	var haupt: TerrainLinie = d.linien[zuvor]
+	_pruefe(d.linien.size() == zuvor + 2 and haupt.punkte.size() == 3 and haupt.knoten_von(1) > 0 and d.linien[zuvor + 1].punkte[-1].distance_to(haupt.punkte[1]) < 0.02, "Eine Strasse setzt mitten an einer anderen an")
+	e._stelle_ein("werkzeug", "linie")
+	_ziehe(e, [Vector2(5, 3)])
+	_ziehe(e, [Vector2(5, -14), Vector2(8, -10), Vector2(10, -8)])
+	_pruefe(e._linien.am_punkt() == 2 and d.linien[zuvor].punkte[1].distance_to(Vector2(10, -8)) < 0.5 and d.linien[zuvor + 1].punkte[-1] == d.linien[zuvor].punkte[1], "Beide gehen zusammen mit %s" % d.linien[zuvor].punkte)
+	e._befiehl("loesen", "")
+	var stand: PackedVector2Array = d.linien[zuvor].punkte
+	_ziehe(e, [Vector2(10, -8), Vector2(12, 0), Vector2(14, 4)])
+	_pruefe(d.linien[zuvor].punkte == stand and d.linien[zuvor + 1].punkte[-1].distance_to(stand[1]) > 5.0, "Geloest bewegt sich nur noch eine")
+	_ziehe(e, [Vector2(14, 4), Vector2(18, -8), Vector2(20, -13)])
+	_pruefe(e._linien.am_punkt() == 2, "Und haengt sich wieder an")
+	e._befiehl("linie_weg", "")
+	e._stelle_ein("werkzeug", "linie")
+	_ziehe(e, [Vector2(-18, -13.2)])
+	e._befiehl("linie_weg", "")
+	e._stelle_ein("werkzeug", "baum")
+	e._e.typ = nr.call("3_laubbaum.tres")
+	e._e.baum_wuerfelt = false
+	e._e.baum_groesse = 150.0
+	_ziehe(e, [Vector2(5, 5), Vector2(8, 8), Vector2(12, 9)])
+	var stelle: int = d.typen.find(e._katalog.objekte[e._e.typ])
+	var l := d.objekte[stelle] if stelle >= 0 else PackedFloat32Array()
+	_pruefe(l.size() == 6 and Vector2(l[0], l[1]).distance_to(Vector2(12, 9)) < 0.1 and is_equal_approx(l[3], 1.5), "Genau ein Baum, dort wo losgelassen wurde")
+	_ziehe(e, [Vector2(50, 5)])
+	_pruefe(d.objekte[stelle].size() == 6 and e._welten[1].terrain.daten.objekte.size() == 1, "Auf der Karte daneben ebenso")
+	e._waehle_welt(e._welten[0])
+	e._e.umkehren = true
+	_ziehe(e, [Vector2(12.5, 9)])
+	_pruefe(d.objekte[stelle].is_empty(), "Umkehren entfernt ihn")
+	e._e.umkehren = false
+	e._stelle_ein("werkzeug", "gras")
+	e._e.groesse = 6.0
+	e._e.gras_hoehe = 0.2
+	_ziehe(e, [Vector2(-15, -15)])
+	_pruefe(is_equal_approx(d.grashoehe_bei(Vector2(-15, -15)), 0.2), "Kurzes Gras")
 	e.free()
 
 

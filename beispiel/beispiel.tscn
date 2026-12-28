@@ -2,10 +2,12 @@
 
 [ext_resource type="Script" uid="uid://bpsdy5rfsvums" path="res://beispiel/beispiel.gd" id="1_k6yxy"]
 [ext_resource type="Script" uid="uid://c7kadbejh50p0" path="res://addons/terrain_editor/terrain_welt.gd" id="2_r1yqa"]
-[ext_resource type="Resource" path="res://beispiel/beispiel_karte.res" id="3_pjm1f"]
+[ext_resource type="Resource" uid="uid://opkerg17hs1f" path="res://beispiel/beispiel_karte.res" id="3_pjm1f"]
 [ext_resource type="Script" uid="uid://qb8yncqyledd" path="res://beispiel/spieler.gd" id="4_furcf"]
 [ext_resource type="Resource" uid="uid://cwo60p60keoh1" path="res://terrain_objekte/aussehen.tres" id="4_pjm1f"]
+[ext_resource type="Resource" uid="uid://c84rydm4qn6ts" path="res://beispiel/beispiel_karte_3.res" id="5_furcf"]
 [ext_resource type="Script" uid="uid://b4iv7eggjm2el" path="res://beispiel/uebersicht.gd" id="5_sicht"]
+[ext_resource type="Script" uid="uid://bq6374k7byrk8" path="res://beispiel/sonne.gd" id="sonne_gl"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_7au83"]
 sky_top_color = Color(0.3, 0.55, 0.88, 1)
@@ -31,18 +33,24 @@ albedo_color = Color(0.85, 0.22, 0.2, 1)
 
 [sub_resource type="CapsuleMesh" id="CapsuleMesh_atrxd"]
 material = SubResource("StandardMaterial3D_xo2ka")
+radial_segments = 24
+rings = 4
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_lon38"]
 albedo_color = Color(0.95, 0.78, 0.62, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_ovh7f"]
 material = SubResource("StandardMaterial3D_lon38")
+radial_segments = 24
+rings = 12
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_u54s4"]
 albedo_color = Color(0.85, 0.22, 0.2, 1)
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_srq5i"]
 material = SubResource("StandardMaterial3D_u54s4")
+radial_segments = 24
+rings = 1
 
 [node name="Beispiel" type="Node3D" unique_id=830537434]
 script = ExtResource("1_k6yxy")
@@ -53,6 +61,7 @@ light_color = Color(1, 0.96, 0.88, 1)
 light_energy = 1.15
 shadow_enabled = true
 directional_shadow_max_distance = 90.0
+script = ExtResource("sonne_gl")
 
 [node name="Umgebung" type="WorldEnvironment" parent="." unique_id=388111607]
 environment = SubResource("Environment_xpus8")
@@ -62,6 +71,18 @@ script = ExtResource("2_r1yqa")
 daten = ExtResource("3_pjm1f")
 aussehen = ExtResource("4_pjm1f")
 spieler = NodePath("../Spieler")
+parallax = false
+nur_sichtbares = true
+sicht_kamera = NodePath("../Spieler/Arm/Kamera")
+huegel_verdecken = true
+
+[node name="TerrainWelt2" type="Node3D" parent="." unique_id=702267856 node_paths=PackedStringArray("spieler", "sicht_kamera")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 0, 0)
+script = ExtResource("2_r1yqa")
+daten = ExtResource("5_furcf")
+aussehen = ExtResource("4_pjm1f")
+spieler = NodePath("../Spieler")
+parallax = false
 nur_sichtbares = true
 sicht_kamera = NodePath("../Spieler/Arm/Kamera")
 huegel_verdecken = true

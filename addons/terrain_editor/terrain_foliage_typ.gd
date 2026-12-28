@@ -15,7 +15,7 @@ const MITGELIEFERT := "res://addons/terrain_editor/foliage"
 ## Bilder mit durchsichtigem Hintergrund. Jedes wird zu einer kleinen Pflanze aus gekreuzten Flaechen.
 @export var bilder: Array[Texture2D] = []: set = _setze_bilder
 ## Pflanzen je Quadratmeter bei voller Dichte des Pinsels.
-@export_range(0.1, 16.0, 0.1) var dichte := 3.0: set = _setze_dichte
+@export_range(0.1, 100.0, 0.1, "or_greater") var dichte := 3.0: set = _setze_dichte
 @export_group("Groesse")
 ## Hoehe von Pflanzen aus Bildern. Modelle behalten ihre eigene Groesse.
 @export_range(0.05, 3.0, 0.05, "suffix:m") var bild_hoehe := 0.5: set = _setze_bild_hoehe

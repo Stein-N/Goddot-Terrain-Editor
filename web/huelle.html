@@ -93,6 +93,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .kacheln.bilder button { padding: 2px; justify-content: center; }
 .kacheln.bilder img { width: 38px; height: 38px; }
 .breit { width: 100%; margin-top: 6px; border-color: var(--linie); }
+.zeile select { min-width: 0; flex: 1; margin-left: 12px; height: 40px; padding: 0 8px; background: #2b3135; color: var(--text); border: 1px solid var(--linie); border-radius: 9px; }
 .zeile { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 14px; }
 input[type=color] { width: 84px; height: 36px; padding: 2px; border: 1px solid var(--linie); border-radius: 8px; background: none; }
 
@@ -203,6 +204,7 @@ window.addEventListener('unhandledrejection', (e) => melde('Fehler: ' + (e.reaso
 // Wird von web_editor.gd aufgerufen.
 let K = null; // Katalog aller Typen, siehe web_katalog.gd.
 let linie = { zahl: 0, punkt: -1, art: -1 };
+let haenge = { nr: -1, liste: [] }; // Die Abhaenge der gewaehlten Karte: nr, art, name.
 let karten = []; // Alle Karten aus Godot: name, groesse, sichtbar, gewaehlt.
 window.terrainWeb = {
 	nimm() { return post.length ? post.splice(0).join('\n') : ''; },
@@ -210,14 +212,16 @@ window.terrainWeb = {
 	bereit(katalog, name) {
 		K = JSON.parse(katalog);
 		// Nummern aus einem frueheren Katalog koennen jetzt etwas anderes meinen.
-		Object.assign(G, { typ: 0, aufkleber: 0, form: '', foliage: K.foliage[0] ? [K.foliage[0].nr] : [] });
+		Object.assign(G, { gras_modell: -1, aufkleber: 0, form: '', foliage: K.foliage[0] ? [K.foliage[0].nr] : [] });
 		T.boden.w.boden = T.strasse.w.boden = 1;
 		$('senden').hidden = $('holen').hidden = $('k_name').hidden = !name;
 		$('k_name').textContent = name;
 		G.streuen = K.objekte.filter((o) => ['7_blumen.tres', '8_steine.tres'].includes(o.datei)).map((o) => o.nr);
-		if (K.objekte[0]) G.abstand = K.objekte[0].abstand;
+		for (const t of Object.values(T).filter((t) => t.gruppe)) {
+			const erster = K.objekte.find((o) => o.gruppe === t.gruppe);
+			Object.assign(t.w, { typ: erster ? erster.nr : 0, abstand: erster ? erster.abstand : 3 });
+		}
 		if (K.aufkleber[0]) T.aufkleber.w.groesse = K.aufkleber[0].groesse;
-		G.hang_textur = K.hang_standard;
 		$('start').hidden = true;
 		$('bedienung').hidden = false;
 		baueMenues();
@@ -242,6 +246,7 @@ window.terrainWeb = {
 		zeigeKarten();
 		if (werkzeug === 'anschluss' && vorher > 1 !== mehrere) zeigeOptionen();
 	},
+	haenge(json) { haenge = JSON.parse(json); if (werkzeug === 'hangtextur') zeigeOptionen(); },
 	angeglichen(zahl) { document.querySelectorAll('.angeglichen').forEach((t) => { t.textContent = zahl ? zahl + ' Karten angeglichen.' : 'Alle sichtbaren Grenzen passen schon zusammen.'; }); },
 	stand(bilder, text) { $('s_text').textContent = text; $('s_bilder').textContent = (text ? ' · ' : '') + Math.round(bilder) + ' Bilder/s'; terrainWeb.bilder = bilder; },
 	ungesendet(da) { $('senden').classList.toggle('neu', da); $('senden').disabled = !da; },
@@ -346,9 +351,12 @@ const G = {
 	eckig: false, umkehren: false, glaetten: false, gerade: false, winkel: false, glattstaerke: 50,
 	stufe: 2, begrenzt: false, form: '', stempelt: true, stempel_hoehe: 6, form_drehung: 0, form_wuerfelt: false,
 	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
-	hang: 0, hang_textur: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, auch_boden: false, sandufer: true,
-	foliage: [0], streuen: [], nur_passend: true, typ: 0, abstand: 3, reihen: 1, aufkleber: 0, streuung: 0,
-	farbe: '#b89e4d', kanten_hoehe: 0.8, seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, linien: 0, rasten: false,
+	hang: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, strasse_ungenau: 0, auch_boden: false, sandufer: true,
+	foliage: [0], streuen: [], nur_passend: true, aufkleber: 0, streuung: 0,
+	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, linien: 0, rasten: false,
+	gras_modell: -1, modell_dichte: 5, modell_hoehe: 0.5, modell_breite: 100,
+	gras_halme: 7, gras_bueschel: 4, gras_hoehe: 0.75, gras_breite: 11, baum_groesse: 100, baum_drehung: 0, baum_wuerfelt: true,
+	flaeche: false, gleichseitig: false, flaechen_hoehe: 2, flaechen_rand: 3,
 };
 const wasser = (tiefe, von, bis, modus) => ({ tiefe_modus: modus, tiefe, tiefe_von: von, tiefe_bis: bis, schwankung: 25, begehbar: true, stroemung: 1 });
 const HAENGE = [
@@ -356,8 +364,9 @@ const HAENGE = [
 	['Ausbeulen', 'Schiebt den Hang nach außen, solange du hältst. Fuß und Oberkante bleiben gleich hoch.', 'Eindrücken'],
 	['Steiler', 'Macht aus einem sanften Hang eine steile Wand. Setz in der Mitte des Hangs an.', 'Weicher'],
 	['Zerklüften', 'Gibt glatten Wänden Rippen und Rinnen. Ebener Boden bleibt, wie er ist.', 'Weicher'],
-	['Textur', 'Malt, aus welchem Fels ein Abhang besteht. Zu sehen ist das, wo es steil ist oder wo du Fels gemalt hast.', 'Standard'],
 ];
+// Werkzeuge, die etwas als Reihe setzen. "gruppe" ist TerrainObjektTyp.Kategorie.
+function reihe(n, gruppe, h) { return { n, h, gruppe, w: { groesse: 0, typ: 0, abstand: 3, reihen: 1 }, linie: true, o: optionenReihe }; }
 // n: Name, h: Hilfe, w: eigene Werte, um: was Umkehren tut, min und max: Groesse in Metern.
 const T = {
 	hoeher: { n: 'Höher', h: 'Hebt den Boden an, solange du hältst.', um: 'Absenken', w: { groesse: 8, staerke: 40 }, o: optionenHeben },
@@ -367,7 +376,7 @@ const T = {
 	plateau: { n: 'Plateau', h: 'Hebt den Boden genau eine Stufe an, mit steiler Kante.', um: 'Stufe hinab', w: { groesse: 8 }, o: () => [regler('stufe', 'Stufe', 0.5, 6, 0.5, meter)] },
 	rampe: { n: 'Rampe', h: 'Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.', w: { groesse: 4 }, breite: true, min: 0.5 },
 	hang: { n: 'Abhang', h: () => HAENGE[G.hang][1], um: () => HAENGE[G.hang][2], w: { groesse: 6, staerke: 50 }, o: optionenHang },
-	boden: { n: 'Bemalen', h: 'Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels.', um: 'Zu Wiese', w: { groesse: 5, staerke: 100, boden: 1 }, o: () => [boeden(K.boeden), ...neigung()] },
+	boden: { n: 'Bemalen', h: 'Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels, auch darauf lässt sich malen. Umkehren legt den Fels wieder frei.', um: 'Zu Wiese', w: { groesse: 5, staerke: 100, boden: 1 }, o: () => [boeden(K.boeden), ...neigung()] },
 	strasse: { n: 'Straße', h: 'Weg ziehen und loslassen.', w: { groesse: 3, boden: 1 }, linie: true, breite: true, o: optionenStrasse },
 	toenung: { n: 'Tönung', h: 'Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, o: optionenToenung },
 	aufkleber: { n: 'Aufkleber', h: 'Klebt Moos, Risse, Laub und Spuren auf Boden, Felsen, Mauern und Bäume. Tippen setzt einen, Ziehen eine Spur.', um: 'Entfernen', w: { groesse: 1.2 }, max: 10, schritt: 0.05, o: optionenAufkleber },
@@ -375,25 +384,31 @@ const T = {
 	see: { n: 'See', h: 'Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.', um: 'Zuschütten', w: { groesse: 10, ...wasser(3, 1, 8, 0) }, min: 1, tief: 15, o: optionenWasser },
 	meer: { n: 'Meer', h: 'Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Über den Kartenrand gemalt geht es dort offen weiter.', um: 'Zuschütten', w: { groesse: 30, ...wasser(12, 4, 20, 2) }, min: 1, max: 60, tief: 30, o: optionenWasser },
 	ufer: { n: 'Ufer glätten', h: 'Rundet harte Ecken und Kerben am Ufer. Ein großer Pinsel rundet weiter, noch einmal darüberfahren macht es weicher.', w: { groesse: 8, staerke: 100 }, min: 1 },
-	reihe: { n: 'Reihen', h: 'Setzt Hecken, Zäune, Mauern und Bäume. Linie ziehen und loslassen, Tippen setzt ein einzelnes Objekt.', w: { groesse: 0 }, linie: true, o: optionenReihe },
+	hangtextur: { n: 'Hangtextur', h: 'Gibt einem ganzen Abhang eine Textur. Tippe ihn an oder wähle ihn in der Liste. Feinheiten malst du mit Bemalen und Tönung direkt darauf.', w: { groesse: 0 }, o: optionenHangtextur },
+	mauer: reihe('Mauern', 3, 'Mauern und Zäune. Linie ziehen und loslassen.'),
+	steg: reihe('Stege', 1, 'Vom Ufer aufs Wasser ziehen und loslassen. Der Steg liegt knapp über dem Wasser.'),
+	bruecke: reihe('Brücken', 2, 'Von einem Ufer zum anderen ziehen. Die Brücke spannt sich zwischen beiden Enden.'),
+	baum: { n: 'Bäume', h: 'Aufsetzen zeigt den Baum, Ziehen verschiebt ihn noch, Loslassen setzt ihn. Einen Wald malst du mit Streuen.', um: 'Entfernen', gruppe: 4, w: { groesse: 0, typ: 0, abstand: 3 }, o: optionenBaum },
+	busch: reihe('Büsche', 5, 'Tippen setzt einen Busch, Ziehen eine Reihe. Hecken schließen lückenlos an.'),
+	pflanze: reihe('Blumen', 6, 'Blumen und kleine Pflanzen. Tippen setzt eine, Ziehen eine Reihe.'),
+	objekt: reihe('Objekte', 7, 'Steine und alles, was sonst nirgends hineinpasst. Tippen setzt eines, Ziehen eine Reihe.'),
 	streuen: { n: 'Streuen', h: 'Verteilt einzelne größere Dinge locker auf der Fläche. Mehrere auswählen mischt sie.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, dichte: true, o: optionenStreuen },
 	foliage: { n: 'Foliage', h: 'Malt dichten Bewuchs. Mehrere antippen mischt sie.', um: 'Entfernen', w: { groesse: 8, staerke: 60 }, dichte: true, o: () => [mehrfach('foliage', K.foliage)] },
-	gras: { n: 'Hohes Gras', h: 'Malt hohes Gras, das sich im Wind wiegt und der Figur ausweicht.', um: 'Entfernen', w: { groesse: 4 } },
-	kante: { n: 'Sprungkante', h: 'Linie ziehen und loslassen. Die Pfeile zeigen, wohin man hinunterspringen kann.', um: 'Andere Seite', w: { groesse: 0 }, linie: true, o: () => [regler('kanten_hoehe', 'Höhe', 0.5, 2, 0.1, meter)] },
-	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber, hohes Gras und Sprungkanten.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
-	linie: { n: 'Linie ändern', h: 'Fluss, Straße oder Sprungkante antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
+	gras: { n: 'Gras', h: 'Malt Gras vom kurzen Rasen bis zur hohen Wiese. Nochmal darübermalen ändert vorhandenes.', um: 'Entfernen', w: { groesse: 4 }, o: optionenGras },
+	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber und Gras.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
+	linie: { n: 'Linie ändern', h: 'Fluss, Straße, Mauer, Hecke, Steg oder Brücke antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
 	anschluss: { n: 'Anschließen', h: () => karten.length > 1 ? 'Gleicht die sichtbaren Karten an ihren Grenzen aneinander an: Höhen, Boden und Wasser.' : 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
 };
 const GRUPPEN = [
 	['Gelände', 'terrain', ['hoeher', 'tiefer', 'glaetten', 'ebnen', 'plateau', 'rampe', 'hang']],
-	['Boden', 'boden', ['boden', 'strasse', 'toenung', 'aufkleber']],
-	['Wasser', 'see', ['fluss', 'see', 'meer', 'ufer']],
-	['Natur', 'reihe', ['reihe', 'streuen', 'foliage', 'gras', 'kante']],
+	['Boden', 'boden', ['boden', 'hangtextur', 'strasse', 'mauer', 'toenung', 'aufkleber', 'objekt']],
+	['Wasser', 'see', ['fluss', 'see', 'meer', 'ufer', 'steg', 'bruecke']],
+	['Pflanzen', 'reihe', ['baum', 'busch', 'pflanze', 'streuen', 'foliage', 'gras']],
 	['Ändern', 'linie', ['radierer', 'linie', 'anschluss']],
 ];
-const ICONS = { boden: 'boden', reihe: 'kette' };
 const letztes = GRUPPEN.map((g) => g[2][0]); // Jede Gruppe merkt sich ihr Werkzeug.
 const MIT_ECKEN = ['hoeher', 'tiefer', 'ebnen', 'plateau', 'boden', 'gras', 'radierer', 'see', 'meer', 'foliage', 'toenung'];
+const MIT_FLAECHE = [...MIT_ECKEN, 'glaetten', 'streuen'];
 const MIT_GLAETTEN = ['hoeher', 'tiefer', 'ebnen', 'plateau', 'see', 'meer', 'hang'];
 let werkzeug = 'hoeher';
 let eigeneToenungsform = false;
@@ -408,6 +423,7 @@ function setze(was, wert) {
 }
 const formAn = () => G.form !== '' && (werkzeug === 'hoeher' || werkzeug === 'tiefer');
 const stempelt = () => formAn() && G.stempelt;
+const ziehtFlaeche = () => G.flaeche && MIT_FLAECHE.includes(werkzeug) && !formAn();
 const groesstes = () => stempelt() ? 100 : T[werkzeug].max || 40;
 
 function waehle(name) {
@@ -415,6 +431,7 @@ function waehle(name) {
 	// Was fuer das eine Werkzeug umgekehrt war, waere beim naechsten eine Ueberraschung.
 	Object.assign(G, { umkehren: false, glaetten: false, gerade: false, winkel: false, nimmt_hoehe: false });
 	linie = { zahl: 0, punkt: -1, art: -1 };
+	haenge = { nr: -1, liste: [] };
 	sende('e', 'werkzeug', name);
 	for (const [was, wert] of Object.entries({ ...G, ...T[name].w })) sende('e', was, alsText(wert));
 	sende('e', 'fertig', 1);
@@ -424,7 +441,7 @@ function zeigeAlles() {
 	const g = GRUPPEN.findIndex((x) => x[2].includes(werkzeug));
 	letztes[g] = werkzeug;
 	$('gruppen').replaceChildren(...GRUPPEN.map(([name, bild], i) => bildknopf(name, bild, i === g, () => waehle(letztes[i]))));
-	$('werkzeuge').replaceChildren(...GRUPPEN[g][2].map((w) => bildknopf(T[w].n, ICONS[w] || w, w === werkzeug, () => waehle(w))));
+	$('werkzeuge').replaceChildren(...GRUPPEN[g][2].map((w) => bildknopf(T[w].n, w, w === werkzeug, () => waehle(w))));
 	zeigeOptionen();
 	zeigeUnten();
 }
@@ -490,10 +507,12 @@ function kacheln(was, liste, neu, klasse) {
 function mehrfach(was, liste) {
 	const e = el('div', { className: 'kacheln' });
 	for (const x of liste) {
-		const k = druckknopf(x.name, G[was].includes(x.nr), () => {
+		const k = druckknopf('', G[was].includes(x.nr), () => {
 			setze(was, G[was].includes(x.nr) ? G[was].filter((n) => n !== x.nr) : [...G[was], x.nr]);
 			k.setAttribute('aria-pressed', G[was].includes(x.nr));
 		});
+		if (x.bild) k.append(el('img', { src: x.bild, alt: '' }));
+		k.append(x.name);
 		e.append(k);
 	}
 	return e;
@@ -520,9 +539,24 @@ function optionenEbnen() {
 }
 function optionenHang() {
 	const aus = [kacheln('hang', HAENGE.map(([name], nr) => ({ nr, name })), zeigeAlles)];
-	if (G.hang === 4) aus.push(titel('Fels'), kacheln('hang_textur', K.haenge));
 	if (G.hang === 0) aus.push(regler('hang_uebergang', 'Übergang', 0.5, 6, 0.5, meter), regler('unruhe', 'Unruhig', 0, 100, 5, prozent));
 	return aus;
+}
+// Erst den Abhang waehlen, dann bekommt er ganz die angetippte Textur.
+function optionenHangtextur() {
+	if (!haenge.liste.length) return [text('Auf dieser Karte gibt es keinen Abhang. Als Abhang zählt, was als Fels zu sehen ist.')];
+	const wahl = el('select', { onchange: () => sende('b', 'hang', wahl.value) }, el('option', { value: -1 }, 'Bitte wählen …'), ...haenge.liste.map((h) => el('option', { value: h.nr }, h.name)));
+	wahl.value = haenge.nr;
+	const aus = [el('label', { className: 'zeile' }, 'Abhang', wahl)];
+	if (haenge.nr < 0) return aus;
+	const hier = haenge.liste[haenge.nr].art;
+	const e = el('div', { className: 'kacheln' });
+	for (const x of [{ nr: -1, name: 'Standard', farbe: (K.haenge.find((h) => h.nr === K.hang_standard) || K.haenge[0]).farbe }, ...K.haenge]) {
+		const k = druckknopf('', x.nr === hier, () => sende('b', 'hangtextur', x.nr));
+		k.append(x.bild ? el('img', { src: x.bild, alt: '' }) : el('i', { style: 'background:' + x.farbe }), x.name);
+		e.append(k);
+	}
+	return [...aus, titel('Textur'), e];
 }
 function neigung() {
 	const aus = [schalter('neigung', 'Nur bestimmte Neigung', zeigeOptionen)];
@@ -532,7 +566,7 @@ function neigung() {
 	return aus;
 }
 const strassen = () => [[1, 'Feldweg'], [5, 'Pflaster'], [6, 'Asphalt'], [7, 'Kies'], [2, 'Sand']].map(([nr, name]) => ({ ...K.boeden[nr], name })).concat(K.boeden.filter((b) => b.nr >= 8));
-function optionenStrasse() { return [boeden(strassen()), schalter('strasse_ebnen', 'Boden darunter ebnen')]; }
+function optionenStrasse() { return [boeden(strassen()), regler('strasse_ungenau', 'Ungenau', 0, 100, 5, prozent), schalter('strasse_ebnen', 'Boden darunter ebnen')]; }
 function optionenToenung() {
 	const TOENE = [['Hell', '#ccd69e'], ['Dunkel', '#21331a'], ['Trocken', '#b89e4d'], ['Herbst', '#b36629'], ['Moos', '#476b24'], ['Schnee', '#edf5ff']];
 	const wahl = el('input', { type: 'color', value: G.farbe, oninput: () => setze('farbe', wahl.value) });
@@ -554,9 +588,36 @@ function optionenWasser() {
 	sende('e', 'fertig', 1); // Der Hinweis zur Breite kommt als Antwort.
 	return aus;
 }
+function optionenGras() {
+	const wahl = kacheln('gras_modell', [{ nr: -1, name: 'Halme' }, ...K.gras], (x) => { if (x.nr >= 0) { setze('modell_dichte', x.dichte); setze('modell_hoehe', x.hoehe); setze('modell_breite', 100); } zeigeOptionen(); });
+	if (lies('gras_modell') >= 0) return [wahl, regler('modell_dichte', 'Dichte', 0.5, 20, 0.5, (v) => zahl(v) + ' /m²', { log: true }), regler('modell_hoehe', 'Höhe', 0.05, 3, 0.05, meter, { log: true }), regler('modell_breite', 'Breite', 30, 300, 5, prozent, { log: true })];
+	const arten = el('div', { className: 'kacheln bilder' });
+	for (const [name, halme, hoehe, breite, bueschel] of [['Rasen', 24, 0.15, 2, 8], ['Wiese', 16, 0.4, 4, 5], ['Hoch', 7, 0.75, 11, 4]]) arten.append(knopf(name, () => { setze('gras_halme', halme); setze('gras_bueschel', bueschel); setze('gras_hoehe', hoehe); setze('gras_breite', breite); zeigeOptionen(); }));
+	arten.style.gridTemplateColumns = 'repeat(3, 1fr)';
+	return [wahl, arten, regler('gras_halme', 'Dichte', 1, 60, 1, (v) => zahl(v) + ' Halme je Büschel'), regler('gras_hoehe', 'Höhe', 0.05, 3, 0.05, meter, { log: true }), regler('gras_breite', 'Halmbreite', 0.5, 30, 0.5, (v) => zahl(v) + ' cm', { log: true }), regler('gras_bueschel', 'Büschel', 0.5, 20, 0.5, (v) => zahl(v) + ' /m²', { log: true })];
+}
+function optionenBaum() {
+	return [kacheln('typ', K.objekte.filter((o) => o.gruppe === 4)), regler('baum_groesse', 'Größe', 20, 300, 5, prozent), regler('baum_drehung', 'Drehung', 0, 360, 1, grad), schalter('baum_wuerfelt', 'Jeden etwas anders')];
+}
+// Woraus eine Mauer, Hecke, Bruecke oder ein Steg besteht und wo sie Ecken hat.
+function optionenReihenlinie() {
+	const e = el('div', { className: 'kacheln' });
+	for (const x of K.objekte.filter((o) => o.kette && o.gruppe === linie.gruppe)) {
+		const k = druckknopf('', x.nr === linie.typ, () => aendereLinie('typ', x.nr));
+		if (x.bild) k.append(el('img', { src: x.bild, alt: '' }));
+		k.append(x.name);
+		e.append(k);
+	}
+	const ecke = druckknopf('Punkt ist eine Ecke', linie.ecke, () => aendereLinie('ecke', linie.ecke ? 0 : 1), 'schalter');
+	ecke.disabled = !linie.innen;
+	return [titel((K.objekte[linie.typ] || { name: 'Reihe' }).name), e, ecke, ...loeseKnopf(), verbindeKnopf({ 1: 'anderem Steg', 2: 'anderer Brücke', 3: 'anderer Mauer', 5: 'anderer Hecke' }[linie.gruppe] || 'anderer Reihe')];
+}
+const loeseKnopf = () => linie.kreuzung > 1 ? [knopf('Von der Kreuzung lösen', () => sende('b', 'loesen', ''), 'breit')] : [];
+const verbindeKnopf = (womit) => druckknopf(linie.verbindet ? 'Jetzt die andere Linie antippen …' : 'Mit ' + womit + ' verbinden', !!linie.verbindet, () => sende('b', 'verbinden', linie.verbindet ? 0 : 1), 'breit');
 function optionenReihe() {
-	const aus = [kacheln('typ', K.objekte, (x) => { setze('abstand', x.abstand); zeigeOptionen(); })];
-	const o = K.objekte[G.typ];
+	const t = T[werkzeug];
+	const aus = [kacheln('typ', K.objekte.filter((o) => o.gruppe === t.gruppe), (x) => { setze('abstand', x.abstand); zeigeOptionen(); })];
+	const o = K.objekte[t.w.typ];
 	if (o && !o.kette) aus.push(regler('abstand', 'Abstand', 0.5, 15, 0.1, meter), regler('reihen', 'Reihen', 1, 5, 1, (v) => v + ' ×'));
 	return aus;
 }
@@ -574,25 +635,29 @@ function aendereLinie(was, wert) {
 	linieUhr = setTimeout(() => { sende('b', 'linie', JSON.stringify(linieNeu)); linieNeu = {}; }, 350);
 }
 function optionenLinie() {
-	if (linie.art < 0) return [text(linie.zahl ? 'Tippe eine der farbigen Linien an.' : 'Hier gibt es noch keine Fluss-, Straßen- oder Kantenlinie.')];
+	if (linie.art < 0) return [text(linie.zahl ? 'Tippe eine der farbigen Linien an.' : 'Hier gibt es noch keine Linie.')];
+	if (linie.art === 3) return optionenReihenlinie();
 	const r = (was, name, von, bis, s, zeige) => regler(was, name, von, bis, s, zeige, { start: linie[was], nimm: (v) => aendereLinie(was, v) });
 	const s = (was, name) => { const k = druckknopf(name, linie[was], () => { aendereLinie(was, !linie[was]); k.setAttribute('aria-pressed', linie[was]); }, 'schalter'); return k; };
-	const aus = [titel(['Fluss', 'Straße', 'Sprungkante'][linie.art])];
-	if (linie.art < 2) aus.push(regler('radius', 'Breite', linie.art ? 0.1 : 1, 40, 0.5, meter, { log: true, start: linie.radius * 2, nimm: (v) => aendereLinie('radius', v / 2) }));
+	const aus = [titel(['Fluss', 'Straße'][linie.art])];
+	aus.push(regler('radius', 'Breite', linie.art ? 0.1 : 1, 40, 0.5, meter, { log: true, start: linie.radius * 2, nimm: (v) => aendereLinie('radius', v / 2) }));
 	if (linie.art === 0) {
 		if (linie.tiefe_modus === 1) aus.push(r('tiefe_von', 'Tiefe von', 1, 5, 0.5, meter), r('tiefe_bis', 'Tiefe bis', 1, 5, 0.5, meter));
 		else aus.push(r('tiefe', 'Tiefe', 1, 5, 0.5, meter));
 		aus.push(r('stroemung', 'Strömung', 0, 4, 0.1, (v) => zahl(v) + ' m/s'), s('ufer_begehbar', 'Ufer bleibt begehbar'), s('sandufer', 'Sandufer'));
-	} else if (linie.art === 1) {
+	} else {
 		const e = el('div', { className: 'kacheln' });
 		for (const b of strassen()) {
 			const k = druckknopf('', b.nr === linie.boden, () => { aendereLinie('boden', b.nr); e.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === k)); });
 			k.append(el('i', { style: 'background:' + b.farbe }), b.name);
 			e.append(k);
 		}
-		aus.push(e, s('strasse_ebnen', 'Boden darunter ebnen'));
-	} else aus.push(r('kanten_hoehe', 'Höhe', 0.5, 2, 0.1, meter), knopf('Richtung umdrehen', () => aendereLinie('umkehren', !linie.umkehren), 'breit'));
-	if (linie.art < 2) aus.push(knopf('An Gelände anpassen', () => sende('b', 'linie_neu', ''), 'breit'));
+		aus.push(e, regler('ungenau', 'Ungenau', 0, 100, 5, prozent, { start: Math.round((linie.ungenau || 0) * 100), nimm: (v) => aendereLinie('ungenau', v / 100) }),
+			knopf('Anderer Rand', () => { if (linie.ungenau) aendereLinie('ungenau_form', Math.floor(Math.random() * 100000)); }, 'breit'),
+			s('strasse_ebnen', 'Boden darunter ebnen'));
+	}
+	aus.push(...loeseKnopf(), verbindeKnopf(['anderem Fluss', 'anderer Straße'][linie.art]));
+	aus.push(knopf('An Gelände anpassen', () => sende('b', 'linie_neu', ''), 'breit'));
 	return aus;
 }
 // Dieselben Einstellungen stehen im Menue „Karten" und beim Werkzeug „Anschließen".
@@ -616,7 +681,16 @@ function zeigeOptionen() {
 	$('o_titel').textContent = t.n;
 	const h = $('o_rumpf').scrollTop;
 	const aus = [text(typeof t.h === 'function' ? t.h() : t.h, 'hilfe'), ...(t.o ? t.o() : [])];
-	if (MIT_ECKEN.includes(werkzeug) && !formAn()) aus.push(schalter('eckig', 'Eckiger Pinsel'));
+	if (MIT_FLAECHE.includes(werkzeug) && !formAn()) {
+		const neu = () => { zeigeOptionen(); zeigeUnten(); };
+		aus.push(titel('Werkzeug'), kacheln('flaeche', [{ nr: false, name: 'Pinsel' }, { nr: true, name: 'Fläche' }], neu));
+		if (G.flaeche || MIT_ECKEN.includes(werkzeug)) aus.push(kacheln('eckig', [{ nr: false, name: 'Rund' }, { nr: true, name: 'Eckig' }]));
+		if (G.flaeche) {
+			aus.push(text('Aufziehen und loslassen, dann ist die ganze Fläche fertig.'), schalter('gleichseitig', 'Gleich lange Seiten'));
+			if (werkzeug === 'hoeher' || werkzeug === 'tiefer') aus.push(regler('flaechen_hoehe', werkzeug === 'hoeher' ? 'Höhe' : 'Tiefe', 0.1, 40, 0.1, meter, { log: true }));
+			if (['hoeher', 'tiefer', 'glaetten', 'ebnen', 'toenung'].includes(werkzeug)) aus.push(regler('flaechen_rand', 'Rand', 0, 30, 0.5, meter));
+		}
+	}
 	$('o_rumpf').replaceChildren(...aus);
 	$('o_rumpf').scrollTop = h;
 }
@@ -624,15 +698,15 @@ function zeigeOptionen() {
 function zeigeUnten() {
 	const t = T[werkzeug];
 	const aus = [];
-	if (t.w.groesse) {
+	if (t.w.groesse && !ziehtFlaeche()) {
 		t.w.groesse = Math.min(t.w.groesse, groesstes());
 		aus.push(regler('groesse', t.breite ? 'Breite' : 'Größe', t.min || 0.1, groesstes(), t.schritt || 0.5, meter, { log: true, unten: true }));
 	}
-	const ohne = stempelt() || (werkzeug === 'hang' && (G.hang === 0 || G.hang === 4));
+	const ohne = stempelt() || (werkzeug === 'hang' && G.hang === 0) || (ziehtFlaeche() && (werkzeug === 'hoeher' || werkzeug === 'tiefer'));
 	if (t.w.staerke && !ohne) aus.push(regler('staerke', t.dichte ? 'Dichte' : 'Stärke', 5, 100, 5, prozent, { unten: true }));
 	const taste = (was, name, sonst) => { aus.push(druckknopf(name, G[was], () => { const an = !G[was]; if (sonst && an) setze(sonst, false); setze(was, an); zeigeUnten(); })); };
 	if (t.um) taste('umkehren', typeof t.um === 'function' ? t.um() : t.um, 'glaetten');
-	if (MIT_GLAETTEN.includes(werkzeug) && !(werkzeug === 'hang' && G.hang === 4)) taste('glaetten', werkzeug === 'see' || werkzeug === 'meer' ? 'Ufer glätten' : 'Glätten', 'umkehren');
+	if (MIT_GLAETTEN.includes(werkzeug) && !ziehtFlaeche()) taste('glaetten', werkzeug === 'see' || werkzeug === 'meer' ? 'Ufer glätten' : 'Glätten', 'umkehren');
 	if (t.linie) { taste('gerade', 'Gerade', 'winkel'); taste('winkel', '45°-Schritte', 'gerade'); }
 	if (werkzeug === 'linie' && linie.art >= 0) {
 		const punkt = knopf('Punkt löschen', () => sende('b', 'punkt_weg', ''));

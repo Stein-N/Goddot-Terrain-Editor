@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_hhtk8")
 name = "Hangkiefer"
+kategorie = 4
 szenen = Array[PackedScene]([ExtResource("2_700rp"), ExtResource("3_k1cx3")])
 abstand = 3.2
 standort = 1

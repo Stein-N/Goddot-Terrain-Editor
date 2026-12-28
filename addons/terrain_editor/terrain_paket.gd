@@ -7,7 +7,9 @@ extends RefCounted
 ## Typ etwas gehoert, sagt ein Schluessel, meist der Dateipfad.
 ## Zurueck kommen reine Zahlen und Texte, nie Ressourcen: In denen koennten Skripte stecken, die der Editor ausfuehrt.
 
-const PROTOKOLL := 2 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
+const Vorschau := preload("terrain_vorschau.gd")
+const Import := preload("terrain_import.gd")
+const PROTOKOLL := 4 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
 const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
 const MAX_ENTPACKT := 256 * 1024 * 1024
@@ -15,11 +17,11 @@ const ADDON := "res://addons/terrain_editor/"
 const BODEN_KANTE := 1024 ## Kantenlaenge verschickter Bodentexturen.
 const AUFKLEBER_KANTE := 512
 const FOLIAGE_KANTE := 256
-const LISTEN: Array[StringName] = [&"typen", &"foliage_typen", &"aufkleber_typen"]
+const LISTEN: Array[StringName] = [&"typen", &"foliage_typen", &"aufkleber_typen", &"gras_typen"]
 ## Alles aus TerrainDaten, was der Web-Editor aendern kann. Gebiete und Spawn-Zonen bleiben in Godot.
 const FELDER: Array[StringName] = [
-	&"fassung", &"groesse", &"angeschlossen", &"hoehen", &"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"hang_art",
-	&"objekte", &"wasser", &"wasser_soll", &"wasser_art", &"stroemung_x", &"stroemung_z", &"kanten", &"faelle", &"toenung", &"aufkleber", &"foliage",
+	&"fassung", &"groesse", &"angeschlossen", &"hoehen", &"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"hang_art", &"hang_deckung", &"gras_form", &"gras_art",
+	&"objekte", &"wasser", &"wasser_soll", &"wasser_art", &"stroemung_x", &"stroemung_z", &"faelle", &"toenung", &"aufkleber", &"foliage",
 ]
 const BOXFARBE := Color(0.72, 0.68, 0.62)
 
@@ -45,9 +47,10 @@ static func packe(welten: Array[Dictionary], formen := {}) -> PackedByteArray:
 		bilder[schluessel] = _packe_bild(formen[schluessel], 128, true)
 	return _schreibe({
 		protokoll = PROTOKOLL, karten = karten, aussehen = aussehen.map(_packe_aussehen), formen = bilder,
-		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _boxen(t, typ.szenen) }),
+		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _boxen(t, typ.szenen), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
 		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE) }),
 		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE) }),
+		gras_typen = _packe_typen(typen[3], func(typ: TerrainGrasTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
 	})
 
 
@@ -63,7 +66,7 @@ static func stand(d: TerrainDaten) -> String:
 static func alle_typen(karten: Array[TerrainDaten]) -> Array[Dictionary]:
 	var aus: Array[Dictionary] = []
 	for paar: Array in [[TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp.EIGENE, TerrainObjektTyp], [TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp.EIGENE, TerrainFoliageTyp],
-			[TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, TerrainAufkleberTyp]]:
+			[TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, TerrainAufkleberTyp], [TerrainGrasTyp.MITGELIEFERTES_GRAS, TerrainGrasTyp.EIGENES_GRAS, TerrainGrasTyp]]:
 		var hier := {}
 		for typ: Resource in lade_typen(paar[0], paar[1], paar[2]):
 			hier[schluessel_von(typ)] = typ
@@ -83,7 +86,7 @@ static func lade_typen(mitgeliefert: String, eigene: String, klasse: Script) -> 
 			continue
 		# Im Export heissen die Dateien anders, list_directory nennt trotzdem die urspruenglichen Namen.
 		for datei in ResourceLoader.list_directory(ordner):
-			if datei.get_extension() != "tres":
+			if datei.get_extension() != "tres" or Import.verwaist.has(ordner.path_join(datei)):
 				continue
 			var typ := load(ordner.path_join(datei))
 			if typ == null or not is_instance_of(typ, klasse):
@@ -111,7 +114,11 @@ static func _lies_karte(d: TerrainDaten) -> Dictionary:
 		for typ: Resource in d.get(liste):
 			schluessel.append(schluessel_von(typ))
 		aus[liste] = schluessel
-	aus[&"linien"] = d.linien.map(func(l: TerrainLinie) -> Dictionary: return _werte(l, true) if l else {})
+	aus[&"linien"] = d.linien.map(func(l: TerrainLinie) -> Dictionary:
+		var werte := _werte(l, true) if l else {}
+		if l and l.typ:
+			werte[&"typ"] = schluessel_von(l.typ) # Verweise reisen auch hier nur als Schluessel.
+		return werte)
 	return aus
 
 
@@ -204,15 +211,26 @@ static func entpacke(bytes: PackedByteArray) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
-	var listen: Array[Dictionary] = [{}, {}, {}]
+	var listen: Array[Dictionary] = [{}, {}, {}, {}]
 	for e: Dictionary in p.typen:
-		listen[0][e.schluessel] = _baue_typ(e, TerrainObjektTyp, func(typ: TerrainObjektTyp) -> void: typ.szenen = _baue_boxen(e.boxen))
+		listen[0][e.schluessel] = _baue_typ(e, TerrainObjektTyp, func(typ: TerrainObjektTyp) -> void:
+			typ.szenen = _baue_boxen(e.boxen)
+			var bild := _bild_aus(e.vorschau)
+			if bild:
+				typ.set_meta(&"vorschaubild", bild))
 	for e: Dictionary in p.foliage_typen:
 		listen[1][e.schluessel] = _baue_typ(e, TerrainFoliageTyp, func(typ: TerrainFoliageTyp) -> void:
 			typ.modelle = _baue_boxen(e.boxen)
 			typ.bilder = _baue_bilder(e.bilder))
 	for e: Dictionary in p.aufkleber_typen:
 		listen[2][e.schluessel] = _baue_typ(e, TerrainAufkleberTyp, func(typ: TerrainAufkleberTyp) -> void: typ.bilder = _baue_bilder(e.bilder))
+	for e: Dictionary in p.gras_typen:
+		listen[3][e.schluessel] = _baue_typ(e, TerrainGrasTyp, func(typ: TerrainGrasTyp) -> void:
+			typ.modelle = _baue_boxen(e.boxen)
+			typ.bilder = _baue_bilder(e.bilder)
+			var bild := _bild_aus(e.vorschau)
+			if bild:
+				typ.set_meta(&"vorschaubild", bild))
 	var aussehen := []
 	for i in p.aussehen.size():
 		aussehen.append(_baue_aussehen(p.aussehen[i], i))
@@ -387,11 +405,16 @@ static func _baue_karte(inhalt: Dictionary, typen: Array[Dictionary]) -> Diction
 		if not werte is Dictionary:
 			return kaputt
 		for was: Variant in werte:
+			if was is StringName and was == &"typ" and werte[was] is String:
+				l.typ = typen[0].get(werte[was])
+				continue
 			if not was is StringName or l.get(was) == null or typeof(l.get(was)) != typeof(werte[was]) or was in [&"script", &"resource_path"]:
 				return kaputt
 			l.set(was, werte[was])
-		if l.art < 0 or l.art > TerrainLinie.Art.KANTE:
+		if not l.art in TerrainLinie.Art.values() or l.objekte.size() % TerrainDaten.SCHRITT:
 			return kaputt
+		if l.art == TerrainLinie.Art.REIHE and (l.typ == null or l.objekte.is_empty() or l.punkte.size() < 2 or not l.einstellungen.get(&"abstand") is float):
+			continue # Aus den gesetzten Teilen entsteht sie neu, siehe terrain_linien.gd.
 		d.linien.append(l)
 	return { fehler = "", daten = d } if _passt(d) else kaputt
 
@@ -416,7 +439,7 @@ static func _passt(d: TerrainDaten) -> bool:
 	for hoehe in d.hoehen:
 		if not is_finite(hoehe):
 			return false
-	return d.kanten.size() % 4 == 0 and d.faelle.size() % 4 == 0
+	return d.faelle.size() % 4 == 0
 
 #endregion
 

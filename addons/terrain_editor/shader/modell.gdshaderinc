@@ -31,7 +31,7 @@ uniform float ausschnitt = 0.5;
 
 void vertex() {
 #ifdef PUNKTFARBEN_SRGB
-	COLOR.rgb = mix(pow((COLOR.rgb + vec3(0.055)) / 1.055, vec3(2.4)), COLOR.rgb / 12.92, lessThan(COLOR.rgb, vec3(0.04045)));
+	COLOR.rgb = OUTPUT_IS_SRGB ? COLOR.rgb : mix(pow((COLOR.rgb + vec3(0.055)) / 1.055, vec3(2.4)), COLOR.rgb / 12.92, lessThan(COLOR.rgb, vec3(0.04045)));
 #endif
 	UV = UV * uv_groesse.xy + uv_versatz.xy;
 }

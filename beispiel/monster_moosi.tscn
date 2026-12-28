@@ -10,30 +10,40 @@ albedo_color = Color(0.35, 0.72, 0.42, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_osy3l"]
 material = SubResource("StandardMaterial3D_65owv")
+radial_segments = 24
+rings = 12
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_w2lpu"]
 albedo_color = Color(0.08, 0.08, 0.1, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_gsmck"]
 material = SubResource("StandardMaterial3D_w2lpu")
+radial_segments = 12
+rings = 6
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_2omaf"]
 albedo_color = Color(0.2975, 0.61200005, 0.357, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_xvux6"]
 material = SubResource("StandardMaterial3D_2omaf")
+radial_segments = 12
+rings = 6
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_rwfie"]
 albedo_color = Color(0.08, 0.08, 0.1, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_dwjh0"]
 material = SubResource("StandardMaterial3D_rwfie")
+radial_segments = 12
+rings = 6
 
 [sub_resource type="StandardMaterial3D" id="StandardMaterial3D_faa2j"]
 albedo_color = Color(0.2975, 0.61200005, 0.357, 1)
 
 [sub_resource type="SphereMesh" id="SphereMesh_orhsb"]
 material = SubResource("StandardMaterial3D_faa2j")
+radial_segments = 12
+rings = 6
 
 [sub_resource type="SphereShape3D" id="SphereShape3D_4ejke"]
 radius = 0.95

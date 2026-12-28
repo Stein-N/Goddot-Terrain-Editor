@@ -1,10 +1,10 @@
 extends "res://tests/test_terrain.gd"
-## Prueft das nachtraegliche Aendern und Loeschen von Fluessen, Strassen und Sprungkanten.
+## Prueft das nachtraegliche Aendern und Loeschen von Fluessen und Strassen.
 ## Aufruf: godot --headless --path . --script res://tests/test_linien.gd
 
 const Linien := preload("res://addons/terrain_editor/terrain_linien.gd")
 const Achsen := preload("res://addons/terrain_editor/terrain_achsen.gd")
-const FELDER: Array[StringName] = [&"hoehen", &"boden_a", &"boden_b", &"wasser_art", &"kanten", &"faelle"]
+const FELDER: Array[StringName] = [&"hoehen", &"boden_a", &"boden_b", &"wasser_art", &"faelle"]
 
 
 func _laufe() -> void:
@@ -65,7 +65,7 @@ const SCHLANGE := [Vector2(-26, -4), Vector2(-14, 2), Vector2(-4, -6), Vector2(8
 
 func _pruefe_loeschen() -> void:
 	print("Loeschen stellt den Boden wieder her")
-	for fall: Array in [["Fluss", W.FLUSS, {}], ["Strasse", W.STRASSE, {}], ["Strasse ohne Ebnen", W.STRASSE, { strasse_ebnen = false }], ["Sprungkante", W.KANTE, { kanten_hoehe = 1.2 }], ["Sprungkante andersherum", W.KANTE, { umkehren = true }]]:
+	for fall: Array in [["Fluss", W.FLUSS, {}], ["Strasse", W.STRASSE, {}], ["Strasse ohne Ebnen", W.STRASSE, { strasse_ebnen = false }]]:
 		var d := _landschaft()
 		var vorher := _kopie(d)
 		_linie(d, fall[1], SCHLANGE, fall[2])
@@ -115,11 +115,7 @@ func _pruefe_aendern() -> void:
 	Linien.aendere(d, 0, null)
 	_pruefe(_anders(d, leer) == "", "Auch nach drei Aenderungen loescht sie sich spurlos %s" % _anders(d, leer))
 
-	_linie(d, W.KANTE, [Vector2(0, -20), Vector2(20, -20)])
-	var hier := d.hoehe_bei(Vector2(10, -20.6)) - d.hoehe_bei(Vector2(10, -19.4))
-	Linien.aendere(d, 0, Linien.geaendert(d.linien[0], d.linien[0].punkte, { &"umkehren": true, &"kanten_hoehe": 1.6 }))
-	var gedreht := d.hoehe_bei(Vector2(10, -19.4)) - d.hoehe_bei(Vector2(10, -20.6))
-	_pruefe(hier > 0.6 and gedreht > 1.3, "Kante umdrehen und erhoehen (%.1f auf %.1f m)" % [hier, gedreht])
+	_linie(d, W.FLUSS, [Vector2(0, -20), Vector2(20, -20)])
 	var vor := _kopie(d)
 	_pruefe(Linien.aendere(d, 0, Linien.geaendert(d.linien[0], PackedVector2Array([Vector2(3, 3), Vector2(3.1, 3)]), {})).is_empty() and _anders(d, vor) == "" and d.linien.size() == 1, "Zu kurz geworden: Es bleibt alles, wie es war")
 
@@ -170,12 +166,12 @@ func _pruefe_ueberschneidung() -> void:
 	d = _landschaft()
 	_linie(d, W.FLUSS, SCHLANGE)
 	_linie(d, W.STRASSE, weg)
-	_linie(d, W.KANTE, [Vector2(-10, 12), Vector2(8, 12)])
+	_linie(d, W.STRASSE, [Vector2(-10, 12), Vector2(8, 12)])
 	Linien.aendere(d, 1, null)
 	ohne = _landschaft()
 	_linie(ohne, W.FLUSS, SCHLANGE)
-	_linie(ohne, W.KANTE, [Vector2(-10, 12), Vector2(8, 12)])
-	_pruefe(_anders(d, ohne) == "", "Strasse zwischen Fluss und Kante geloescht %s" % _anders(d, ohne))
+	_linie(ohne, W.STRASSE, [Vector2(-10, 12), Vector2(8, 12)])
+	_pruefe(_anders(d, ohne) == "", "Strasse zwischen Fluss und anderer Strasse geloescht %s" % _anders(d, ohne))
 	Linien.aendere(d, 1, null)
 	Linien.aendere(d, 0, null)
 	_pruefe(_anders(d, _landschaft()) == "", "Nacheinander alles geloescht: wieder die leere Landschaft %s" % _anders(d, _landschaft()))
@@ -203,14 +199,16 @@ func _pruefe_spaetere_arbeit() -> void:
 	Linien.aendere(d, 0, null)
 	_pruefe(d.wasser_bei(Vector2(12, 18.5)) > TerrainDaten.KEIN_WASSER and d.wasser_bei(Vector2(24, 15)) == TerrainDaten.KEIN_WASSER, "Ein See auf dem Fluss bleibt")
 	d = _landschaft()
-	_linie(d, W.KANTE, [Vector2(0, -20), Vector2(12, -20)])
+	_linie(d, W.FLUSS, [Vector2(0, -20), Vector2(12, -20)])
 	_linie(d, W.STRASSE, [Vector2(0, 20), Vector2(20, 20)])
 	var da := d.linien.map(func(l: TerrainLinie) -> bool: return Linien.lebt(d, l))
-	_male(_pinsel(W.RADIERER, 14.0), d, [Vector2(6, -20)])
+	var zu := _pinsel(W.SEE, 14.0)
+	zu.umkehren = true
+	_male(zu, d, [Vector2(6, -20)])
 	var weg := _pinsel(W.BODEN, 14.0)
 	weg.umkehren = true
 	_male(weg, d, [Vector2(10, 20)])
-	_pruefe(da == [true, true] and d.linien.map(func(l: TerrainLinie) -> bool: return Linien.lebt(d, l)) == [false, false], "Wegradierte Linien gelten nicht mehr")
+	_pruefe(da == [true, true] and d.linien.map(func(l: TerrainLinie) -> bool: return Linien.lebt(d, l)) == [false, false], "Zugeschuettete und uebermalte Linien gelten nicht mehr")
 
 
 func _pruefe_achsen() -> void:
@@ -242,7 +240,7 @@ func _pruefe_achsen() -> void:
 	kamera.look_at_from_position(Vector3(4, 30, -3), Vector3(4, 2, -3), Vector3.FORWARD)
 	var oben := Achsen.spitzen(kamera, Transform3D.IDENTITY, Vector3(4, 2, -3), true)
 	_pruefe(oben[1] == Vector2.INF and oben[0] != Vector2.INF and is_nan(Achsen.weg(kamera, Transform3D.IDENTITY, Vector3(4, 2, -3), 1, kamera.unproject_position(Vector3(4, 2, -3)))), "Genau von oben gibt es keine Y-Achse")
-	_pruefe(Achsen.spitzen(kamera, Transform3D.IDENTITY, Vector3(4, 2, 5), false)[1] == Vector2.INF, "Sprungkanten haben keine")
+	_pruefe(Achsen.spitzen(kamera, Transform3D.IDENTITY, Vector3(4, 2, 5), false)[1] == Vector2.INF, "Strassen, die den Boden nicht ebnen, haben keine")
 	kamera.free()
 
 
@@ -331,7 +329,7 @@ func _pruefe_senke() -> void:
 	for i in range(0, d.faelle.size(), 4):
 		var a := Vector2(d.faelle[i], d.faelle[i + 1])
 		var b := Vector2(d.faelle[i + 2], d.faelle[i + 3])
-		var vorn := TerrainDaten.sprungrichtung(a, b)
+		var vorn := TerrainDaten.rechts_von(a, b)
 		var mitte := (a + b) * 0.5
 		if d.wasser_bei(mitte - vorn) - d.wasser_bei(mitte + vorn) > 0.5 and vorn.x * mitte.x < 0.0:
 			hinein += 1

@@ -6,6 +6,7 @@
 [resource]
 script = ExtResource("1_0eosb")
 name = "Stadtmauer"
+kategorie = 3
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_alwfr")])
 laengsachse = 1

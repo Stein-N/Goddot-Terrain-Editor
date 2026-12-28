@@ -58,11 +58,17 @@ func _pruefe_plaetze() -> void:
 	_pruefe(a.haenge().size() == 32 and a.freier_hang() == -1 and a.hang_name(31) == "Wand 23", "24 eigene Hangtexturen")
 	_pruefe(a.boeden().size() == 24 and a.freier_platz() == -1 and a.lies(23, &"name") == "Weg 15", "16 eigene Strassen und Boeden")
 	var d := TerrainDaten.neu(64)
-	var p := _pinsel(W.HANG, 4.0)
-	p.hang = Pinsel.Hang.TEXTUR
-	p.hang_textur = 31
-	_male(p, d, [Vector2.ZERO])
-	_pruefe(d.hangart_bei(Vector2.ZERO) == 31, "Auch die letzte laesst sich malen")
+	_faerbe_fels(d, Vector2.ZERO, 31)
+	_pruefe(d.hangart_bei(Vector2.ZERO) == 31, "Auch die letzte laesst sich waehlen")
+
+
+## Malt eine Felsflaeche und gibt ihr eine Textur.
+func _faerbe_fels(d: TerrainDaten, ort: Vector2, art: int) -> void:
+	var p := _pinsel(W.BODEN, 4.0)
+	p.boden = B.FELS
+	_male(p, d, [ort])
+	var h := preload("res://addons/terrain_editor/terrain_haenge.gd").new(d)
+	h.setze(d, h.bei(ort), art)
 
 
 func _strasse(boden: int, radius := 2.0) -> Pinsel:
@@ -157,10 +163,8 @@ func _pruefe_szene_texturen() -> void:
 		t.wende_an(_ziehe(_strasse(i, 1.0), t.daten, Vector2(-30, -28 + i), Vector2(-20, -28 + i)).nachher)
 	_pruefe(t._plaetze.size() == 18 and "#define PLAETZE 24" in t._material.shader.code, "Mit allen zehn waechst er mit")
 	_pruefe(lies.call(&"mit_boden_mehr") and lies.call(&"boden_lagen")[17] >= 0 and lies.call(&"boden_lagen")[8] == -1 and t.boden_bei(Vector3.ZERO) == &"Weg 9", "Der zehnte eigene Weg wird geladen und heisst richtig")
-	var p := _pinsel(W.HANG, 4.0)
-	p.hang = Pinsel.Hang.TEXTUR
-	p.hang_textur = 2
-	t.wende_an(_male(p, t.daten, [Vector2(0, 15)]).nachher)
+	_faerbe_fels(t.daten, Vector2(0, 15), 2)
+	t.aktualisiere(t.daten.alles(), TerrainDaten.Ebene.BODEN)
 	var stapel: Texture2DArray = lies.call(&"hangtexturen")
 	_pruefe(lies.call(&"hang_lagen")[3] >= 0 and lies.call(&"hang_lagen")[3] not in [lies.call(&"boden_lagen")[16], lies.call(&"boden_lagen")[17]] and stapel.get_layers() == 3, "Wege und Hangtexturen teilen sich den Stapel, ohne sich zu verwechseln")
 	# Der Reliefregler wirkt bei mitgelieferten, ersetzten und eigenen gleichermassen.
@@ -176,5 +180,13 @@ func _pruefe_szene_texturen() -> void:
 		a.setze(boden, &"relief", 2.5)
 	var staerken: PackedFloat32Array = lies.call(&"relief_staerken")
 	_pruefe(is_equal_approx(staerken[5], 2.5) and is_equal_approx(staerken[9], 2.5) and is_equal_approx(staerken[17], 2.5), "Und bei Strassen: mitgeliefert, eigene und eigene ab dem neunten Platz")
+	# Die Fassung fuer Handys liest alle Boeden aus dem Stapel.
+	_pruefe("#define SCHNELL 0" in t._material.shader.code, "Am PC gilt von selbst der volle Shader")
+	t.boden_shader = 2
+	var lagen: PackedInt32Array = lies.call(&"boden_lagen")
+	_pruefe("#define SCHNELL 1" in t._material.shader.code and "#define STAPEL 1" in t._material.shader.code and Array(lagen).slice(0, t._plaetze.size()).all(func(l: int) -> bool: return l >= 0 and l < lies.call(&"hangtexturen").get_layers()), "Schnell legt alle Bodentexturen in den Stapel")
+	_pruefe(t.ist_schnell() and "#define ANZEIGEN 0" in t._material.shader.code, "Im Spiel ohne die Anzeigen des Editors")
+	t.boden_shader = 0
+	_pruefe("#define SCHNELL 0" in t._material.shader.code and lies.call(&"boden_lagen")[0] == -1, "Und zurueck")
 	t.free()
 	await process_frame

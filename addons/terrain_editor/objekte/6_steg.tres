@@ -5,7 +5,8 @@
 
 [resource]
 script = ExtResource("1_4wowf")
-name = "Steg / Brücke"
+name = "Steg"
+kategorie = 1
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_71oed")])
 abstand = 1.0

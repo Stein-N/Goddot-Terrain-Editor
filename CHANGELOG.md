@@ -2,6 +2,39 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 1.8.0
+
+- **Entfernt: Sprungkanten,** mit ihrem Signal `sprungkante`. Karten mit Sprungkanten laden weiter, der Boden behält seine Form. Verbindungen zu dem Signal im eigenen Code bitte löschen
+- Abhänge: Die Textur steht jetzt als *Hangtextur* unter *Boden*. Einen Abhang anklicken oder in der Liste wählen, dann bekommt er als Ganzes die neue Textur
+- Abhänge: *Bemalen* wirkt auch auf Fels. So kommen Erde, Moos oder Wiese stellenweise darauf, Umschalt legt den Fels wieder frei
+- Fläche statt Pinsel: Bei 15 Werkzeugen lässt sich eine runde oder eckige Fläche aufziehen, die beim Loslassen auf einmal fertig ist
+- *Reihen* ist aufgeteilt: Stege und Brücken stehen bei *Wasser*, Mauern bei *Boden*, Bäume, Büsche und Blumen bei *Pflanzen*, der Rest als *Objekte* bei *Details*
+- Zwei Brücken aus Holz und Stein, die sich von Ufer zu Ufer spannen
+- Jeder Typ hat ein Vorschaubild. Eigene Stege, Brücken, Mauern und Pflanzen lassen sich je Werkzeug anlegen, das Spec-Sheet beschreibt wie
+- *Linie ändern* geht auch mit Mauern, Zäunen, Hecken, Stegen und Brücken: Punkte verschieben, Ecken setzen, gegen ein anderes Modell tauschen, löschen. Reihen aus älteren Karten werden erkannt
+- *Linie ändern*: Zwei Linien derselben Art zu einer verbinden, zum Beispiel zwei Flüsse oder zwei Mauern
+- *Gras*: Neben gezeichneten Halmen gibt es fertige Modelle, sechs mitgeliefert (Horstgras, Wiesengras, Weizen, Schilf, Pampasgras, Trockengras) und beliebig viele eigene. Dichte, Höhe und Breite gelten je Stelle, auch auf dem Tablet
+- Eigene Assets: Dateien in `res://assets/terrain_editor` werden zu Typen. `terrain_assets.cfg` ordnet sie zu, für neue schreibt ein Klick in der Leiste den Eintrag
+- Behoben: Tauschte man das Modell eines gerade erst benutzten Typs, zeigte die Karte es erst nach dem nächsten Laden
+- Meer: Wellen heben sich, laufen auf den Strand und wieder zurück und lassen nassen Sand zurück. Treibende Dinge gehen mit. Höhe, Abstand und Tempo stehen im Inspektor unter *Meer*, Höhe 0 lässt es still liegen wie bisher. `wasserhoehe_bei()` geht mit den Wellen, neu ist `meereswelle_bei()`
+- Kreuzungen: Straßen, Mauern, Zäune, Hecken, Stege, Brücken und Flüsse rasten an beliebigen Stellen aneinander ein und bewegen sich dort gemeinsam. Straßen münden mit runden Ecken, Flüsse teilen und vereinen sich. Auch auf dem Tablet
+- Neuer Node *TerrainVerbinder*: An ein Haus oder Tor gehängt, rasten Straßen, Mauern, Hecken, Stege und Brücken daran ein. Verschiebst du das Objekt, ziehen sie nach
+- Straßen: *Ungenau* lässt Rand und Breite zufällig schwanken, auch nachträglich unter *Linie ändern*
+- *Bäume* werden einzeln von Hand gesetzt, mit Vorschau an der Maus, Größe und Drehung. Baumreihen gibt es nicht mehr, Wälder malt *Streuen*
+- *Hohes Gras* heißt jetzt *Gras*: Einstellbar sind Dichte (Halme je Büschel), Höhe und Breite der Halme und die Zahl der Büschel je Quadratmeter, auch verschieden auf einer Karte. Als hohes Gras zählt es im Spiel ab 0,5 m. Neu ist `grashoehe_bei()`
+- Foliage: Bis 100 statt 16 Pflanzen je Quadratmeter, eingetippt auch mehr. Dichter Bewuchs entsteht im Spiel über mehrere Bilder verteilt
+- Behoben: Rückgängig nach dem Ändern einer Linie löschte daneben gewählte Hangtexturen
+- Hangtextur, Fläche, Stege, Brücken, einzelne Bäume, das neue Gras und das Verbinden gibt es auch auf dem Tablet
+- Handys: Der Boden hat eine schnelle Fassung, die auf Android und iOS von selbst gilt. Auf einem OnePlus 7 Pro war die volle rund zehnmal langsamer. Mit *Shader* unten in der Werkzeugleiste gilt sie auch im Editor und am PC
+- Handys: Die Beispielszene läuft auf einem OnePlus 7 Pro jetzt mit 60 statt 42 Bildern je Sekunde. Der Boden wird nach Bäumen und Gras gezeichnet, liest weniger Texturen, rechnet das Himmelslicht nur einmal aus (*Himmelslicht Fest*) und wird in der Ferne früher gröber
+- Handys: Kein Haken mehr beim ersten Umsehen. Das Terrain übersetzt seine Shader schon beim Laden, und das Beispielprojekt hebt sie bis zum nächsten Start auf
+- Handys: Aufkleber auf dem Boden bremsen nicht mehr, und es sind alle zu sehen, nicht nur acht je Raster
+- Beispielszenen: Monster und Spielfigur haben nur noch einen Bruchteil der Dreiecke, die Sonne nutzt auf Handys zwei Schattenstufen bis 50 m
+- Compatibility-Renderer (OpenGL, auch ältere Handys und der Tablet-Editor): Bäume, Steine, Mauern, Gras und Randsteine sind nicht mehr zu dunkel, Farben mischen sich wie in den anderen Renderern
+- Beispielszenen: Unter OpenGL ist das Licht nicht mehr viel zu hell
+- Felskanten: Das Gras wächst oben und unten weiter in den Fels und zieht sich an Ecken hoch, die harten Kanten am Fuß der Klippen verschwinden
+- Beispielszenen: Touch-Steuerung für Handy und Tablet, Anzeige der Bildrate und ein Export-Preset für Android
+
 ## 1.6.0
 
 - Tablet: Bis zu vier zusammenhängende Karten auf einmal bearbeiten. Alle Werkzeuge malen über die Grenze weiter, *An Godot senden* bringt alle geänderten Karten zurück, mit einem Strg + Z rücknehmbar

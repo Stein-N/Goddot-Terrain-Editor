@@ -1,7 +1,7 @@
 @tool
 extends Node3D
-## Blendet im Spiel alle Raster aus, die die Spielkamera nicht sieht: Boden, Gras, Wasser, Objekte, Bewuchs, Aufkleber,
-## Sprungkanten und Wasserfaelle. Godot ueberspringt sie sonst nur beim Bild dieser einen Kamera, fuer Schatten und jede
+## Blendet im Spiel alle Raster aus, die die Spielkamera nicht sieht: Boden, Gras, Wasser, Objekte, Bewuchs, Aufkleber
+## und Wasserfaelle. Godot ueberspringt sie sonst nur beim Bild dieser einen Kamera, fuer Schatten und jede
 ## weitere Kamera zeichnet es sie trotzdem. Kollision, Ton und Monster laufen weiter.
 
 var terrain: TerrainWelt
@@ -10,7 +10,7 @@ var sichtbar := PackedByteArray() ## Je Block 1 oder 0. Leer, solange nichts aus
 var _teile: Array[Array] = [] ## Je Block alle Nodes, die dazu gehoeren.
 var _boxen: Array[AABB] = [] ## Leer heisst: neu zusammensuchen.
 var _blick: Array[Plane] = []
-var _stuecke := {} ## _kanten und _faelle -> { mesh, teile }. Beide sind ein Mesh fuer die ganze Karte.
+var _stuecke := {} ## _faelle -> { mesh, teile }. Alle Wasserfaelle sind ein Mesh fuer die ganze Karte.
 
 
 func _init() -> void:
@@ -94,7 +94,6 @@ func _sammle() -> void:
 		_teile[t._block_bei(Vector2(ort.x, ort.z))].append(t._foliage._bloecke[nr])
 	for decal: Node3D in t._aufkleber.get_children():
 		_teile[t._block_bei(Vector2(decal.position.x, decal.position.z))].append(decal)
-	_zerlege(t._kanten, t._block_bei)
 	_zerlege(t._faelle, t._block_am_fall)
 	for kind in t._faelle.get_children():
 		if kind is VisualInstance3D:
@@ -116,10 +115,9 @@ func _huelle(teil: Node3D, box: AABB) -> AABB:
 		var eigene := (teil as VisualInstance3D).get_aabb()
 		if eigene.has_surface():
 			box = box.merge(teil.transform * eigene)
-	else:
-		for kind in teil.get_children():
-			if kind is VisualInstance3D and kind.get_aabb().has_surface():
-				box = box.merge(teil.transform * kind.transform * kind.get_aabb())
+	for kind in teil.get_children(): # Auch Gras: Seine Modelle haengen unter den Halmen.
+		if kind is VisualInstance3D and kind.get_aabb().has_surface():
+			box = box.merge(teil.transform * kind.transform * kind.get_aabb())
 	return box
 
 

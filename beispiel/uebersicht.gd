@@ -1,6 +1,7 @@
 extends Camera3D
 ## Extra Kamera zum Kontrollieren: schaut von oben auf die Karte, waehrend weiter die Spielkamera entscheidet, was das
-## Terrain zeichnet. K schaltet zwischen beiden um, N das Ausblenden aus und an. Die Figur laeuft dabei weiter.
+## Terrain zeichnet. K schaltet zwischen beiden um, N das Ausblenden aus und an, H zwischen dem vollen und
+## dem schnellen Boden-Shader. Die Figur laeuft dabei weiter.
 
 const BLICKWEITE := 160.0 ## So weit wird das Blickfeld eingezeichnet, in Wirklichkeit reicht es weiter.
 
@@ -35,6 +36,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_N:
 			for karte: TerrainWelt in get_tree().get_nodes_in_group(&"terrain_welt"):
 				karte.nur_sichtbares = not karte.nur_sichtbares
+		KEY_H:
+			var karten := get_tree().get_nodes_in_group(&"terrain_welt")
+			var schnell: bool = karten.any(func(karte: TerrainWelt) -> bool: return karte.ist_schnell())
+			for karte: TerrainWelt in karten:
+				karte.boden_shader = 1 if schnell else 2
 
 
 func schalte_um() -> void:

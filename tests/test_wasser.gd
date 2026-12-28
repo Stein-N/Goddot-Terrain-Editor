@@ -1,5 +1,5 @@
 extends "res://tests/test_terrain.gd"
-## Prueft Seen, Fluesse, Stege und Sprungkanten.
+## Prueft Seen, Fluesse und Stege.
 ## Aufruf: godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd
 
 const LEER := TerrainDaten.KEIN_WASSER
@@ -10,14 +10,11 @@ func _laufe() -> void:
 	_pruefe_see()
 	_pruefe_fluss()
 	_pruefe_faelle()
-	_pruefe_kantenuebergang()
 	_pruefe_uebergang()
 	_pruefe_fallrand()
 	await _pruefe_felsen()
-	_pruefe_kante()
 	_pruefe_dateien()
 	await _pruefe_ufer_begehen()
-	await _pruefe_kante_begehen()
 	_miss_wasser()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -80,67 +77,6 @@ func _pruefe_fluss() -> void:
 var _splitter := 0
 
 
-func _pruefe_kantenuebergang() -> void:
-	print("Sprungkanten gehen sauber ins Gelaende ueber")
-	for fall: Array in [["eben", 0.8, 0.0], ["eben, hoch", 2.0, 0.0], ["huegelig", 0.8, 1.0], ["huegelig, hoch", 1.5, 1.0]]:
-		var d := TerrainDaten.neu(64)
-		for i in d.hoehen.size():
-			d.hoehen[i] = fall[2] * (0.9 * sin((i % 129) * 0.09) + 0.7 * sin((i / 129) * 0.11))
-		var vorher := d.hoehen.duplicate()
-		var pfad := PackedVector2Array()
-		for i in 40:
-			pfad.append(Vector2(-10 + i * 0.5, sin(i * 0.22) * 2.2))
-		var p := _pinsel(W.KANTE, 1.0)
-		p.kanten_hoehe = fall[1]
-		p.beginne(d, pfad[0])
-		p.linie(Pinsel.glaette_pfad(pfad))
-		p.beende()
-		var t := TerrainWelt.new()
-		t.daten = d
-		root.add_child(t)
-		var felder := (t._kanten.mesh as ArrayMesh).surface_get_arrays(0)
-		var orte: PackedVector3Array = felder[Mesh.ARRAY_VERTEX]
-		var ecken: PackedInt32Array = felder[Mesh.ARRAY_INDEX]
-		# Zeile 0 bis 4 der acht Zeilen je Schritt bilden die Platte. Dort darf das Gelaende nirgends durchstechen.
-		var stiche := 0
-		var hoechster := 0.0
-		var hinten := 0.0
-		for i in range(0, ecken.size(), 3):
-			var zeile := (i / 6) % 8
-			# Wo der Absatz zu den Enden hin fast verschwindet, taucht die Platte mit Absicht buendig in den Boden.
-			var reihe := ecken[i] / 10 * 10
-			if zeile > 4 or orte[reihe + 8].y - orte[reihe + 9].y < 0.3 or orte[mini(reihe + 18, orte.size() - 2)].y - orte[mini(reihe + 19, orte.size() - 1)].y < 0.3:
-				continue
-			for anteil: Vector2 in [Vector2(0.33, 0.33), Vector2(0.1, 0.1), Vector2(0.8, 0.1), Vector2(0.1, 0.8), Vector2(0.45, 0.45)]:
-				var a := orte[ecken[i]]
-				var o := a + (orte[ecken[i + 1]] - a) * anteil.x + (orte[ecken[i + 2]] - a) * anteil.y
-				var ueber := t._gezeichnete_hoehe(Vector2(o.x, o.z)) - o.y
-				# Die hinterste Zeile taucht aus dem Boden auf und darf darunter liegen, aber keine Stufe bilden.
-				if zeile == 0:
-					hinten = maxf(hinten, absf(ueber))
-				elif zeile > 1 and ueber > 0.0:
-					stiche += 1
-					hoechster = maxf(hoechster, ueber)
-		var anteil_stiche := stiche / (ecken.size() / 3.0 * 5.0)
-		# Keine Knicke im Anstieg: Die Steigung aendert sich von Punkt zu Punkt nur wenig.
-		var knick := 0.0
-		for i in range(260, 129 * 127):
-			var x := i % 129
-			if x < 2 or x > 126:
-				continue
-			var ort := Vector2(x, i / 129) * 0.5 - Vector2.ONE * 32.0
-			var nah := INF
-			for q in pfad:
-				nah = minf(nah, ort.distance_to(q))
-			if nah < 1.6 or nah > 12.0:
-				continue
-			var h := PackedFloat32Array([d.hoehen[i - 1] - vorher[i - 1], d.hoehen[i] - vorher[i], d.hoehen[i + 1] - vorher[i + 1], d.hoehen[i - 129] - vorher[i - 129], d.hoehen[i + 129] - vorher[i + 129]])
-			knick = maxf(knick, maxf(absf(h[0] - 2.0 * h[1] + h[2]), absf(h[3] - 2.0 * h[1] + h[4])))
-		_pruefe(anteil_stiche < 0.003 and hinten < 0.06 and knick < 0.15 * fall[1], "%s: Durchstiche %.1f %% (%.3f m), hinten %.3f m, groesster Knick %.3f m" % [fall[0], anteil_stiche * 100.0, hoechster, hinten, knick])
-		t.free()
-
-
-## Zahl der Wasserfaelle, die wirklich angezeigt werden.
 func _sichtbare_faelle(d: TerrainDaten) -> int:
 	var t := TerrainWelt.new()
 	t.daten = d
@@ -207,7 +143,7 @@ func _pruefe_faelle() -> void:
 			d.hoehen[i * 129 + k] = 3.0 if k + i * 0.7 < 110 else 0.0
 	_ziehe(_pinsel(W.FLUSS, 2.5), d, Vector2(-20, 0), Vector2(20, 0))
 	_pruefe_lauf(d, Vector2(-19, 0), Vector2(19, 0), "Schraege Klippe")
-	var quer := TerrainDaten.sprungrichtung(Vector2(d.faelle[0], d.faelle[1]), Vector2(d.faelle[2], d.faelle[3]))
+	var quer := TerrainDaten.rechts_von(Vector2(d.faelle[0], d.faelle[1]), Vector2(d.faelle[2], d.faelle[3]))
 	_pruefe(d.faelle.size() == 4 and quer.dot(Vector2(1, 0.7).normalized()) > 0.97, "Schraege Klippe: der Fall folgt ihrem Verlauf")
 
 	# Langer Steilhang, 55 Grad auf 8 m, und ein sanfter Huegel.
@@ -221,39 +157,16 @@ func _pruefe_faelle() -> void:
 		_pruefe((d.faelle.size() / 4 >= 2) == fall[2] and (d.faelle.is_empty() != fall[2]), "%s: %d Wasserfaelle" % [fall[1], d.faelle.size() / 4])
 
 
-func _kante_von(d: TerrainDaten, a: Vector2, b: Vector2, umgekehrt := false) -> Dictionary:
-	var p := _pinsel(W.KANTE)
-	p.umkehren = umgekehrt
-	return _ziehe(p, d, a, b)
-
-
-func _pruefe_kante() -> void:
-	print("Sprungkante")
-	var d := TerrainDaten.neu(64)
-	var strich := _kante_von(d, Vector2(-8, 0), Vector2(8, 0))
-	_pruefe(d.hoehe_bei(Vector2(0, -0.5)) > 0.72 and absf(d.hoehe_bei(Vector2(0, 0.5))) < 0.01, "Der Boden faellt an der Linie 0,8 m ab")
-	_pruefe(d.hoehe_bei(Vector2(0, -2)) < 0.8 and d.hoehe_bei(Vector2(0, -5)) < 0.1 and d.hoehe_bei(Vector2(0, -8)) < 0.001, "Dahinter steigt er sanft an")
-	d.schreibe(strich.vorher)
-	_pruefe(d.kanten.is_empty() and d.hoehe_bei(Vector2.ZERO) == 0.0, "Rueckgaengig entfernt Kante und Anstieg")
-	_kante_von(d, Vector2(-8, 0), Vector2(8, 0), true)
-	_pruefe(absf(d.hoehe_bei(Vector2(0, -0.5))) < 0.01 and d.hoehe_bei(Vector2(0, 1)) > 0.6, "Umschalt dreht die Richtung um")
-	strich = _male(_pinsel(W.RADIERER, 3.0), d, [Vector2.ZERO])
-	_pruefe(d.kanten.size() / 4 < 16 and d.kanten.size() > 0, "Der Radierer entfernt nur das Stueck im Kreis")
-	d.schreibe(strich.vorher)
-	_pruefe(d.kanten.size() / 4 == 16, "Rueckgaengig holt es zurueck")
-
-
 func _pruefe_dateien() -> void:
 	print("Groesse und Speichern")
 	var d := TerrainDaten.neu(64)
 	_male(_pinsel(W.SEE, 6.0), d, [Vector2(5, 5)])
-	_kante_von(d, Vector2(-20, -10), Vector2(-8, -10))
 	d.schreibe(d.in_groesse(128))
-	_pruefe(d.ist_gueltig() and is_equal_approx(d.wasser_bei(Vector2(5, 5)), -0.2) and d.kanten.size() == 48, "Kartengroesse aendern behaelt Wasser und Kanten")
+	_pruefe(d.ist_gueltig() and is_equal_approx(d.wasser_bei(Vector2(5, 5)), -0.2), "Kartengroesse aendern behaelt Wasser")
 	var pfad := "user://test_wasser.res"
 	ResourceSaver.save(d, pfad, ResourceSaver.FLAG_COMPRESS)
 	var e: TerrainDaten = ResourceLoader.load(pfad, "", ResourceLoader.CACHE_MODE_IGNORE)
-	_pruefe(e.wasser == d.wasser and e.kanten == d.kanten, "Laedt unveraendert")
+	_pruefe(e.wasser == d.wasser, "Laedt unveraendert")
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(pfad))
 
 
@@ -321,28 +234,6 @@ func _pruefe_ufer_begehen() -> void:
 	_pruefe(e.x > 9.0 and ereignisse.rein == 1 and ereignisse.raus == 1, "Ohne Sperre geht es hindurch, mit Signalen %s (x = %.1f)" % [ereignisse, e.x])
 	_pruefe(_terrain.boden_bei(Vector3.ZERO) == &"Wasser" and _terrain.ist_wasser(Vector3.ZERO) and not _terrain.ist_wasser(Vector3(-12, 0, 0)), "Abfragen erkennen Wasser")
 
-
-func _pruefe_kante_begehen() -> void:
-	print("Ueber Sprungkanten laufen")
-	var d := TerrainDaten.neu(64)
-	_kante_von(d, Vector2(-10, 0), Vector2(10, 0))
-	_ziehe(_pinsel(W.KANTE), d, Vector2(-20, -20), Vector2(-12, -12))
-	await _baue(d)
-	var richtungen: Array[Vector3] = []
-	_terrain.sprungkante.connect(func(r: Vector3) -> void: richtungen.append(r))
-	var e: Vector3 = await _gehe(Vector3(0, 0.1, -8), Vector3.BACK, 240)
-	_pruefe(e.z > 5.0 and richtungen.size() == 1 and richtungen[0].is_equal_approx(Vector3.BACK), "Hinunter geht es, das Signal kommt einmal (z = %.1f)" % e.z)
-	e = await _gehe(Vector3(0, 0.1, 8), Vector3.FORWARD, 240)
-	_pruefe(e.z > 0.4, "Hinauf nicht (z = %.1f)" % e.z)
-	e = await _gehe(Vector3(0, 0.1, 8), Vector3.FORWARD, 300, true)
-	_pruefe(e.z > 0.4 and richtungen.size() == 1, "Auch nicht mit Springen (z = %.1f)" % e.z)
-	var quer := Vector3(1, 0, -1).normalized()
-	e = await _gehe(Vector3(-20, 0.1, -12), quer, 240, true)
-	_pruefe((e - Vector3(-16, 0, -16)).dot(quer) < 0.0, "Schraege Kanten halten ebenso auf")
-	_male(_pinsel(W.EBNEN, 14.0), d, [Vector2(0, 6), Vector2(0, -2)])
-	_terrain.aktualisiere(d.alles(), TerrainDaten.Ebene.HOEHE)
-	e = await _gehe(Vector3(0, 0.1, 8), Vector3.FORWARD, 240)
-	_pruefe(e.z < -5.0, "Eingeebnet bleibt keine unsichtbare Wand zurueck (z = %.1f)" % e.z)
 
 
 func _miss_wasser() -> void:

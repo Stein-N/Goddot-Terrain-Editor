@@ -7,6 +7,7 @@
 [resource]
 script = ExtResource("1_ajy8w")
 name = "Polsterblumen"
+kategorie = 6
 szenen = Array[PackedScene]([ExtResource("2_gqxep"), ExtResource("3_2w5q5")])
 abstand = 0.9
 standort = 2

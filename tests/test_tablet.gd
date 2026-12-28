@@ -285,7 +285,7 @@ func _pruefe_kaputtes(t: TerrainWelt) -> void:
 	riesig.encode_u32(4, 0x7fffffff)
 	_pruefe(Paket.lies_antwort(riesig, typen).fehler != "", "Behauptet, riesig zu sein")
 	for fall: Array in [["groesse", 100], ["groesse", "128"], ["hoehen", PackedFloat32Array([1.0])], ["wasser", PackedFloat32Array([1.0])], ["fassung", 99], ["typen", PackedStringArray(["res://boese.tres"])],
-			["linien", [{ &"script": 1 }]], ["linien", [{ &"art": 77 }]], ["objekte", [PackedByteArray([1])]], ["objekte", [PackedFloat32Array([1.0])]], ["kanten", PackedFloat32Array([1.0])]]:
+			["linien", [{ &"script": 1 }]], ["linien", [{ &"art": 2 }]], ["objekte", [PackedByteArray([1])]], ["objekte", [PackedFloat32Array([1.0])]], ["faelle", PackedFloat32Array([1.0])]]:
 		var inhalt := Paket._lies_karte(t.daten)
 		inhalt[StringName(fall[0])] = fall[1]
 		var bytes := Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = [{ karte = "k", stand = "s", ersetzt = false, inhalt = inhalt }] })

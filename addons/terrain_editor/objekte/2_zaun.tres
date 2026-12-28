@@ -6,5 +6,6 @@
 [resource]
 script = ExtResource("1_vmroy")
 name = "Zaun"
+kategorie = 3
 art = 0
 szenen = Array[PackedScene]([ExtResource("2_vi4ll")])

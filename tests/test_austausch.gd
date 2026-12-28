@@ -278,7 +278,7 @@ func _pruefe_boegen() -> void:
 
 func _pruefe_vorlage() -> void:
 	print("Modellpruefung")
-	for datei in DirAccess.get_files_at("res://addons/terrain_editor/objekte"):
+	for datei in Array(DirAccess.get_files_at("res://addons/terrain_editor/objekte")).filter(func(d: String) -> bool: return d.get_extension() == "tres"):
 		var typ: TerrainObjektTyp = load("res://addons/terrain_editor/objekte/" + datei)
 		var hinweise := PackedStringArray()
 		for szene in typ.szenen:

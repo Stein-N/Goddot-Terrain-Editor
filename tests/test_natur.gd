@@ -12,6 +12,7 @@ func _laufe() -> void:
 	_pruefe_meer()
 	_pruefe_foliage()
 	await _pruefe_foliage_szene()
+	await _pruefe_dicht()
 	_miss_natur()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -298,3 +299,33 @@ func _miss_natur() -> void:
 		t.vorschau(p.tupfe(Vector2(i, 3)), p.tupfer_ebenen)
 	print("  Foliage-Pinsel 8 m, je Abdruck:     %.1f ms" % ((Time.get_ticks_usec() - start) / 20000.0))
 	t.free()
+
+
+func _pruefe_dicht() -> void:
+	print("Sehr dichtes Foliage")
+	var typ := _foliage_typ("1_kurzes_gras").duplicate() as TerrainFoliageTyp
+	var d := TerrainDaten.neu(64)
+	d.foliage[d.foliage_nummer(typ)].fill(255)
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	typ.dichte = 60.0
+	t._foliage.baue_neu()
+	t._foliage.baue_alles()
+	var alle := t._foliage.anzahl()
+	_pruefe(absf(alle / (64.0 * 64.0) - 60.0) < 1.5, "%d Pflanzen, %.1f je Quadratmeter" % [alle, alle / 4096.0])
+	# Im Spiel verteilt sich der Aufbau auf mehrere Bilder. Dabei muss genau dasselbe herauskommen.
+	var fertig := (t._foliage._bloecke[5].get_child(0) as MultiMeshInstance3D).multimesh.buffer
+	t._foliage.baue_neu()
+	var stuecke := 0
+	t._foliage._beginne(5)
+	while t._foliage._auftrag:
+		t._foliage._baue_weiter(t._foliage._auftrag, Time.get_ticks_usec() + 100)
+		stuecke += 1
+	_pruefe(stuecke > 3 and (t._foliage._bloecke[5].get_child(0) as MultiMeshInstance3D).multimesh.buffer == fertig, "In %d Stuecken gebaut kommt dasselbe heraus" % stuecke)
+	t._foliage._beginne(6)
+	t._foliage._baue_weiter(t._foliage._auftrag, 0.0)
+	t._foliage._plane(6)
+	_pruefe(t._foliage._auftrag == null and t._foliage._offen.has(6), "Aendert sich der Boden mittendrin, faengt der Block von vorn an")
+	t.free()
+	await process_frame
