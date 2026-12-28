@@ -101,7 +101,8 @@ static func anzeigename(t: TerrainWelt) -> String:
 func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionary:
 	if weg == "/godot/app/teile" and art == "POST":
 		return { code = 200, inhalt = _lager.hole(inhalt.get_string_from_ascii().split("\n", false)) }
-	var fuer_app := weg == "/godot/app/karte" and art == "GET"
+	var mit_modellen := weg == "/godot/app/karte/modelle" # Auch die der Objekte, die in der Szene stehen.
+	var fuer_app := (mit_modellen or weg == "/godot/app/karte") and art == "GET"
 	if not fuer_app and (weg != "/godot/karte" or not art in ["GET", "POST"]):
 		return { code = 404, inhalt = PackedByteArray() }
 	var alle := gruppe()
@@ -111,7 +112,12 @@ func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionar
 		var welten: Array[Dictionary] = []
 		for e in alle:
 			welten.append({ terrain = e.terrain, name = anzeigename(e.terrain), karte = kennung(e.terrain), ort = e.ort })
-		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null, Szene.sammle(geteilt(), alle.map(func(e: Dictionary) -> TerrainWelt: return e.terrain)))
+		var objekte := Szene.sammle(geteilt(), alle.map(func(e: Dictionary) -> TerrainWelt: return e.terrain))
+		for o: Dictionary in objekte:
+			if mit_modellen:
+				o.modell = _lager.lege_knoten(o.knoten)
+			o.erase("knoten")
+		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null, objekte)
 		_melde("%s: %s an das Tablet geschickt." % [_uhr(), "Karte" if alle.size() == 1 else "%d Karten" % alle.size()])
 		return { code = 200, inhalt = paket }
 	return _nimm(alle, inhalt)
@@ -153,7 +159,7 @@ func _nimm(alle: Array[Dictionary], inhalt: PackedByteArray) -> Dictionary:
 		return _fehler("Die Szene mit „%s“ ist in Godot nicht im Vordergrund. Wechsle dort zu ihr und sende noch einmal." % anzeigename(geteilt()))
 	var verschoben := _lies_objekte(a.objekte)
 	if verschoben.anders:
-		gruende.append("%s wurde in Godot verschoben, seit das Tablet die Szene geladen hat. Soll der Platz vom Tablet gelten?" % ", ".join(verschoben.anders.map(func(o: Dictionary) -> String: return "„%s“" % o.knoten.name)))
+		gruende.append("%s wurde in Godot bewegt, seit das Tablet die Szene geladen hat. Soll die Lage vom Tablet gelten?" % ", ".join(verschoben.anders.map(func(o: Dictionary) -> String: return "„%s“" % o.knoten.name)))
 	var fehlt: String = " Nicht mehr gefunden: %s." % ", ".join(verschoben.fehlt) if verschoben.fehlt else ""
 	if sofort or verschoben.gleich:
 		_wende_an(sofort, verschoben.gleich)
@@ -169,7 +175,7 @@ func _nimm(alle: Array[Dictionary], inhalt: PackedByteArray) -> Dictionary:
 	return _gut("%sIn Godot wartet eine Rückfrage. Bestätige sie dort, damit deine Fassung übernommen wird.%s" % ["Ein Teil ist schon in Godot. " if sofort or verschoben.gleich else "", fehlt], staende)
 
 
-## Sortiert verschobene Objekte: "gleich" steht noch, wo das Tablet es gesehen hat, "anders" nicht mehr.
+## Sortiert bewegte Objekte: "gleich" steht noch, wo das Tablet es gesehen hat, "anders" nicht mehr.
 func _lies_objekte(objekte: Array) -> Dictionary:
 	var aus := { gleich = [] as Array[Dictionary], anders = [] as Array[Dictionary], fehlt = PackedStringArray() }
 	var t := geteilt()
@@ -178,9 +184,9 @@ func _lies_objekte(objekte: Array) -> Dictionary:
 		if n == null:
 			aus.fehlt.append(String(o.id).get_file())
 			continue
-		var hier := Szene.ort_von(t, n)
-		if hier.distance_to(o.ort) > 0.001:
-			(aus.gleich if hier.distance_to(o.vorher) < 0.01 else aus.anders).append({ knoten = n, vorher = n.transform, nachher = Szene.lage_an(t, n, o.ort) })
+		var hier := Szene.lage_von(t, n)
+		if not Szene.gleich(hier, o.lage):
+			(aus.gleich if Szene.gleich(hier, o.vorher) else aus.anders).append({ knoten = n, vorher = n.transform, nachher = Szene.eigene_lage(t, n, o.lage) })
 	return aus
 
 

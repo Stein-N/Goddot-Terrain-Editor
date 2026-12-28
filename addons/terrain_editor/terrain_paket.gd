@@ -12,7 +12,7 @@ const Vorschau := preload("terrain_vorschau.gd")
 const Import := preload("terrain_import.gd")
 const Lager := preload("terrain_lager.gd")
 const Szene := preload("terrain_szene.gd")
-const PROTOKOLL := 5 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
+const PROTOKOLL := 6 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
 const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
 const MAX_ENTPACKT := 256 * 1024 * 1024
@@ -333,7 +333,12 @@ static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 		aus[LISTEN[i]] = listen[i].values().filter(func(typ: Resource) -> bool: return typ != null)
 	aus.verzeichnis = listen
 	aus.ausgeblendet = p.get("ausgeblendet", PackedStringArray())
-	aus.objekte = p.get("objekte", []) # Aeltere Addons schicken keine.
+	aus.objekte = p.get("objekte", [])
+	for o: Variant in aus.objekte: # Mit ihren Modellen nur, wenn die App danach gefragt hat.
+		if o is Dictionary and o.get("modell") is String and o.modell:
+			var gebaut: Array[PackedScene] = modelle.call([o.modell])
+			if gebaut:
+				o.szene = gebaut[0]
 	return aus
 
 
@@ -423,7 +428,7 @@ static func _baue_aussehen(p: Dictionary, welches: int, teil: Callable) -> Terra
 #region Web -> Godot
 
 ## Die geaenderten Karten fuer den Rueckweg, je { daten, karte, stand, ersetzt }. "ersetzt" heisst, dass im Web eine ganz andere
-## Karte geoeffnet wurde. "objekte" sind die verschobenen, je { id, vorher, ort }.
+## Karte geoeffnet wurde. "objekte" sind die bewegten, je { id, vorher, lage }.
 static func packe_antwort(karten: Array[Dictionary], objekte := []) -> PackedByteArray:
 	return _schreibe({ protokoll = PROTOKOLL, objekte = objekte, karten = karten.map(func(k: Dictionary) -> Dictionary:
 		return { karte = k.karte, stand = k.stand, ersetzt = k.ersetzt, inhalt = _lies_karte(k.daten) }) })
@@ -440,7 +445,7 @@ static func lies_antwort(bytes: PackedByteArray, typen: Array[Dictionary]) -> Di
 	if not p.get("karten") is Array or not objekte is Array or (p.karten.is_empty() and objekte.is_empty()) or p.karten.size() > HOECHSTENS or objekte.size() > Szene.HOECHSTENS:
 		return kaputt
 	for o: Variant in objekte:
-		if not (o is Dictionary and o.get("id") is String and o.get("vorher") is Vector3 and o.get("ort") is Vector3 and o.vorher.is_finite() and o.ort.is_finite()):
+		if not (o is Dictionary and o.get("id") is String and o.get("vorher") is Transform3D and o.get("lage") is Transform3D and o.vorher.is_finite() and o.lage.is_finite() and absf(o.lage.basis.determinant()) > 0.000001):
 			return kaputt
 	var karten: Array[Dictionary] = []
 	for e: Variant in p.karten:

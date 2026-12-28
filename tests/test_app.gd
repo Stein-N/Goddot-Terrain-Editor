@@ -266,6 +266,8 @@ func _pruefe_ablauf() -> void:
 	koerper.mesh = BoxMesh.new()
 	koerper.mesh.size = Vector3(1, 2, 1)
 	koerper.position.y = 1.0
+	koerper.material_override = StandardMaterial3D.new()
+	koerper.material_override.albedo_color = Color.CORNFLOWER_BLUE
 	figur.add_child(koerper)
 	figur.rotation.y = 0.5
 	figur.position = Vector3(5, 0, 4)
@@ -289,6 +291,7 @@ func _pruefe_ablauf() -> void:
 	_pruefe(b.hat("terrainApp.fehler(\"Das ist kein Code") and app.editor == null, "Ein fremder QR-Code wird abgelehnt")
 	b.zeilen.append("a|verbinde|http://127.0.0.1:%d/#k=ffffffffffffffffff" % tablet.server.port)
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainApp.fehler(\"Dieser Code gilt nicht mehr")), "Ein alter Code auch")
+	b.zeilen.append("a|modelle|0") # Vielleicht hat sie sich den Schalter von vorhin gemerkt.
 	b.zeilen.append("a|verbinde|" + tablet.adresse("127.0.0.1"))
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.bereit(")), "Mit dem richtigen startet der Editor")
 	var anzeigen := Array(b.js).filter(func(z: String) -> bool: return z.begins_with("terrainWeb.fortschritt("))
@@ -344,38 +347,120 @@ func _pruefe_objekte(b: Bruecke, e: Node, t: TerrainWelt, figur: Node3D, tablet:
 	print("Objekte aus der Szene")
 	var o: Node3D = e._objekte
 	_pruefe(o.liste.size() == 1 and o.liste[0].name == "Hilbert" and o.liste[0].id == "Figuren/Hilbert", "Nur die Figur ist da, ohne Licht, Kamera und Leeres")
-	_pruefe(o.liste[0].box.size.is_equal_approx(Vector3(1, 2, 1)) and o.liste[0].knoten.global_position.is_equal_approx(Vector3(6, 1, 4)), "Ihre Box ist so gross und steht dort wie sie")
+	_pruefe(o.liste[0].box.size.is_equal_approx(Vector3(1, 2, 1)) and o.liste[0].knoten.global_position.is_equal_approx(Vector3(6, 0, 4)) and not o.liste[0].modell, "Ihre graue Box ist so gross und steht dort wie sie")
 	var bild := func(p: Vector3) -> Vector2: return e._kamera.unproject_position(p) / e.get_viewport().get_visible_rect().size
 	var von: Vector2 = bild.call(Vector3(6, 1, 4))
 	var nach: Vector2 = von + bild.call(Vector3(12, 0, -6)) - bild.call(Vector3(6, 0, 4))
 	var drehung := figur.global_basis
 	b.zeilen.append_array(["e|werkzeug|verschieben", "z|ab|7|pen|%.5f|%.5f|0.8|0|0|0" % [von.x, von.y], "z|zieht|7|pen|%.5f|%.5f|0.8|-1|0|0" % [nach.x, nach.y], "z|auf|7|pen|%.5f|%.5f|0|0|0|0" % [nach.x, nach.y]])
-	_pruefe(await _warte(func() -> bool: return not o.verschobene().is_empty()) and e._ungesendet and b.hat("terrainWeb.objekte("), "Mit dem Stift laesst sie sich verschieben")
+	_pruefe(await _warte(func() -> bool: return not o.bewegte().is_empty()) and e._ungesendet and b.hat("terrainWeb.objekte("), "Mit dem Stift laesst sie sich verschieben")
 	var ziel: Vector3 = o.liste[0].lage.origin
-	_pruefe(o.liste[0].knoten.get_child(0).visible and o.liste[0].knoten.get_child(0).text == "Hilbert", "Beim Verschieben steht ihr Name darueber")
+	_pruefe(o.liste[0].schild.visible and o.liste[0].schild.text == "Hilbert", "Beim Verschieben steht ihr Name darueber")
 	_pruefe(Vector2(ziel.x - 12, ziel.z + 6).length() < 1.5 and absf(ziel.y - e._hoehe_bei(Vector2(ziel.x, ziel.z))) < 0.01, "Sie landet unter dem Stift und auf dem Boden (%s)" % ziel)
 	e._befiehl("zurueck", "")
-	_pruefe(o.verschobene().is_empty(), "Rueckgaengig stellt sie zurueck")
+	_pruefe(o.bewegte().is_empty(), "Rueckgaengig stellt sie zurueck")
 	e._befiehl("vor", "")
 	e._befiehl("objekt", "0")
 	_pruefe(e._ziel.distance_to(ziel) < 2.0 and e._abstand < 30.0, "Aus der Liste gewaehlt, faehrt die Kamera hin")
 	b.js.clear()
 	b.zeilen.append("b|senden|")
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and figur.global_position.distance_to(ziel) < 0.01 and figur.global_basis.is_equal_approx(drehung), "In Godot steht sie jetzt auch dort, gedreht wie vorher")
-	_pruefe(await _warte(func() -> bool: return o.verschobene().is_empty() and not e._ungesendet), "Danach ist nichts mehr offen")
+	_pruefe(await _warte(func() -> bool: return o.bewegte().is_empty() and not e._ungesendet), "Danach ist nichts mehr offen")
 	# Inzwischen hat sie jemand in Godot bewegt: Erst fragen.
 	var fragen := []
 	tablet.frage = func(text: String, ja: Callable) -> void: fragen.append([text, ja])
 	figur.position.x += 3.0
 	var hier := figur.global_position
-	o.stelle(0, ziel + Vector3(1, 0, 0))
+	o.stelle(0, Transform3D(o.liste[0].lage.basis, ziel + Vector3(1, 0, 0)))
 	b.js.clear()
 	b.zeilen.append("b|senden|")
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and fragen.size() == 1 and fragen[0][0].contains("Hilbert") and figur.global_position == hier, "Steht sie in Godot woanders, fragt es nach")
 	fragen[0][1].call(true)
 	_pruefe(figur.global_position.distance_to(ziel + Vector3(1, 0, 0)) < 0.01, "Nach dem Ja gilt der Platz vom Tablet")
+	await _pruefe_griffe(b, e, figur, tablet)
 	var Szene := load("res://addons/terrain_editor/terrain_szene.gd")
 	_pruefe(Szene.finde(t, "../" + String(t.name)) == null and Szene.finde(t, "/root") == null and Szene.finde(t, String(t.name)) == null, "Anderes als Objekte der Szene laesst sich nicht verschieben")
+
+
+## Zieht mit dem Stift von einer Stelle im Bild zur anderen.
+func _zieh(b: Bruecke, e: Node, von: Vector2, nach: Vector2) -> void:
+	var breit: Vector2 = e.get_viewport().get_visible_rect().size
+	b.zeilen.append("z|ab|7|pen|%.6f|%.6f|0.8|0|0|0" % [von.x / breit.x, von.y / breit.y])
+	for i in range(1, 9):
+		var p := von.lerp(nach, i / 8.0) / breit
+		b.zeilen.append("z|zieht|7|pen|%.6f|%.6f|0.8|-1|0|0" % [p.x, p.y])
+		await process_frame # Nur der letzte Punkt je Bild zaehlt.
+	b.zeilen.append("z|auf|7|pen|%.6f|%.6f|0|0|0|0" % [nach.x / breit.x, nach.y / breit.y])
+	for i in 3:
+		await process_frame
+
+
+## Achsen und Ringe: genau in eine Richtung, um genau eine Achse, und in Godot kommt beides an.
+func _pruefe_griffe(b: Bruecke, e: Node, figur: Node3D, tablet: Node) -> void:
+	print("Achsen und Ringe")
+	var o: Node3D = e._objekte
+	var Achsen := load("res://addons/terrain_editor/terrain_achsen.gd")
+	b.zeilen.append("a|hole|")
+	b.js.clear()
+	await _warte(func() -> bool: return b.hat("terrainWeb.bereit("))
+	b.zeilen.append_array(["e|werkzeug|verschieben", "e|objekt_dreht|0", "e|rasten|0", "b|objekt|0"])
+	await process_frame
+	await process_frame
+	var gerade := PackedStringArray()
+	for achse in 3:
+		var vor: Transform3D = o.liste[0].lage
+		var mitte: Vector2 = e._kamera.unproject_position(vor.origin)
+		var spitze: Vector2 = Achsen.spitzen(e._kamera, Transform3D.IDENTITY, vor.origin, true, o.skala)[achse]
+		await _zieh(b, e, mitte.lerp(spitze, 0.7), mitte.lerp(spitze, 1.5))
+		var weg: Vector3 = o.liste[0].lage.origin - vor.origin
+		var quer: Vector3 = weg - Achsen.RICHTUNGEN[achse] * weg[achse]
+		if weg[achse] > 0.2 and quer.length() < 0.001 and o.liste[0].lage.basis.is_equal_approx(vor.basis):
+			gerade.append("%s %.2f" % [Achsen.NAMEN[achse], weg[achse]])
+	_pruefe(gerade.size() == 3, "Jede Achse verschiebt nur in ihre Richtung (%s)" % ", ".join(gerade))
+	b.zeilen.append_array(["e|objekt_dreht|1", "e|rasten|1"])
+	await process_frame
+	var gedreht := PackedStringArray()
+	for achse in 3:
+		var vor: Transform3D = o.liste[0].lage
+		var ring: PackedVector2Array = Achsen.ringe(e._kamera, Transform3D.IDENTITY, vor.origin, o.skala)[achse]
+		if ring.is_empty():
+			continue
+		# Eine Stelle, an der sich keine zwei Ringe kreuzen.
+		var andere: Array[PackedVector2Array] = Achsen.ringe(e._kamera, Transform3D.IDENTITY, vor.origin, o.skala)
+		andere[achse] = PackedVector2Array()
+		var ab := range(40).filter(func(k: int) -> bool: return Achsen.ring_treffer(andere, ring[k], o.skala * 1.6) < 0)
+		if ab.is_empty():
+			print("    Ring %s liegt ganz unter den anderen" % Achsen.NAMEN[achse])
+			continue
+		await _zieh(b, e, ring[ab[0]], ring[ab[0] + 6])
+		var soll: Basis = Basis(Achsen.RICHTUNGEN[achse], deg_to_rad(45.0)) * vor.basis
+		if o.liste[0].lage.basis.is_equal_approx(soll) and o.liste[0].lage.origin.is_equal_approx(vor.origin):
+			gedreht.append(Achsen.NAMEN[achse])
+	_pruefe(gedreht.size() == 3, "Jeder Ring dreht um seine Achse, eingerastet auf 45 Grad (%s)" % ", ".join(gedreht))
+	var lage: Transform3D = o.liste[0].lage
+	e._befiehl("zurueck", "")
+	_pruefe(not o.liste[0].lage.basis.is_equal_approx(lage.basis), "Auch eine Drehung laesst sich zuruecknehmen")
+	e._befiehl("vor", "")
+	b.js.clear()
+	b.zeilen.append("b|senden|")
+	await _warte(func() -> bool: return b.hat("terrainWeb.gesendet("))
+	_pruefe(figur.global_transform.is_equal_approx(lage), "Godot bekommt Ort, Hoehe und Drehung")
+	_pruefe(await _warte(func() -> bool: return o.bewegte().is_empty()), "Danach ist auch das verbucht")
+	b.zeilen.append("b|objekt_boden|")
+	await _warte(func() -> bool: return not o.bewegte().is_empty(), 2.0)
+	var tief: float = (o.liste[0].lage * (o.liste[0].box as AABB)).position.y
+	_pruefe(absf(tief - e._hoehe_bei(Vector2(lage.origin.x, lage.origin.z))) < 0.01, "Auf den Boden gestellt, beruehrt der tiefste Punkt den Boden (%.3f)" % tief)
+	b.zeilen.append("b|objekt_zurueck|")
+	await _warte(func() -> bool: return o.bewegte().is_empty(), 2.0)
+	_pruefe(o.liste[0].lage.is_equal_approx(lage), "Und zurueck steht sie wieder wie in Godot")
+	# Mit eingeschaltetem Schalter kommt das Modell mit.
+	b.zeilen.append_array(["a|modelle|1", "a|hole|"])
+	b.js.clear()
+	await _warte(func() -> bool: return b.hat("terrainWeb.bereit("))
+	var m: Array[Mesh] = o.meshes()
+	_pruefe(o.liste[0].modell and m.size() == 1 and m[0].get_aabb().size.is_equal_approx(Vector3(1, 2, 1)) and o.liste[0].knoten.global_transform.is_equal_approx(figur.global_transform), "Mit \"Alle Modelle laden\" steht dort das echte Modell")
+	_pruefe(m.size() == 1 and (m[0].surface_get_material(0) as StandardMaterial3D).albedo_color == Color.CORNFLOWER_BLUE, "Mit seinem Material aus der Szene")
+	b.zeilen.append("a|modelle|0")
 
 
 func teil_hoehe(szene: PackedScene) -> float:

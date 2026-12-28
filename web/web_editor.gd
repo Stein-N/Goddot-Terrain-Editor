@@ -70,7 +70,7 @@ var _e := {
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
 	farbe = "#b89e4d", seite = 0, uebergang = 10.0, grenzen = false,
-	finger = false, druck = true, objekte = true, linien = 0.0, rasten = false,
+	finger = false, druck = true, objekte = true, objekt_dreht = false, linien = 0.0, rasten = false,
 	gras_modell = -1, modell_dichte = 5.0, modell_hoehe = 0.5, modell_breite = 100.0,
 	gras_halme = TerrainDaten.GRAS_HALME, gras_bueschel = TerrainDaten.GRAS_BUESCHEL, gras_hoehe = TerrainDaten.GRAS_HOEHE, gras_breite = TerrainDaten.GRAS_BREITE,
 	baum_groesse = 100.0, baum_drehung = 0.0, baum_wuerfelt = true,
@@ -164,10 +164,13 @@ func _ready() -> void:
 	_ebene = CanvasLayer.new()
 	add_child(_ebene)
 	_objekte.hoehe_bei = _hoehe_bei
+	_objekte.kamera = _kamera
 	add_child(_objekte)
+	_ebene.add_child(_objekte.griffe)
 	if _web:
 		var dichte := float(JavaScriptBridge.eval("window.devicePixelRatio || 1", true)) if OS.has_feature("web") else DisplayServer.screen_get_scale()
 		_skala = dichte
+		_objekte.skala = dichte
 		# Hochaufgeloeste Tablets muessten sonst bis zu viermal so viele Bildpunkte rechnen.
 		get_viewport().scaling_3d_scale = clampf(1.4 / dichte, 0.5, 1.0)
 		_schaerfe_min = minf(0.8 / dichte, 1.0)
@@ -181,7 +184,7 @@ func _ready() -> void:
 	else:
 		_stelle_kamera()
 	if _web:
-		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt if _terrain.alles_bereit else Callable())
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt if _terrain.alles_bereit else Callable(), _objekte.meshes())
 		_laedt = false
 		_web.bereit(_katalog.als_json(), _w.name)
 		if _godot:
@@ -295,8 +298,7 @@ func _stelle_ein(was: String, wert: String) -> void:
 			w.linien.verbindet = false
 			w.bild.zeige_vorschau(null, {}, {})
 		_waehle_hang(-1)
-		_objekte.waehle(-1)
-		_objekte.zeige_schilder(_werkzeug == W.AUSWAHL)
+		_objekte.an = _werkzeug == W.AUSWAHL
 		_melde_objekte()
 		if _werkzeug == W.HANGTEXTUR:
 			_lies_haenge()
@@ -311,12 +313,16 @@ func _stelle_ein(was: String, wert: String) -> void:
 	match was:
 		"objekte":
 			_objekte.visible = _e.objekte
+			_objekte.griffe.queue_redraw()
+		"objekt_dreht":
+			_objekte.dreht = _e.objekt_dreht
 		"linien":
 			for w in _welten:
 				w.terrain.zeige_hoehenlinien(_e.linien)
 		"rasten":
 			for w in _welten:
 				w.linien.rasten = _e.rasten
+			_objekte.rasten = _e.rasten
 		"fertig": _melde_tiefe() # Die Bedienleiste hat alles geschickt, was zusammengehoert.
 	_zeige_pinsel()
 
@@ -349,7 +355,7 @@ func _befiehl(was: String, wert: String) -> void:
 		"senden":
 			for w in _welten:
 				w.gesendet_bei = w.striche
-			_gesendete_objekte = _objekte.verschobene()
+			_gesendete_objekte = _objekte.bewegte()
 			_web.an_godot(Marshalls.raw_to_base64(_antwort()))
 		"gesendet":
 			_ist_gesendet(wert)
@@ -366,11 +372,10 @@ func _befiehl(was: String, wert: String) -> void:
 			_melde_objekte()
 		"objekt_zurueck": # Dorthin, wo es in Godot steht.
 			if _objekte.nr >= 0:
-				var o := _objekte.liste[_objekte.nr]
-				_merke_schritt({ teile = [], objekt = { id = o.id, vorher = o.lage.origin, nachher = o.vorher } })
-				_objekte.stelle(_objekte.nr, o.vorher)
-				_geaendert([])
-				_melde_objekte()
+				_setze_objekt(_objekte.liste[_objekte.nr].vorher)
+		"objekt_boden":
+			if _objekte.nr >= 0:
+				_setze_objekt(_objekte.auf_dem_boden())
 		"alte_fassung":
 			_nimm_alte_fassung()
 		"kamera":
@@ -478,14 +483,12 @@ func _setze_an(nr: int, art: String, ort: Vector2, druck: float, taste: int, ums
 ## Faengt an, was das gewaehlte Werkzeug tut. Liefert false, wenn der Zeiger dort die Kamera bewegen soll.
 func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bool, strg: bool) -> bool:
 	if _werkzeug == W.AUSWAHL:
-		var s := _strahl(bild)
-		_objekte.waehle(_objekte.bei(s[0], s[1]))
+		var da := _objekte.greife(_punkt(bild))
 		_melde_objekte()
-		if _objekte.nr < 0:
+		if not da:
 			return false
 		_maler = nr
 		_tut = Tut.ZIEHT_OBJEKT
-		_objekte.greife(s[0], s[1])
 		return true
 	if _werkzeug == W.LINIE:
 		if not _greife_linie(_punkt(bild)):
@@ -554,8 +557,7 @@ func _ziehe(bild: Vector2) -> void:
 		Tut.ZIEHT_PUNKT:
 			_linien.ziehe(_punkt(bild))
 		Tut.ZIEHT_OBJEKT:
-			var s := _strahl(bild)
-			_objekte.ziehe(s[0], s[1], _feld().grow(Objekte.RAND))
+			_objekte.ziehe(_punkt(bild), _feld().grow(Objekte.RAND))
 		Tut.KLEBT:
 			_finde_ort(bild)
 			_klebe()
@@ -1317,6 +1319,7 @@ func _stelle_kamera() -> void:
 	_kamera.look_at_from_position(ort, _ziel, Vector3.UP if _neigung < 1.5 else -Vector3(sin(_gier), 0.0, cos(_gier)))
 	for w in _welten:
 		w.linien.queue_redraw()
+	_objekte.griffe.queue_redraw()
 
 #endregion
 
@@ -1701,8 +1704,8 @@ func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]
 		return karten
 	for o: Dictionary in a.objekte: # Hat es in Godot niemand bewegt, bleibt es auch hier, wo es war.
 		var i := _objekte.finde(o.id)
-		if i >= 0 and _objekte.liste[i].vorher.distance_to(o.vorher) < 0.01:
-			_objekte.stelle(i, o.ort)
+		if i >= 0 and Objekte.Szene.gleich(_objekte.liste[i].vorher, o.vorher):
+			_objekte.stelle(i, o.lage)
 	for k: Dictionary in a.karten:
 		for neu in karten:
 			if neu.karte != k.karte:
@@ -1726,7 +1729,7 @@ func _nimm_geholte(karten: Array[Dictionary]) -> void:
 	_stelle_auf(karten)
 	_zeige_alles()
 	if _terrain.alles_bereit:
-		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt)
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt, _objekte.meshes())
 		_laedt = false
 	_web.bereit(_katalog.als_json(), _w.name)
 	_melde_zustand()
@@ -1752,7 +1755,7 @@ func _antwort() -> PackedByteArray:
 	for w in _welten:
 		if w.ungesendet:
 			karten.append({ daten = w.terrain.daten, karte = w.karte, stand = w.stand, ersetzt = w.ersetzt })
-	return Paket.packe_antwort(karten, _objekte.verschobene())
+	return Paket.packe_antwort(karten, _objekte.bewegte())
 
 
 ## "antwort" nennt zu jeder angekommenen Karte ihren neuen Stand in Godot.
@@ -1773,7 +1776,7 @@ func _ist_gesendet(antwort: String) -> void:
 
 
 func _hat_ungesendetes() -> bool:
-	return _welten.any(func(w: Welt) -> bool: return w.ungesendet) or not _objekte.verschobene().is_empty()
+	return _welten.any(func(w: Welt) -> bool: return w.ungesendet) or not _objekte.bewegte().is_empty()
 
 
 func _melde_ungesendet() -> void:
@@ -1807,11 +1810,22 @@ func _melde_zustand() -> void:
 		_web.zustand(not _zurueck.is_empty(), not _vor.is_empty(), _terrain.daten.groesse)
 
 
+## Bringt das gewaehlte Objekt auf einmal in diese Lage.
+func _setze_objekt(lage: Transform3D) -> void:
+	var schritt := _objekte.schritt_nach(lage, _objekte.liste[_objekte.nr].lage)
+	if schritt.is_empty():
+		return
+	_objekte.stelle(_objekte.nr, lage)
+	_merke_schritt({ teile = [], objekt = schritt })
+	_geaendert([])
+	_melde_objekte()
+
+
 ## Zahl und Auswahl der Objekte aus Godot fuer die Bedienleiste.
 func _melde_objekte() -> void:
 	if _web and _werkzeug == W.AUSWAHL:
 		_web.objekte(JSON.stringify({ namen = _objekte.liste.map(func(o: Dictionary) -> String: return o.name), nr = _objekte.nr, name = _objekte.liste[_objekte.nr].name if _objekte.nr >= 0 else "",
-				bewegt = _objekte.nr >= 0 and _objekte.verschobene().any(func(o: Dictionary) -> bool: return o.id == _objekte.liste[_objekte.nr].id) }))
+				bewegt = _objekte.nr >= 0 and _objekte.bewegte().any(func(o: Dictionary) -> bool: return o.id == _objekte.liste[_objekte.nr].id) }))
 
 
 func _melde_stand() -> void:
@@ -1828,6 +1842,8 @@ func _melde_stand() -> void:
 	if _maler >= 0 and _tut == Tut.ZIEHT_FLAECHE:
 		var ab := (_ort - _ansatz).abs()
 		text += (" · Fläche %.1f × %.1f m" % [ab.x, ab.y]).replace(".", ",")
+	if _werkzeug == W.AUSWAHL and _objekte.nr >= 0:
+		text = _objekte.beschreibung()
 	_web.stand(Engine.get_frames_per_second(), text)
 
 

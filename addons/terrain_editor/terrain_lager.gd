@@ -36,15 +36,33 @@ static func summe(bytes: PackedByteArray) -> String:
 
 ## Verpackt eine Ressource nur einmal, solange sich ihre Datei nicht aendert.
 func einmal(r: Resource, art: String, packe: Callable) -> Variant:
-	if r == null:
-		return packe.call()
-	var schluessel := "%d|%s" % [r.get_instance_id(), art]
-	var fassung := FileAccess.get_modified_time(r.resource_path) if r.resource_path and not r.resource_path.contains("::") and FileAccess.file_exists(r.resource_path) else -1
-	if fassung < 0: # Ohne eigene Datei faellt eine Aenderung sonst nicht auf.
-		return packe.call()
+	return einmal_aus([r], art, packe)
+
+
+## Dasselbe fuer etwas, das aus mehreren Ressourcen entsteht.
+func einmal_aus(liste: Array, art: String, packe: Callable) -> Variant:
+	var schluessel := art
+	var fassung := []
+	for r: Resource in liste:
+		var wann := _fassung(r)
+		if wann < 0: # Ohne eigene Datei faellt eine Aenderung sonst nicht auf.
+			return packe.call()
+		schluessel += "|%d" % r.get_instance_id()
+		fassung.append(wann)
 	if not _gemerkt.has(schluessel) or _gemerkt[schluessel][0] != fassung:
 		_gemerkt[schluessel] = [fassung, packe.call()]
 	return _gemerkt[schluessel][1]
+
+
+## Wann sich die Datei einer Ressource zuletzt geaendert hat, -1 ohne. Was in einer importierten Datei steckt, etwa in einer
+## .glb, aendert sich nur mit ihr. In einer Szene dagegen laesst es sich auch ungespeichert bearbeiten.
+static func _fassung(r: Resource) -> int:
+	if r == null or r.resource_path.is_empty():
+		return -1
+	var datei := r.resource_path.get_slice("::", 0)
+	if r.resource_path.contains("::") and not FileAccess.file_exists(datei + ".import"):
+		return -1
+	return FileAccess.get_modified_time(datei) if FileAccess.file_exists(datei) else -1
 
 
 ## So viele der gewuenschten Teile, wie in eine Antwort passen, mindestens eines.
@@ -75,15 +93,67 @@ func lege_modell(szene: PackedScene) -> String:
 		var teile := []
 		for i in vorlage.meshes.size():
 			var mesh := vorlage.meshes[i]
-			var flaechen := []
-			for k in mesh.get_surface_count():
-				# PrimitiveMesh kennt surface_get_primitive_type() nicht, es besteht immer aus Dreiecken.
-				var art: int = mesh.surface_get_primitive_type(k) if mesh is ArrayMesh else Mesh.PRIMITIVE_TRIANGLES
-				flaechen.append({ art = art, felder = _nur_sichtbares(mesh.surface_get_arrays(k)), lods = Vorlage.lod_stufen(mesh, k), material = _packe_material(mesh.surface_get_material(k)) })
-			teile.append({ lage = vorlage.mesh_lagen[i], flaechen = flaechen })
+			var materialien := range(mesh.get_surface_count()).map(func(k: int) -> Material: return mesh.surface_get_material(k))
+			teile.append({ lage = vorlage.mesh_lagen[i], flaechen = _packe_flaechen(mesh, materialien) })
 		var name_ := lege(verpacke(teile))
 		bilder_in[name_] = _bilder
 		return name_)
+
+
+func _packe_flaechen(mesh: Mesh, materialien: Array) -> Array:
+	var aus := []
+	for k in mesh.get_surface_count():
+		# PrimitiveMesh kennt surface_get_primitive_type() nicht, es besteht immer aus Dreiecken.
+		var art: int = mesh.surface_get_primitive_type(k) if mesh is ArrayMesh else Mesh.PRIMITIVE_TRIANGLES
+		aus.append({ art = art, felder = _nur_sichtbares(mesh.surface_get_arrays(k)), lods = Vorlage.lod_stufen(mesh, k), material = _packe_material(materialien[k]) })
+	return aus
+
+
+## Legt ein Objekt aus der Szene so ab, wie es gerade dasteht, mit allen Aenderungen daran. Leer, wenn es keine Meshes hat.
+func lege_knoten(n: Node3D) -> String:
+	var teile := []
+	var bilder: Array[String] = []
+	_sammle_knoten(n, Transform3D.IDENTITY, teile, bilder)
+	if teile.is_empty():
+		return ""
+	var name_ := lege(verpacke(teile))
+	bilder_in[name_] = bilder
+	return name_
+
+
+func _sammle_knoten(n: Node, lage: Transform3D, teile: Array, bilder: Array[String]) -> void:
+	if n is Node3D and not n.visible:
+		return
+	var mesh: Mesh = null
+	var platz := lage
+	var materialien := []
+	var gebeugt := false
+	if n is MeshInstance3D and n.mesh:
+		mesh = n.mesh
+		materialien = range(mesh.get_surface_count()).map(func(k: int) -> Material: return n.get_active_material(k))
+		if n.skin and n.get_skin_reference() and DisplayServer.get_name() != "headless": # Figuren in der Haltung, in der sie dastehen.
+			var haltung: ArrayMesh = n.bake_mesh_from_current_skeleton_pose()
+			if haltung and haltung.get_surface_count() == mesh.get_surface_count():
+				mesh = haltung
+				gebeugt = true
+	elif n is CSGShape3D and n.is_root_shape() and n.get_meshes().size() == 2:
+		platz = lage * (n.get_meshes()[0] as Transform3D)
+		mesh = n.get_meshes()[1]
+		materialien = range(mesh.get_surface_count()).map(func(k: int) -> Material: return mesh.surface_get_material(k))
+	if mesh and mesh.get_surface_count():
+		var packe := func() -> Array:
+			_bilder = []
+			return [_packe_flaechen(Vorlage.mit_lods(mesh), materialien), _bilder]
+		var fertig: Array = packe.call() if gebeugt else einmal_aus([mesh] + materialien.filter(func(m: Material) -> bool: return m != null), "flaechen", packe)
+		teile.append({ lage = platz, flaechen = fertig[0] })
+		bilder.append_array(fertig[1])
+	if n is CSGShape3D: # Was darunter haengt, steckt schon darin.
+		return
+	for kind in n.get_children():
+		if kind is Node3D and not kind.top_level:
+			_sammle_knoten(kind, lage * kind.transform, teile, bilder)
+		elif not kind is Node3D:
+			_sammle_knoten(kind, lage, teile, bilder)
 
 
 ## Knochen bewegen hier nichts.

@@ -2,6 +2,13 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 2.0.0
+
+- App: *Alle Modelle laden* auf dem Startbildschirm holt auch die Modelle von allem, was du selbst in die Szene gestellt hast. Häuser und Figuren sehen dann aus wie in Godot. Ausgeschaltet stehen dort wie bisher graue Boxen
+- Tablet: Objekte aus der Szene lassen sich auf allen drei Achsen verschieben und um alle drei drehen, mit farbigen Pfeilen und Ringen wie in Godot, auf Wunsch eingerastet. *Auf den Boden stellen* setzt sie wieder ab
+- Tablet: Das Werkzeug heißt jetzt *Bewegen* und zeigt Ort und Drehung in der Statuszeile
+- App und Addon müssen beide Version 2.0.0 haben
+
 ## 1.9.0
 
 - **App für iPad und iPhone:** dieselbe Bedienung wie im Browser, gezeichnet wird nativ mit Metal. Sie wird unsigniert auf GitHub gebaut, das README beschreibt, wie sie aufs Gerät kommt

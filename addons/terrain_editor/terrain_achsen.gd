@@ -1,5 +1,6 @@
 extends RefCounted
-## Drei Achsen an einem Punkt, wie beim Bewegungswerkzeug von Godot: zeichnen, treffen und daran entlang ziehen.
+## Drei Achsen an einem Punkt, wie beim Bewegungswerkzeug von Godot: zeichnen, treffen und daran entlang ziehen. Dazu drei
+## Ringe, an denen sich etwas um sie drehen laesst.
 ## Kennt weder Plugin noch Karte und laesst sich darum einzeln testen. "lage" ist die Lage der Karte in der Welt,
 ## "ort" der Punkt in ihren Koordinaten.
 
@@ -82,3 +83,81 @@ static func zeichne(flaeche: Control, mitte: Vector2, enden: PackedVector2Array,
 		var platz := enden[i] + hin * 11.0 * skala + Vector2(-gross * 0.32, gross * 0.36)
 		flaeche.draw_string_outline(schrift, platz, NAMEN[i], HORIZONTAL_ALIGNMENT_LEFT, -1, gross, int(4 * skala), Color(0, 0, 0, 0.7))
 		flaeche.draw_string(schrift, platz, NAMEN[i], HORIZONTAL_ALIGNMENT_LEFT, -1, gross, farbe)
+
+
+#region Drehen
+
+const ECKEN := 48 ## So viele Stuecke hat ein Ring.
+const FLACHSTE := 0.12 ## Blickt die Kamera fast in der Ebene des Rings, laesst er sich nicht mehr greifen.
+
+
+## Zwei Richtungen in der Ebene des Rings. Von der ersten zur zweiten dreht er sich nach vorn.
+static func _ebene(achse: int) -> Array[Vector3]:
+	return [RICHTUNGEN[(achse + 1) % 3], RICHTUNGEN[(achse + 2) % 3]]
+
+
+## Je Achse der Ring auf dem Schirm, leer, wenn er gerade nicht greifbar ist.
+static func ringe(kamera: Camera3D, lage: Transform3D, ort: Vector3, skala := 1.0) -> Array[PackedVector2Array]:
+	var aus: Array[PackedVector2Array] = [PackedVector2Array(), PackedVector2Array(), PackedVector2Array()]
+	var welt := lage * ort
+	if kamera.is_position_behind(welt):
+		return aus
+	var je_meter := kamera.unproject_position(welt).distance_to(kamera.unproject_position(welt + kamera.global_basis.x.normalized()))
+	if je_meter < 0.0001:
+		return aus
+	var weit := LAENGE * skala / je_meter
+	var blick := (welt - kamera.global_position).normalized()
+	for i in 3:
+		if absf(blick.dot((lage.basis * RICHTUNGEN[i]).normalized())) < FLACHSTE:
+			continue
+		var e := _ebene(i)
+		for k in ECKEN + 1:
+			var w := TAU * k / ECKEN
+			var p := welt + (lage.basis * (e[0] * cos(w) + e[1] * sin(w))).normalized() * weit
+			if kamera.is_position_behind(p):
+				aus[i].clear()
+				break
+			aus[i].append(kamera.unproject_position(p))
+	return aus
+
+
+## Nummer des Rings unter der Maus oder -1.
+static func ring_treffer(kreise: Array[PackedVector2Array], maus: Vector2, skala := 1.0) -> int:
+	var aus := -1
+	var naechste := 10.0 * skala
+	for i in kreise.size():
+		for k in range(1, kreise[i].size()):
+			var ab := maus.distance_to(Geometry2D.get_closest_point_to_segment(maus, kreise[i][k - 1], kreise[i][k]))
+			if ab < naechste:
+				naechste = ab
+				aus = i
+	return aus
+
+
+## In welchem Winkel um die Achse die Maus auf der Ebene des Rings steht. NAN, wenn die Kamera daran entlangschaut.
+static func winkel(kamera: Camera3D, lage: Transform3D, ort: Vector3, achse: int, maus: Vector2) -> float:
+	var um := lage.affine_inverse()
+	var blick := (um.basis * kamera.project_ray_normal(maus)).normalized()
+	if absf(blick.dot(RICHTUNGEN[achse])) < FLACHSTE * 0.5:
+		return NAN
+	var p: Variant = Plane(RICHTUNGEN[achse], ort).intersects_ray(um * kamera.project_ray_origin(maus), blick)
+	if p == null:
+		return NAN
+	var e := _ebene(achse)
+	return atan2(((p as Vector3) - ort).dot(e[1]), ((p as Vector3) - ort).dot(e[0]))
+
+
+static func zeichne_ringe(flaeche: Control, kreise: Array[PackedVector2Array], aktiv: int, skala := 1.0) -> void:
+	var schrift := flaeche.get_theme_default_font()
+	for i in kreise.size():
+		if kreise[i].size() < 2:
+			continue
+		var farbe := HELL if i == aktiv else FARBEN[i]
+		flaeche.draw_polyline(kreise[i], Color(0, 0, 0, 0.5), 6.5 * skala, true)
+		flaeche.draw_polyline(kreise[i], farbe, 3.5 * skala, true)
+		var gross := int(13 * skala)
+		var platz := kreise[i][ECKEN / 8] + Vector2(6, -6) * skala
+		flaeche.draw_string_outline(schrift, platz, NAMEN[i], HORIZONTAL_ALIGNMENT_LEFT, -1, gross, int(4 * skala), Color(0, 0, 0, 0.7))
+		flaeche.draw_string(schrift, platz, NAMEN[i], HORIZONTAL_ALIGNMENT_LEFT, -1, gross, farbe)
+
+#endregion

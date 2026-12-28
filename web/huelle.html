@@ -86,7 +86,7 @@ input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; bord
 .schalter::after { content: ''; flex: none; width: 42px; height: 26px; border-radius: 13px; background: radial-gradient(circle at 13px 50%, #fff 9.5px, transparent 10.5px) rgba(255, 255, 255, .22); }
 .schalter[aria-pressed="true"]::after { background: radial-gradient(circle at 29px 50%, #fff 9.5px, transparent 10.5px) var(--an); }
 .kacheln { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 4px 0; }
-.kacheln button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 8px; font-size: 13px; line-height: 1.2; text-align: left; white-space: normal; border-color: var(--linie); }
+.kacheln button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 8px; font-size: 13px; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; border-color: var(--linie); }
 .kacheln i { flex: none; width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .3); }
 .kacheln img { flex: none; width: 30px; height: 30px; border-radius: 5px; }
 .kacheln.bilder { grid-template-columns: repeat(5, 1fr); }
@@ -109,7 +109,11 @@ dialog button, dialog a { border: 1px solid var(--linie); }
 #start_zahl { min-height: 1.35em; color: var(--leise); font-variant-numeric: tabular-nums; }
 #verbinden { display: flex; flex-direction: column; gap: 10px; width: min(420px, 100%); }
 #verbinden[hidden] { display: none; }
-#verbinden button { justify-content: center; min-height: 48px; border: 1px solid var(--linie); }
+#verbinden .hinweis { margin: -4px 0 0; text-align: left; }
+#ho_modelle { margin: 0 0 16px; }
+#ho_modelle[hidden] { display: none; }
+#verbinden button.schalter { min-height: 48px; margin-top: 8px; }
+#verbinden button:not(.schalter) { justify-content: center; min-height: 48px; border: 1px solid var(--linie); }
 #verbinden form { display: flex; gap: 8px; margin-top: 10px; }
 #verbinden input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; background: #2b3135; border: 1px solid var(--linie); border-radius: 9px; user-select: text; -webkit-user-select: text; }
 html.app, html.app body { background: transparent; }
@@ -160,7 +164,7 @@ $GODOT_HEAD_INCLUDE
 <dialog id="d_oeffnen"><h2>Karte öffnen</h2><p>Wähle eine Kartendatei mit der Endung .res. Die jetzige Karte wird dabei ersetzt.</p><div class="knoepfe"><button class="haupt" id="oe_los">Datei wählen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_neu"><h2>Neue Karte</h2><p>Die jetzige Karte wird dabei ersetzt. Exportiere sie vorher, wenn du sie behalten willst.</p><div class="knoepfe"><button data-neu="64">64 m</button><button data-neu="128">128 m</button><button data-neu="192">192 m</button><button data-neu="256">256 m</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_nachbar"><h2>Nachbarkarte beginnen</h2><p>Du bekommst eine leere Karte, deren Rand zu dieser passt. Die jetzige Karte wird dabei ersetzt, exportiere sie also vorher.</p><div class="knoepfe"><button class="haupt" id="na_los">Beginnen</button><button data-zu>Abbrechen</button></div></dialog>
-<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst alles so, wie es jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
+<dialog id="d_holen"><h2>Neu aus Godot holen</h2><p>Du bekommst alles so, wie es jetzt in Godot ist. Was du hier geändert und noch nicht gesendet hast, geht dabei verloren.</p><button id="ho_modelle" class="schalter" hidden>Alle Modelle laden</button><div class="knoepfe"><button class="haupt" id="ho_los">Holen</button><button data-zu>Abbrechen</button></div></dialog>
 <dialog id="d_fassung"><h2>Nicht gesendete Änderungen</h2><p>Auf diesem Gerät liegt noch eine Fassung dieser Karte, die nie in Godot angekommen ist. Die Karte dort sieht anders aus. Mit welcher willst du weitermachen?</p><div class="knoepfe"><button class="haupt" data-zu>Die aus Godot</button><button id="fa_alt">Die von diesem Gerät</button></div></dialog>
 <dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
 <dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
@@ -171,6 +175,8 @@ $GODOT_HEAD_INCLUDE
 		<button id="v_wieder" hidden>Wieder verbinden</button>
 		<button id="v_letzte" hidden>Letzte Karte ohne Verbindung öffnen</button>
 		<button id="v_ohne">Ohne Godot zeichnen</button>
+		<button id="v_modelle" class="schalter">Alle Modelle laden</button>
+		<p class="hinweis">Zeigt Häuser, Figuren und anderes aus deiner Szene so, wie es in Godot aussieht. Das erste Laden dauert dann länger. Ausgeschaltet stehen dort graue Boxen.</p>
 		<form id="v_form"><input id="v_adresse" placeholder="http://192.168.…/#k=…" aria-label="Adresse aus Godot" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"><button>Verbinden</button></form>
 	</div>
 </div>
@@ -382,7 +388,7 @@ const G = {
 	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
 	hang: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, strasse_ungenau: 0, auch_boden: false, sandufer: true,
 	foliage: [0], streuen: [], nur_passend: true, aufkleber: 0, streuung: 0,
-	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, objekte: true, linien: 0, rasten: false,
+	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, objekte: true, objekt_dreht: false, linien: 0, rasten: false,
 	gras_modell: -1, modell_dichte: 5, modell_hoehe: 0.5, modell_breite: 100,
 	gras_halme: 7, gras_bueschel: 4, gras_hoehe: 0.75, gras_breite: 11, baum_groesse: 100, baum_drehung: 0, baum_wuerfelt: true,
 	flaeche: false, gleichseitig: false, flaechen_hoehe: 2, flaechen_rand: 3,
@@ -426,7 +432,7 @@ const T = {
 	gras: { n: 'Gras', h: 'Malt Gras vom kurzen Rasen bis zur hohen Wiese. Nochmal darübermalen ändert vorhandenes.', um: 'Entfernen', w: { groesse: 4 }, o: optionenGras },
 	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber und Gras.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
 	linie: { n: 'Linie ändern', h: 'Fluss, Straße, Mauer, Hecke, Steg oder Brücke antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
-	verschieben: { n: 'Verschieben', h: 'Graue Boxen sind Objekte aus deiner Godot-Szene. Zieh eine mit dem Stift an ihren neuen Platz.', w: { groesse: 0 }, o: optionenVerschieben },
+	verschieben: { n: 'Bewegen', h: 'Alles, was in deiner Godot-Szene steht. Am Objekt ziehen schiebt es über den Boden, die farbigen Achsen verschieben genau. Mit den Ringen drehst du es.', w: { groesse: 0 }, o: optionenVerschieben },
 	anschluss: { n: 'Anschließen', h: () => karten.length > 1 ? 'Gleicht die sichtbaren Karten an ihren Grenzen aneinander an: Höhen, Boden und Wasser.' : 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
 };
 const GRUPPEN = [
@@ -696,14 +702,15 @@ function optionenLinie() {
 // Dieselben Einstellungen stehen im Menue „Karten" und beim Werkzeug „Anschließen".
 function optionenVerschieben() {
 	if (!objekte.namen.length) return [text('In dieser Szene steht nichts außer den Karten. Stell in Godot etwas hinein und hole die Karte neu.')];
-	const aus = [schalter('objekte', 'Boxen zeigen')];
+	const aus = [schalter('objekte', 'Objekte zeigen')];
 	const liste = el('div', { className: 'kacheln' });
 	objekte.namen.forEach((name, nr) => liste.append(druckknopf(name, nr === objekte.nr, () => sende('b', 'objekt', nr))));
-	aus.push(text('Tippe eine Box an oder spring aus der Liste hin.'), liste);
+	aus.push(text('Tippe ein Objekt an oder spring aus der Liste hin.'), liste);
 	if (!objekte.name) return aus;
-	const zurueck = knopf('Zurück an den alten Platz', () => sende('b', 'objekt_zurueck', ''), 'breit');
+	const zurueck = knopf('Zurück wie in Godot', () => sende('b', 'objekt_zurueck', ''), 'breit');
 	zurueck.disabled = !objekte.bewegt;
-	return [...aus, titel(objekte.name), zurueck];
+	return [...aus, titel(objekte.name), kacheln('objekt_dreht', [{ nr: false, name: 'Verschieben' }, { nr: true, name: 'Drehen' }]), schalter('rasten', 'Einrasten (50 cm, 15°)'),
+		knopf('Auf den Boden stellen', () => sende('b', 'objekt_boden', ''), 'breit'), zurueck];
 }
 function optionenGrenzen() {
 	return [schalter('grenzen', 'Automatisch angleichen', () => { if (werkzeug === 'anschluss') zeigeOptionen(); zeigeKarten(); }),
@@ -859,6 +866,11 @@ if (APP) {
 		// Laeuft der Editor schon, geht es mit der jetzigen Karte weiter.
 		fehler(text) { if (K) { $('start').hidden = true; terrainWeb.hinweis(text); } else zeige(text); },
 	};
+	// Steht auf dem Startbildschirm und beim Neuholen, beide zeigen denselben Wert.
+	const zeigeModelle = () => ['v_modelle', 'ho_modelle'].forEach((id) => $(id).setAttribute('aria-pressed', !!APP.modelle));
+	for (const id of ['v_modelle', 'ho_modelle']) $(id).addEventListener('click', () => { APP.modelle = !APP.modelle; zeigeModelle(); sende('a', 'modelle', APP.modelle ? 1 : 0); });
+	$('ho_modelle').hidden = false;
+	zeigeModelle();
 	$('v_wieder').hidden = !APP.adresse;
 	$('v_letzte').hidden = !APP.letzte;
 	$('v_adresse').value = APP.adresse;

@@ -60,8 +60,11 @@ static func bereite_modelle_vor(terrain: TerrainWelt, katalog: Katalog, melde: C
 
 
 ## Zeichnet jedes Material aller Modelle einmal, eines je Bild.
-static func _zeichne_modelle(terrain: TerrainWelt, kamera: Camera3D, melde: Callable) -> void:
+## "weitere" sind die Modelle aus der Szene.
+static func _zeichne_modelle(terrain: TerrainWelt, kamera: Camera3D, melde: Callable, weitere: Array[Mesh]) -> void:
 	var meshes := {} # Je Shader und Aufbau der Punkte genuegt eines, der Rest unterscheidet sich nur in Werten.
+	for mesh in weitere: # Jedes ganz, dann liegen auch seine Texturen schon im Grafikspeicher.
+		meshes[mesh] = mesh
 	for vorlage: TerrainWelt.Vorlage in terrain.vorrat.values():
 		var alle: Array = vorlage.meshes.duplicate()
 		for stufen: Array in vorlage.stufen:
@@ -116,10 +119,10 @@ static func _warte_auf_shader(baum: SceneTree) -> void:
 
 
 ## "terrain" und "melde" gibt nur die App an.
-static func laufe(kamera: Camera3D, katalog: Katalog, terrain: TerrainWelt = null, melde := Callable()) -> void:
+static func laufe(kamera: Camera3D, katalog: Katalog, terrain: TerrainWelt = null, melde := Callable(), weitere: Array[Mesh] = []) -> void:
 	var gruendlich := melde.is_valid() and terrain != null
 	if gruendlich:
-		await _zeichne_modelle(terrain, kamera, melde)
+		await _zeichne_modelle(terrain, kamera, melde, weitere)
 	var t := TerrainWelt.new()
 	if gruendlich:
 		t.alles_bereit = true
@@ -149,15 +152,15 @@ static func laufe(kamera: Camera3D, katalog: Katalog, terrain: TerrainWelt = nul
 			kind.queue_free()
 	# Der Boden hat je nach benutzten Texturen einen anderen Shader.
 	var eigene: bool = katalog.aussehen != null and katalog.aussehen.boeden().size() > TerrainAussehen.FEST
-	var weitere: Array[Material] = []
+	var boeden: Array[Material] = []
 	for art: Array in [[8, true]] + ([[12, false], [12, true]] if eigene else []):
 		var boden := ShaderMaterial.new()
 		boden.shader = TerrainWelt._hole_shader(art[0], art[1], true, true, false, false, true)
-		weitere.append(boden)
+		boeden.append(boden)
 	if gruendlich:
-		weitere.append_array(_boeden_der_app(terrain))
-		weitere.append_array(Objekte.materialien())
-	for material in weitere:
+		boeden.append_array(_boeden_der_app(terrain))
+		boeden.append(Objekte.material())
+	for material in boeden:
 		var m := MeshInstance3D.new()
 		m.mesh = t._kacheln[1].mesh
 		m.material_override = material

@@ -14,6 +14,7 @@ signal fortschritt(text: String, da: int, alles: int, mehr: String)
 var speicher := Speicher.new()
 var basis := ""
 var schluessel := ""
+var mit_modellen := false ## Auch die Modelle der Objekte, die in der Szene stehen.
 
 
 ## Uebernimmt die Adresse aus dem QR-Code. Liefert false, wenn sie keine ist.
@@ -36,7 +37,7 @@ func hole_karten() -> Dictionary:
 	if basis and not await _klopfe_an():
 		return { fehler = KEIN_GODOT }
 	fortschritt.emit("Godot packt Karte und Assets …", 0, 0, "")
-	var a := await _frage(HTTPClient.METHOD_GET, "/godot/app/karte")
+	var a := await _frage(HTTPClient.METHOD_GET, "/godot/app/karte/modelle" if mit_modellen else "/godot/app/karte")
 	if a.fehler:
 		return a
 	var teile := Paket.teile_in(a.inhalt)
