@@ -5,10 +5,8 @@ name: App
 
 on:
   push:
-    branches: [main, ios-app]
-    tags: ["v*"] # Fuer Tags gilt der Filter darunter nicht.
-    paths: ["app/**", "web/**", "addons/**", "export_presets.cfg", "project.godot", ".github/workflows/app.yml"]
-  workflow_dispatch:
+    tags: ["v*"]
+  workflow_dispatch: # Fuer eine Testfassung: auf GitHub unter Actions > App > Run workflow, oder: gh workflow run App --ref main
 
 permissions:
   contents: read
