@@ -25,7 +25,7 @@ env:
 
 jobs:
   bauen:
-    name: iOS
+    name: iPad und iPhone
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:
