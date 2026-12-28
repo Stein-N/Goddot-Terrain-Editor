@@ -245,7 +245,35 @@ func _pruefe_ablauf() -> void:
 	turm.szenen = [szene]
 	t.daten.typen = [turm]
 	t.daten.objekte = [PackedFloat32Array([0.0, 0.0, 0.0, 1.0, 1.0, 0.0])]
-	root.add_child(t)
+	t.aussehen = TerrainAussehen.new()
+	var typ := TerrainBodenTyp.new()
+	typ.name = "Eigener"
+	typ.textur = _textur(Color.PINK, 64)
+	t.aussehen.setze_eigenen(TerrainAussehen.FEST, typ)
+	# Eine Szene wie im Editor: Karte und Figur unter einem Node, dazu Dinge, die nicht aufs Tablet gehoeren.
+	var welt := Node3D.new()
+	root.add_child(welt)
+	welt.add_child(t)
+	t.owner = welt
+	var ordner := Node3D.new()
+	ordner.name = "Figuren"
+	ordner.position = Vector3(1, 0, 0)
+	welt.add_child(ordner)
+	ordner.owner = welt
+	var figur := CharacterBody3D.new()
+	figur.name = "Hilbert"
+	var koerper := MeshInstance3D.new()
+	koerper.mesh = BoxMesh.new()
+	koerper.mesh.size = Vector3(1, 2, 1)
+	koerper.position.y = 1.0
+	figur.add_child(koerper)
+	figur.rotation.y = 0.5
+	figur.position = Vector3(5, 0, 4)
+	ordner.add_child(figur)
+	figur.owner = welt
+	for k: Node3D in [DirectionalLight3D.new(), Camera3D.new(), CharacterBody3D.new()]:
+		welt.add_child(k)
+		k.owner = welt
 	var tablet := Tablet.new()
 	root.add_child(tablet)
 	tablet.server.erster_port = 8230
@@ -263,10 +291,15 @@ func _pruefe_ablauf() -> void:
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainApp.fehler(\"Dieser Code gilt nicht mehr")), "Ein alter Code auch")
 	b.zeilen.append("a|verbinde|" + tablet.adresse("127.0.0.1"))
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.bereit(")), "Mit dem richtigen startet der Editor")
+	var anzeigen := Array(b.js).filter(func(z: String) -> bool: return z.begins_with("terrainWeb.fortschritt("))
+	var letzte := func(text: String) -> String: return anzeigen.filter(func(z: String) -> bool: return z.contains(text)).back()
+	var alle_teile: int = tablet._lager.inhalt.size()
+	_pruefe(letzte.call("Lade Assets").contains("%d,%d," % [alle_teile, alle_teile]) and letzte.call("Bereite Modelle vor") != null and letzte.call("Bereite Texturen vor") != null, "Die Anzeige nennt geladene und alle Assets: " + letzte.call("Lade Assets"))
 	var e: Node = app.editor
 	var da: TerrainObjektTyp = e._terrain.daten.typen[0]
 	_pruefe(is_equal_approx(Vorlage.new(da.szenen[0]).masse.size.y, teil_hoehe(szene)) and tablet._lager.inhalt.keys().all(func(k: String) -> bool: return app.verbindung.speicher.hat(k)), "Das eigene Modell ist da und bleibt auf dem Geraet")
 	_pruefe(not app.verbindung.letztes().is_empty(), "Damit geht es auch ohne Verbindung weiter")
+	var shader: Shader = e._terrain._material.shader
 	b.zeilen.append_array(["e|werkzeug|hoeher", "e|groesse|8", "e|staerke|60", "z|ab|7|pen|0.5|0.5|0.8|0|0|0"])
 	for i in 15:
 		b.zeilen.append("z|zieht|7|pen|%.3f|0.5|0.8|-1|0|0" % (0.5 + i * 0.004))
@@ -276,6 +309,13 @@ func _pruefe_ablauf() -> void:
 	b.zeilen.append("b|senden|")
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and t.daten.hoehen == e._terrain.daten.hoehen and t.daten.typen[0] == turm, "Die Aenderung kommt in Godot an, mit dem Original")
 	_pruefe(await _warte(func() -> bool: return not e._ungesendet), "Danach ist nichts mehr offen")
+	# Ein Boden, der bisher nirgends lag, und eine Hangtextur. Beides darf nichts neu uebersetzen.
+	var stapel: Variant = e._terrain._material.get_shader_parameter(&"hangtexturen")
+	b.zeilen.append_array(["e|werkzeug|boden", "e|groesse|6", "e|staerke|100", "e|boden|8", "z|ab|7|pen|0.5|0.5|0.8|0|0|0", "z|auf|7|pen|0.5|0.5|0|0|0|0"])
+	_pruefe(await _warte(func() -> bool: return e._terrain._textur_c != null), "Ein eigener Boden laesst sich malen")
+	_pruefe(e._terrain._material.shader == shader and e._terrain._material.get_shader_parameter(&"hangtexturen") == stapel, "Dabei bleiben Shader und Texturstapel dieselben")
+	b.zeilen.append("b|zurueck|")
+	await _pruefe_objekte(b, e, t, figur, tablet)
 	t.daten.hoehen[10] = 4.0
 	b.js.clear()
 	b.zeilen.append("a|hole|")
@@ -296,7 +336,46 @@ func _pruefe_ablauf() -> void:
 		DirAccess.remove_absolute(datei)
 	app.free()
 	tablet.free()
-	t.free()
+	welt.free()
+
+
+## Eine Figur aus der Szene: als Box da, verschiebbar, und in Godot kommt genau das an.
+func _pruefe_objekte(b: Bruecke, e: Node, t: TerrainWelt, figur: Node3D, tablet: Node) -> void:
+	print("Objekte aus der Szene")
+	var o: Node3D = e._objekte
+	_pruefe(o.liste.size() == 1 and o.liste[0].name == "Hilbert" and o.liste[0].id == "Figuren/Hilbert", "Nur die Figur ist da, ohne Licht, Kamera und Leeres")
+	_pruefe(o.liste[0].box.size.is_equal_approx(Vector3(1, 2, 1)) and o.liste[0].knoten.global_position.is_equal_approx(Vector3(6, 1, 4)), "Ihre Box ist so gross und steht dort wie sie")
+	var bild := func(p: Vector3) -> Vector2: return e._kamera.unproject_position(p) / e.get_viewport().get_visible_rect().size
+	var von: Vector2 = bild.call(Vector3(6, 1, 4))
+	var nach: Vector2 = von + bild.call(Vector3(12, 0, -6)) - bild.call(Vector3(6, 0, 4))
+	var drehung := figur.global_basis
+	b.zeilen.append_array(["e|werkzeug|verschieben", "z|ab|7|pen|%.5f|%.5f|0.8|0|0|0" % [von.x, von.y], "z|zieht|7|pen|%.5f|%.5f|0.8|-1|0|0" % [nach.x, nach.y], "z|auf|7|pen|%.5f|%.5f|0|0|0|0" % [nach.x, nach.y]])
+	_pruefe(await _warte(func() -> bool: return not o.verschobene().is_empty()) and e._ungesendet and b.hat("terrainWeb.objekte("), "Mit dem Stift laesst sie sich verschieben")
+	var ziel: Vector3 = o.liste[0].lage.origin
+	_pruefe(o.liste[0].knoten.get_child(0).visible and o.liste[0].knoten.get_child(0).text == "Hilbert", "Beim Verschieben steht ihr Name darueber")
+	_pruefe(Vector2(ziel.x - 12, ziel.z + 6).length() < 1.5 and absf(ziel.y - e._hoehe_bei(Vector2(ziel.x, ziel.z))) < 0.01, "Sie landet unter dem Stift und auf dem Boden (%s)" % ziel)
+	e._befiehl("zurueck", "")
+	_pruefe(o.verschobene().is_empty(), "Rueckgaengig stellt sie zurueck")
+	e._befiehl("vor", "")
+	e._befiehl("objekt", "0")
+	_pruefe(e._ziel.distance_to(ziel) < 2.0 and e._abstand < 30.0, "Aus der Liste gewaehlt, faehrt die Kamera hin")
+	b.js.clear()
+	b.zeilen.append("b|senden|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and figur.global_position.distance_to(ziel) < 0.01 and figur.global_basis.is_equal_approx(drehung), "In Godot steht sie jetzt auch dort, gedreht wie vorher")
+	_pruefe(await _warte(func() -> bool: return o.verschobene().is_empty() and not e._ungesendet), "Danach ist nichts mehr offen")
+	# Inzwischen hat sie jemand in Godot bewegt: Erst fragen.
+	var fragen := []
+	tablet.frage = func(text: String, ja: Callable) -> void: fragen.append([text, ja])
+	figur.position.x += 3.0
+	var hier := figur.global_position
+	o.stelle(0, ziel + Vector3(1, 0, 0))
+	b.js.clear()
+	b.zeilen.append("b|senden|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and fragen.size() == 1 and fragen[0][0].contains("Hilbert") and figur.global_position == hier, "Steht sie in Godot woanders, fragt es nach")
+	fragen[0][1].call(true)
+	_pruefe(figur.global_position.distance_to(ziel + Vector3(1, 0, 0)) < 0.01, "Nach dem Ja gilt der Platz vom Tablet")
+	var Szene := load("res://addons/terrain_editor/terrain_szene.gd")
+	_pruefe(Szene.finde(t, "../" + String(t.name)) == null and Szene.finde(t, "/root") == null and Szene.finde(t, String(t.name)) == null, "Anderes als Objekte der Szene laesst sich nicht verschieben")
 
 
 func teil_hoehe(szene: PackedScene) -> float:

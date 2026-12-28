@@ -41,6 +41,8 @@ func geoeffnet() -> String:
 func an_godot(base64: String) -> void: will_senden.emit(Marshalls.base64_to_raw(base64))
 func exportiert(base64: String) -> void: will_teilen.emit(Marshalls.base64_to_raw(base64))
 
+## Wie weit die Vorbereitung ist, siehe web_vorwaermen.gd.
+func fortschritt(text: String, da: int, alles: int, mehr := "") -> void: _rufe("fortschritt", [text, da, alles, mehr])
 func bereit(katalog: String, name_: String) -> void: _rufe("bereit", [katalog, name_])
 func zustand(zurueck: bool, vor: bool, groesse: int) -> void: _rufe("zustand", [zurueck, vor, groesse])
 func karten(json: String) -> void: _rufe("karten", [json])
@@ -55,5 +57,6 @@ func hoehe_genommen(hoehe: float) -> void: _rufe("hoehe_genommen", [hoehe])
 func tiefe(text: String, warnt: bool) -> void: _rufe("tiefe", [text, warnt])
 func form(json: String) -> void: _rufe("form", [json])
 func toenungsform(da: bool) -> void: _rufe("toenungsform", [da])
+func objekte(json: String) -> void: _rufe("objekte", [json])
 func linie(json: String) -> void: _rufe("linie", [json])
 func spur(pfad: String, breit: float, hoch: float, art: String) -> void: _rufe("spur", [pfad, breit, hoch, art])

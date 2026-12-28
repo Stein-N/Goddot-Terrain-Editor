@@ -106,6 +106,7 @@ dialog button, dialog a { border: 1px solid var(--linie); }
 .haupt { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--an) !important; color: #15210e; font-weight: 600; text-decoration: none; }
 #start { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: #1c2024; text-align: center; padding: 24px; z-index: 9; }
 #start progress { width: min(300px, 70vw); accent-color: var(--an); }
+#start_zahl { min-height: 1.35em; color: var(--leise); font-variant-numeric: tabular-nums; }
 #verbinden { display: flex; flex-direction: column; gap: 10px; width: min(420px, 100%); }
 #verbinden[hidden] { display: none; }
 #verbinden button { justify-content: center; min-height: 48px; border: 1px solid var(--linie); }
@@ -164,7 +165,7 @@ $GODOT_HEAD_INCLUDE
 <dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
 <dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
 
-<div id="start"><div id="start_text">Der Editor lädt …</div><progress id="start_balken"></progress>
+<div id="start"><div id="start_text">Der Editor lädt …</div><progress id="start_balken"></progress><div id="start_zahl"></div>
 	<div id="verbinden" hidden>
 		<button class="haupt" id="v_scannen">QR-Code scannen</button>
 		<button id="v_wieder" hidden>Wieder verbinden</button>
@@ -222,6 +223,7 @@ window.addEventListener('unhandledrejection', (e) => melde('Fehler: ' + (e.reaso
 // Wird von web_editor.gd aufgerufen.
 let K = null; // Katalog aller Typen, siehe web_katalog.gd.
 let linie = { zahl: 0, punkt: -1, art: -1 };
+let objekte = { namen: [], nr: -1, name: '', bewegt: false }; // Was in Godot sonst noch in der Szene steht.
 let haenge = { nr: -1, liste: [] }; // Die Abhaenge der gewaehlten Karte: nr, art, name.
 let karten = []; // Alle Karten aus Godot: name, groesse, sichtbar, gewaehlt.
 window.terrainWeb = {
@@ -264,6 +266,7 @@ window.terrainWeb = {
 		zeigeKarten();
 		if (werkzeug === 'anschluss' && vorher > 1 !== mehrere) zeigeOptionen();
 	},
+	objekte(json) { objekte = JSON.parse(json); if (werkzeug === 'verschieben') zeigeOptionen(); },
 	haenge(json) { haenge = JSON.parse(json); if (werkzeug === 'hangtextur') zeigeOptionen(); },
 	angeglichen(zahl) { document.querySelectorAll('.angeglichen').forEach((t) => { t.textContent = zahl ? zahl + ' Karten angeglichen.' : 'Alle sichtbaren Grenzen passen schon zusammen.'; }); },
 	stand(bilder, text) { $('s_text').textContent = text; $('s_bilder').textContent = (text ? ' · ' : '') + Math.round(bilder) + ' Bilder/s'; terrainWeb.bilder = bilder; },
@@ -291,6 +294,15 @@ window.terrainWeb = {
 		$('e_link').href = exportUrl;
 		$('e_text').textContent = 'terrain_karte.res, ' + Math.max(1, Math.round(bytes.length / 1024)) + ' KB. Lege die Datei in dein Godot-Projekt und ziehe sie beim Node TerrainWelt auf das Feld „Daten“.';
 		$('d_export').showModal();
+	},
+	// Nur in der App: was gerade laedt, dazu "45 von 139" und der Balken. Ohne Ziel laeuft der Balken nur hin und her.
+	fortschritt(text, da, alles, mehr) {
+		$('start').hidden = false;
+		$('verbinden').hidden = true;
+		$('start_text').textContent = text;
+		$('start_zahl').textContent = alles > 0 ? da + ' von ' + alles + (mehr ? ' · ' + mehr : '') : '';
+		$('start_balken').hidden = false;
+		if (alles > 0) { $('start_balken').max = alles; $('start_balken').value = da; } else $('start_balken').removeAttribute('value');
 	},
 	wert(was, wert) { G[was] = wert; zeigeOptionen(); },
 	hoehe_genommen(wert) { G.nimmt_hoehe = false; G.hoehe_fest = true; G.feste_hoehe = wert; zeigeOptionen(); },
@@ -370,7 +382,7 @@ const G = {
 	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
 	hang: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, strasse_ungenau: 0, auch_boden: false, sandufer: true,
 	foliage: [0], streuen: [], nur_passend: true, aufkleber: 0, streuung: 0,
-	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, linien: 0, rasten: false,
+	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, objekte: true, linien: 0, rasten: false,
 	gras_modell: -1, modell_dichte: 5, modell_hoehe: 0.5, modell_breite: 100,
 	gras_halme: 7, gras_bueschel: 4, gras_hoehe: 0.75, gras_breite: 11, baum_groesse: 100, baum_drehung: 0, baum_wuerfelt: true,
 	flaeche: false, gleichseitig: false, flaechen_hoehe: 2, flaechen_rand: 3,
@@ -414,6 +426,7 @@ const T = {
 	gras: { n: 'Gras', h: 'Malt Gras vom kurzen Rasen bis zur hohen Wiese. Nochmal darübermalen ändert vorhandenes.', um: 'Entfernen', w: { groesse: 4 }, o: optionenGras },
 	radierer: { n: 'Radierer', h: 'Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber und Gras.', w: { groesse: 4 }, o: () => [schalter('auch_boden', 'Auch Straßen und Boden')] },
 	linie: { n: 'Linie ändern', h: 'Fluss, Straße, Mauer, Hecke, Steg oder Brücke antippen und Punkte ziehen. Auf die Linie ziehen setzt einen neuen Punkt. Die Achsen verschieben genau, Y hebt und senkt.', w: { groesse: 0 }, o: optionenLinie },
+	verschieben: { n: 'Verschieben', h: 'Graue Boxen sind Objekte aus deiner Godot-Szene. Zieh eine mit dem Stift an ihren neuen Platz.', w: { groesse: 0 }, o: optionenVerschieben },
 	anschluss: { n: 'Anschließen', h: () => karten.length > 1 ? 'Gleicht die sichtbaren Karten an ihren Grenzen aneinander an: Höhen, Boden und Wasser.' : 'Gleicht den Rand dieser Karte an die Karte daneben an: Höhen, Wege und Wasser.', w: { groesse: 0 }, o: optionenAnschluss },
 };
 const GRUPPEN = [
@@ -421,7 +434,7 @@ const GRUPPEN = [
 	['Boden', 'boden', ['boden', 'hangtextur', 'strasse', 'mauer', 'toenung', 'aufkleber', 'objekt']],
 	['Wasser', 'see', ['fluss', 'see', 'meer', 'ufer', 'steg', 'bruecke']],
 	['Pflanzen', 'reihe', ['baum', 'busch', 'pflanze', 'streuen', 'foliage', 'gras']],
-	['Ändern', 'linie', ['radierer', 'linie', 'anschluss']],
+	['Ändern', 'linie', ['radierer', 'linie', 'verschieben', 'anschluss']],
 ];
 const letztes = GRUPPEN.map((g) => g[2][0]); // Jede Gruppe merkt sich ihr Werkzeug.
 const MIT_ECKEN = ['hoeher', 'tiefer', 'ebnen', 'plateau', 'boden', 'gras', 'radierer', 'see', 'meer', 'foliage', 'toenung'];
@@ -479,6 +492,7 @@ function druckknopf(text, an, tu, klasse) {
 }
 function bildknopf(name, bild, an, tu) {
 	const k = druckknopf('', an, tu);
+	bild = { verschieben: 'auswahl' }[bild] || bild;
 	k.append(el('img', { src: APP ? APP.icons[bild] : 'icons/' + bild + '.svg', alt: '' }), name);
 	return k;
 }
@@ -680,6 +694,17 @@ function optionenLinie() {
 	return aus;
 }
 // Dieselben Einstellungen stehen im Menue „Karten" und beim Werkzeug „Anschließen".
+function optionenVerschieben() {
+	if (!objekte.namen.length) return [text('In dieser Szene steht nichts außer den Karten. Stell in Godot etwas hinein und hole die Karte neu.')];
+	const aus = [schalter('objekte', 'Boxen zeigen')];
+	const liste = el('div', { className: 'kacheln' });
+	objekte.namen.forEach((name, nr) => liste.append(druckknopf(name, nr === objekte.nr, () => sende('b', 'objekt', nr))));
+	aus.push(text('Tippe eine Box an oder spring aus der Liste hin.'), liste);
+	if (!objekte.name) return aus;
+	const zurueck = knopf('Zurück an den alten Platz', () => sende('b', 'objekt_zurueck', ''), 'breit');
+	zurueck.disabled = !objekte.bewegt;
+	return [...aus, titel(objekte.name), zurueck];
+}
 function optionenGrenzen() {
 	return [schalter('grenzen', 'Automatisch angleichen', () => { if (werkzeug === 'anschluss') zeigeOptionen(); zeigeKarten(); }),
 		text('Malst du am Rand einer Karte, zieht die daneben von selbst nach.'),
@@ -806,7 +831,7 @@ $('senden').addEventListener('click', () => { schliesseMenues(); sende('b', 'sen
 $('holen').addEventListener('click', () => { schliesseMenues(); $('d_holen').showModal(); });
 $('ho_los').addEventListener('click', async () => {
 	$('d_holen').close();
-	if (APP) { terrainApp.fortschritt('Verbinde mit Godot …', 0, 0); sende('a', 'hole', ''); return; }
+	if (APP) { terrainWeb.fortschritt('Verbinde mit Godot …', 0, 0); sende('a', 'hole', ''); return; }
 	try { await holePaket(); sende('b', 'geholt', ''); } catch (e) { terrainWeb.hinweis(e.message); }
 });
 $('fa_alt').addEventListener('click', () => { $('d_fassung').close(); sende('b', 'alte_fassung', ''); });
@@ -828,16 +853,9 @@ window.addEventListener('keydown', (e) => {
 // Der Start in der App: erst verbinden, dann schickt sie Fortschritt und Fehler hierher.
 if (APP) {
 	document.documentElement.classList.add('app');
-	const zeige = (text) => { $('start').hidden = false; $('start_text').textContent = text; $('start_balken').hidden = true; $('verbinden').hidden = false; };
+	const zeige = (text) => { $('start').hidden = false; $('start_text').textContent = text; $('start_zahl').textContent = ''; $('start_balken').hidden = true; $('verbinden').hidden = false; };
 	const BITTE = 'Klicke in Godot bei der TerrainWelt auf „Auf dem Tablet bearbeiten“ und scanne den Code.';
 	window.terrainApp = {
-		fortschritt(text, da, alles) {
-			$('start').hidden = false;
-			$('verbinden').hidden = true;
-			$('start_text').textContent = text;
-			$('start_balken').hidden = false;
-			if (alles > 0) { $('start_balken').max = alles; $('start_balken').value = da; } else $('start_balken').removeAttribute('value');
-		},
 		// Laeuft der Editor schon, geht es mit der jetzigen Karte weiter.
 		fehler(text) { if (K) { $('start').hidden = true; terrainWeb.hinweis(text); } else zeige(text); },
 	};

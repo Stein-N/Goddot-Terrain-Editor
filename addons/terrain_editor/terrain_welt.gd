@@ -181,6 +181,10 @@ var _gesetzt := {} ## Block -> was in _objekte steht. Bleibt es gleich, bleibt a
 var _wasser: Array[MeshInstance3D] = []
 var _wasser_stand := {} ## Block -> Fingerabdruck von allem, woraus seine Wasserflaeche entstand.
 var _meer: Meer ## Null ohne Meer oder ohne Wellen.
+## Fuer die App auf dem Tablet: Alle Boeden und Hangtexturen stehen von Anfang an bereit, nicht nur die der Karte. Sonst
+## muesste der Shader mitten im Malen neu uebersetzt werden, sobald ein weiterer dazukommt.
+var alles_bereit := false
+var vorrat := {} ## Dazu fertig zerlegte Modelle: Szene -> Vorlage. Mehrere Karten duerfen sich einen teilen.
 var meer_spaeter := false ## Fuer den Editor auf dem Tablet: Nach einem Strich folgen die Wellen erst mit hole_meer_nach().
 var _meer_offen := Rect2i() ## Dort hat sich seitdem etwas getan, wovon die Wellen abhaengen.
 var _meer_ganz := false ## Auf einer Karte daneben ist ein neues Ufer, alles muss neu gemessen werden.
@@ -774,6 +778,8 @@ func _aktualisiere_aussehen() -> void:
 	if _material == null:
 		return
 	var a := aussehen if aussehen else TerrainAussehen.new()
+	if alles_bereit:
+		_hang_benutzt = _alle_haenge(a)
 	var farben := PackedColorArray()
 	var texturen: Array = []
 	var groessen := PackedFloat32Array()
@@ -782,7 +788,7 @@ func _aktualisiere_aussehen() -> void:
 	var lose: Array = []
 	var vorhanden: Array = []
 	var faktoren := PackedVector3Array()
-	_plaetze = PackedInt32Array(Array(a.boeden()).filter(func(i: int) -> bool: return i < TerrainAussehen.FEST or _eigene_gruppen & (1 << (i / 4 - 2))))
+	_plaetze = PackedInt32Array(Array(a.boeden()).filter(func(i: int) -> bool: return i < TerrainAussehen.FEST or alles_bereit or _eigene_gruppen & (1 << (i / 4 - 2))))
 	for platz in TerrainAussehen.FEST + TerrainAussehen.EIGENE_MAX:
 		var i := _plaetze[platz] if platz < _plaetze.size() else 0
 		var da := platz < _plaetze.size()
@@ -839,7 +845,7 @@ func _aktualisiere_aussehen() -> void:
 func _waehle_shader() -> void:
 	var plaetze := PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())]
 	# Auf dem Tablet haelt jeder neue Shader den Browser an. Darum steckt die Einfaerbung dort von Anfang an mit drin.
-	_material.shader = _hole_shader(plaetze, _textur_hang != null, ist_schnell(), _textur_toenung != null or nur_zeichnen, _himmel_fest, _textur_feuchte != null, nur_zeichnen)
+	_material.shader = _hole_shader(plaetze, _textur_hang != null or alles_bereit, ist_schnell(), _textur_toenung != null or nur_zeichnen, _himmel_fest, _textur_feuchte != null, nur_zeichnen)
 
 
 ## Ab wo das grobe Gitter zeichnet.
@@ -986,7 +992,8 @@ func baue_neu() -> void:
 	_nutze_eigene_typen()
 	if _material == null:
 		_material = ShaderMaterial.new()
-		_material.shader = _hole_shader(8, false, ist_schnell(), true, false, false, nur_zeichnen)
+		if not alles_bereit: # Dort waere es einer, den niemand braucht.
+			_material.shader = _hole_shader(8, false, ist_schnell(), true, false, false, nur_zeichnen)
 		# Der Boden fuellt das Bild. Zuletzt gezeichnet, rechnet er nichts aus, was hinter Baeumen und Figuren liegt.
 		# Davor kommen Gras und Bewuchs, ebenfalls erst nach den Baeumen.
 		_material.render_priority = 2
@@ -1602,8 +1609,62 @@ static func _hole_shader(plaetze: int, hangkarte: bool, schnell := false, toenun
 	return _boden_shader[schluessel]
 
 
-static func _hole_hangtexturen(texturen: Array[Texture2D]) -> Texture2DArray:
+static var _fertige_bilder := {} ## Textur -> Bild fuer den Stapel, nur bis er gebaut ist.
+
+## Bringt eine Bodentextur auf das Format des Stapels. Die App tut das vorher Bild fuer Bild, um den Fortschritt zu zeigen.
+static func bereite_bild_vor(t: Texture2D) -> void:
 	const KANTE := 1024
+	if _fertige_bilder.has(t):
+		return
+	var bild: Image = t.get_image().duplicate() if t.get_image() else null
+	if bild == null or (bild.is_compressed() and bild.decompress() != OK):
+		bild = Image.create_empty(KANTE, KANTE, false, Image.FORMAT_RGBA8)
+		bild.fill(Color(0.5, 0.5, 0.5))
+	bild.clear_mipmaps()
+	bild.convert(Image.FORMAT_RGBA8)
+	if bild.get_size() != Vector2i(KANTE, KANTE):
+		bild.resize(KANTE, KANTE, Image.INTERPOLATE_CUBIC)
+	bild.generate_mipmaps()
+	_fertige_bilder[t] = bild
+
+
+## Alle Texturen, die mit alles_bereit im Stapel liegen.
+static func alle_bodentexturen(a: TerrainAussehen) -> Array[Texture2D]:
+	var aus: Array[Texture2D] = []
+	for i in a.boeden():
+		aus.append(a.lies(i, &"textur") if a.lies(i, &"textur") or i >= TerrainAussehen.FEST else BODEN_TEXTUREN[i])
+	for art in a.haenge():
+		if art >= TerrainAussehen.HANG_FEST:
+			aus.append(a.lies(TerrainAussehen.HANG + art - TerrainAussehen.HANG_FEST, &"textur"))
+		elif art > 0:
+			var ersatz: Texture2D = a.lies(TerrainAussehen.HANG_ERSATZ + art, &"textur")
+			aus.append(ersatz if ersatz else load("res://addons/terrain_editor/boeden/hang_%s.res" % TerrainAussehen.HANGARTEN[art].datei))
+	return aus.filter(func(t: Texture2D) -> bool: return t != null)
+
+
+## Ist dieser Stapel schon gebaut?
+static func hat_stapel_mit(t: Texture2D) -> bool:
+	return _hang_ebenen.keys().any(func(liste: Array) -> bool: return liste.has(t))
+
+
+## Das Relief einer eigenen Textur, gepackt wie im Aussehen. So rechnet es der Computer aus und nicht das Tablet.
+static func packe_relief(a: TerrainAussehen, nr: int) -> PackedByteArray:
+	if a.reliefdaten.has(nr):
+		return a.reliefdaten[nr][1]
+	if a.lies(nr, &"textur") == null or a.lies(nr, &"relief") <= 0.0:
+		return PackedByteArray()
+	var bild := Relief.aus_bildern(a.lies(nr, &"textur"), a.lies(nr, &"normalbild"), a.lies(nr, &"hoehenbild"))
+	return _packe_relief(bild) if bild else PackedByteArray()
+
+
+static func _packe_relief(bild: Image) -> PackedByteArray:
+	var klein := bild.duplicate() as Image
+	klein.clear_mipmaps()
+	klein.convert(Image.FORMAT_RGB8)
+	return klein.save_webp_to_buffer(true, 0.93)
+
+
+static func _hole_hangtexturen(texturen: Array[Texture2D]) -> Texture2DArray:
 	if texturen.is_empty():
 		return null
 	if _hang_ebenen.has(texturen):
@@ -1612,16 +1673,9 @@ static func _hole_hangtexturen(texturen: Array[Texture2D]) -> Texture2DArray:
 		_hang_ebenen.clear()
 	var bilder: Array[Image] = []
 	for t in texturen:
-		var bild: Image = t.get_image().duplicate() if t.get_image() else null
-		if bild == null or (bild.is_compressed() and bild.decompress() != OK):
-			bild = Image.create_empty(KANTE, KANTE, false, Image.FORMAT_RGBA8)
-			bild.fill(Color(0.5, 0.5, 0.5))
-		bild.clear_mipmaps()
-		bild.convert(Image.FORMAT_RGBA8)
-		if bild.get_size() != Vector2i(KANTE, KANTE):
-			bild.resize(KANTE, KANTE, Image.INTERPOLATE_CUBIC)
-		bild.generate_mipmaps()
-		bilder.append(bild)
+		bereite_bild_vor(t)
+		bilder.append(_fertige_bilder[t])
+	_fertige_bilder.clear() # Von hier an liegen sie im Grafikspeicher.
 	var ebenen := Texture2DArray.new()
 	if ebenen.create_from_images(bilder) != OK:
 		return null
@@ -1731,10 +1785,7 @@ static func _relief_von(bild: Array, a: TerrainAussehen) -> Image:
 			return fertig
 	var neu := Relief.aus_bildern(bild[1], bild[2], bild[3])
 	if neu and merke_relief and kennung.length() > 3:
-		var klein := neu.duplicate() as Image
-		klein.clear_mipmaps()
-		klein.convert(Image.FORMAT_RGB8)
-		a.reliefdaten[bild[0]] = [kennung, klein.save_webp_to_buffer(true, 0.93)]
+		a.reliefdaten[bild[0]] = [kennung, _packe_relief(neu)]
 		a.geaendert = true
 	return neu
 
@@ -1766,7 +1817,8 @@ func _lade_eigene_boeden(n: int) -> void:
 			gruppen |= 1 << k
 	if gruppen != _eigene_gruppen:
 		_eigene_gruppen = gruppen
-		_aktualisiere_aussehen() # Texturen und Shader fuer die jetzt gemalten Boeden.
+		if not alles_bereit:
+			_aktualisiere_aussehen() # Texturen und Shader fuer die jetzt gemalten Boeden.
 	if daten.boden_c.is_empty():
 		_textur_c = null
 		_textur_d = null
@@ -1797,14 +1849,20 @@ func _lade_weitere_boeden(n: int) -> void:
 	_material.set_shader_parameter(&"mit_boden_mehr", _textur_mehr != null)
 
 
+static func _alle_haenge(a: TerrainAussehen) -> PackedByteArray:
+	return PackedByteArray(Array(a.haenge()).map(func(art: int) -> int: return art + 1))
+
+
 func _lade_hangarten(n: int) -> void:
 	var benutzt := PackedByteArray()
 	for wert in range(1, 1 + TerrainAussehen.HANG_FEST + TerrainAussehen.HANG_MAX) if daten.hang_art else []:
 		if daten.hang_art.has(wert):
 			benutzt.append(wert)
+	if alles_bereit:
+		benutzt = _alle_haenge(aussehen if aussehen else TerrainAussehen.new())
 	var bedeckt := daten.hang_deckung.count(0) < daten.hang_deckung.size()
 	var ohne := _textur_hang == null
-	if benutzt.is_empty() and not bedeckt:
+	if benutzt.is_empty() and not bedeckt and not alles_bereit:
 		_textur_hang = null
 	else:
 		var leer := PackedByteArray()
@@ -3072,12 +3130,16 @@ func aktualisiere_sperren() -> void:
 #region Hecken, Zaeune, Baeume
 
 func _hole_vorlage(szene: PackedScene) -> Vorlage:
+	if not _vorlagen.has(szene) and vorrat.has(szene):
+		_vorlagen[szene] = vorrat[szene]
 	if not _vorlagen.has(szene):
 		_vorlagen[szene] = Vorlage.new(szene)
 		_vorlagen[szene].ergaenze_lods()
 		if weicher_uebergang > 0.0:
 			_vorlagen[szene].bereite_blenden_vor()
 			_vorlagen[szene].stelle_blenden_ein(modell_details, weicher_uebergang)
+		if alles_bereit:
+			vorrat[szene] = _vorlagen[szene]
 	return _vorlagen[szene]
 
 

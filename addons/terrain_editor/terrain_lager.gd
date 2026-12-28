@@ -10,7 +10,7 @@ const Vorlage := preload("terrain_vorlage.gd")
 const ADDON := "res://addons/terrain_editor/"
 const BILD_KANTE := 1024 ## Kantenlaenge verschickter Modelltexturen.
 const MAX_ENTPACKT := 256 * 1024 * 1024
-const MAX_ANTWORT := 8 * 1024 * 1024 ## Mehr geht nicht in eine Antwort, die App fragt dann noch einmal.
+const MAX_ANTWORT := 2 * 1024 * 1024 ## Mehr geht nicht in eine Antwort, die App fragt dann noch einmal.
 
 var inhalt := {} ## Pruefsumme -> Bytes
 var bilder_in := {} ## Pruefsumme eines Modells -> die seiner Bilder

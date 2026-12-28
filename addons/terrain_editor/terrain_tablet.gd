@@ -9,12 +9,16 @@ const Server := preload("terrain_server.gd")
 const Paket := preload("terrain_paket.gd")
 const Qr := preload("terrain_qr.gd")
 const Lager := preload("terrain_lager.gd")
+const Szene := preload("terrain_szene.gd")
 
 var server := Server.new()
-## Uebernimmt Karten, je { terrain, vorher, nachher }. Das Plugin haengt hier Rueckgaengig ein.
-var uebernimm := func(liste: Array[Dictionary]) -> void:
+## Uebernimmt Karten, je { terrain, vorher, nachher }, und verschobene Objekte, je { knoten, vorher, nachher }. Das Plugin
+## haengt hier Rueckgaengig ein.
+var uebernimm := func(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
 	for e in liste:
 		e.terrain.wende_an(e.nachher)
+	for o in objekte:
+		o.knoten.transform = o.nachher
 ## Fragt nach, bevor in Godot etwas verloren geht: Text und was bei Ja passiert.
 var frage := func(_text: String, _ja: Callable) -> void: pass
 var eigene_formen := func() -> Dictionary: return {} ## Name -> Bild
@@ -107,7 +111,7 @@ func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionar
 		var welten: Array[Dictionary] = []
 		for e in alle:
 			welten.append({ terrain = e.terrain, name = anzeigename(e.terrain), karte = kennung(e.terrain), ort = e.ort })
-		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null)
+		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null, Szene.sammle(geteilt(), alle.map(func(e: Dictionary) -> TerrainWelt: return e.terrain)))
 		_melde("%s: %s an das Tablet geschickt." % [_uhr(), "Karte" if alle.size() == 1 else "%d Karten" % alle.size()])
 		return { code = 200, inhalt = paket }
 	return _nimm(alle, inhalt)
@@ -145,25 +149,46 @@ func _nimm(alle: Array[Dictionary], inhalt: PackedByteArray) -> Dictionary:
 		elif k.stand != hier:
 			gruende.append("„%s“ wurde in Godot geändert, seit das Tablet sie geladen hat. Soll die Fassung vom Tablet alles ersetzen? Was du inzwischen in Godot gemalt hast, geht dabei verloren." % anzeigename(t))
 		(fraglich if k.ersetzt or k.stand != hier else sofort).append({ terrain = t, neu = k.daten })
-	if sofort:
-		_wende_an(sofort)
-	if fraglich.is_empty():
-		return _gut("Die Änderungen sind in Godot." if sofort else "In Godot ist schon alles auf diesem Stand.", staende)
+	if a.objekte and not ist_offen.call(geteilt()):
+		return _fehler("Die Szene mit „%s“ ist in Godot nicht im Vordergrund. Wechsle dort zu ihr und sende noch einmal." % anzeigename(geteilt()))
+	var verschoben := _lies_objekte(a.objekte)
+	if verschoben.anders:
+		gruende.append("%s wurde in Godot verschoben, seit das Tablet die Szene geladen hat. Soll der Platz vom Tablet gelten?" % ", ".join(verschoben.anders.map(func(o: Dictionary) -> String: return "„%s“" % o.knoten.name)))
+	var fehlt: String = " Nicht mehr gefunden: %s." % ", ".join(verschoben.fehlt) if verschoben.fehlt else ""
+	if sofort or verschoben.gleich:
+		_wende_an(sofort, verschoben.gleich)
+	if fraglich.is_empty() and verschoben.anders.is_empty():
+		return _gut(("Die Änderungen sind in Godot." if sofort or verschoben.gleich else "In Godot ist schon alles auf diesem Stand.") + fehlt, staende)
 	_wartet = true
 	frage.call("\n\n".join(gruende) + " Mit Strg + Z kommst du zurück.", func(ja: bool) -> void:
 		_wartet = false
-		if ja and fraglich.all(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and ist_offen.call(e.terrain)):
-			_wende_an(fraglich)
+		if ja and geteilt() and ist_offen.call(geteilt()) and fraglich.all(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and ist_offen.call(e.terrain)) and verschoben.anders.all(func(o: Dictionary) -> bool: return is_instance_valid(o.knoten)):
+			_wende_an(fraglich, verschoben.anders)
 		else:
 			_melde("%s: Änderungen vom Tablet abgelehnt." % _uhr()))
-	return _gut("%sIn Godot wartet eine Rückfrage. Bestätige sie dort, damit deine Fassung übernommen wird." % ("Ein Teil der Karten ist schon in Godot. " if sofort else ""), staende)
+	return _gut("%sIn Godot wartet eine Rückfrage. Bestätige sie dort, damit deine Fassung übernommen wird.%s" % ["Ein Teil ist schon in Godot. " if sofort or verschoben.gleich else "", fehlt], staende)
 
 
-func _wende_an(liste: Array[Dictionary]) -> void:
+## Sortiert verschobene Objekte: "gleich" steht noch, wo das Tablet es gesehen hat, "anders" nicht mehr.
+func _lies_objekte(objekte: Array) -> Dictionary:
+	var aus := { gleich = [] as Array[Dictionary], anders = [] as Array[Dictionary], fehlt = PackedStringArray() }
+	var t := geteilt()
+	for o: Dictionary in objekte:
+		var n := Szene.finde(t, o.id)
+		if n == null:
+			aus.fehlt.append(String(o.id).get_file())
+			continue
+		var hier := Szene.ort_von(t, n)
+		if hier.distance_to(o.ort) > 0.001:
+			(aus.gleich if hier.distance_to(o.vorher) < 0.01 else aus.anders).append({ knoten = n, vorher = n.transform, nachher = Szene.lage_an(t, n, o.ort) })
+	return aus
+
+
+func _wende_an(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
 	var schritte: Array[Dictionary] = []
 	for e in liste:
 		schritte.append({ terrain = e.terrain, vorher = e.terrain.daten.gesamt(), nachher = e.neu.gesamt() })
-	uebernimm.call(schritte)
+	uebernimm.call(schritte, objekte)
 	_melde("%s: Änderungen vom Tablet übernommen." % _uhr())
 
 

@@ -9,6 +9,8 @@ extends Node
 
 const Verbindung := preload("app_verbindung.gd")
 const Web := preload("app_web.gd")
+const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
+const Vorwaermen := preload("res://web/web_vorwaermen.gd")
 const HUELLE := "res://web/huelle.html"
 const SYMBOLE := "res://app/symbole.json" ## Alle SVGs des Addons, denn im Export stecken sonst nur kleine Bilder davon.
 const EINSTELLUNGEN := "user://app.cfg"
@@ -23,7 +25,7 @@ var _arbeitet := false
 
 func _ready() -> void:
 	add_child(verbindung)
-	verbindung.fortschritt.connect(func(text: String, da: int, alles: int) -> void: _rufe("fortschritt", [text, da, alles]))
+	verbindung.fortschritt.connect(web.fortschritt)
 	web.ruf = func(js: String) -> void: bruecke.fuehre_aus(js)
 	web.will_senden.connect(_sende)
 	web.will_teilen.connect(_teile)
@@ -104,8 +106,8 @@ func _hole() -> void:
 
 
 func _starte(paket: PackedByteArray) -> void:
-	_rufe("fortschritt", ["Baue die Karte auf …", 0, 0])
-	for i in 2: # Der Text soll schon dastehen, wenn gleich alles steht.
+	web.fortschritt("Packe Assets aus …", 0, 0)
+	for i in 4: # Der Text soll schon dastehen, wenn gleich alles steht.
 		await get_tree().process_frame
 	web.karten_paket = paket
 	if editor and paket:
@@ -113,8 +115,15 @@ func _starte(paket: PackedByteArray) -> void:
 		return
 	if editor:
 		return
+	# Was hier ausgepackt wird, benutzt der Editor gleich wieder. So steht dabei schon eine Anzeige im Bild.
+	var liste: Array[TerrainAussehen] = [null]
+	var p := Paket.entpacke(paket, verbindung.speicher.lies) if paket else { fehler = "leer" }
+	if p.fehler == "":
+		liste.assign(p.karten.map(func(k: Dictionary) -> TerrainAussehen: return k.aussehen))
+	await Vorwaermen.bereite_texturen_vor(get_tree(), liste, web.fortschritt)
 	editor = load("res://web/web_editor.tscn").instantiate()
 	editor._web = web
+	editor.get_node("TerrainWelt").alles_bereit = true # Lieber jetzt laenger laden als spaeter beim Malen haengen.
 	editor._teile = verbindung.speicher.lies
 	_stelle_licht_ein()
 	add_child(editor)

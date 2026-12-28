@@ -450,9 +450,9 @@ func _pruefe_mehrere(tablet: Tablet, t: TerrainWelt, url: String, mit: PackedStr
 	var alt := [Paket.stand(t.daten), Paket.stand(welten[2].daten)]
 	var schritte := []
 	var bisher := tablet.uebernimm
-	tablet.uebernimm = func(liste: Array[Dictionary]) -> void:
+	tablet.uebernimm = func(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
 		schritte.append(liste.size())
-		bisher.call(liste)
+		bisher.call(liste, objekte)
 	var a := await _hole(url, mit, Paket.packe_antwort(senden))
 	_pruefe(a.code == 200 and schritte == [2] and t.daten.typen[-1] == baum and welten[1].daten.hoehen[500] == 7.0, "Beide geaenderten Karten kommen in einem Schritt an %s" % a.inhalt.get_string_from_utf8().left(200))
 	_pruefe(Paket.stand(welten[2].daten) == alt[1], "Die dritte bleibt, wie sie ist")

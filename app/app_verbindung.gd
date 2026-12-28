@@ -6,9 +6,10 @@ const Speicher := preload("app_speicher.gd")
 const KEIN_GODOT := "Godot ist nicht zu erreichen. Läuft es noch, ist der Server dort an und bist du im selben WLAN? Darf die App auf dein lokales Netzwerk zugreifen? Das steht in den Einstellungen des iPads."
 const LETZTES := "user://letztes_paket.bin" ## Damit geht es auch ohne Verbindung weiter.
 const ANKLOPFEN := 6000 ## Millisekunden. Beim ersten Mal fragt iOS nach dem lokalen Netzwerk.
-const JE_ANFRAGE := 200 ## So viele Teile nennt eine Anfrage hoechstens.
+const JE_ANFRAGE := 12 ## So viele Teile auf einmal, damit die Anzeige oft genug weiterrueckt.
 
-signal fortschritt(text: String, da: int, alles: int)
+## "mehr" steht hinter den Zahlen. Mit alles = 0 gibt es nur den Text.
+signal fortschritt(text: String, da: int, alles: int, mehr: String)
 
 var speicher := Speicher.new()
 var basis := ""
@@ -31,7 +32,10 @@ func adresse() -> String:
 
 ## Holt die Karten und alles Eigene, was hier noch fehlt. Liefert { fehler, inhalt }.
 func hole_karten() -> Dictionary:
-	fortschritt.emit("Verbinde mit Godot …", 0, 0)
+	fortschritt.emit("Verbinde mit Godot …", 0, 0, "")
+	if basis and not await _klopfe_an():
+		return { fehler = KEIN_GODOT }
+	fortschritt.emit("Godot packt Karte und Assets …", 0, 0, "")
 	var a := await _frage(HTTPClient.METHOD_GET, "/godot/app/karte")
 	if a.fehler:
 		return a
@@ -42,7 +46,7 @@ func hole_karten() -> Dictionary:
 		alles += int(teile[name_])
 	var da := 0
 	while fehlt:
-		fortschritt.emit("Lade eigene Modelle und Texturen …", da, alles)
+		fortschritt.emit("Lade Assets", teile.size() - fehlt.size(), teile.size(), "%s von %s MB" % [_mb(da), _mb(alles)])
 		var b := await _frage(HTTPClient.METHOD_POST, "/godot/app/teile", "\n".join(fehlt.slice(0, JE_ANFRAGE)).to_ascii_buffer())
 		if b.fehler:
 			return b
@@ -55,6 +59,8 @@ func hole_karten() -> Dictionary:
 		if neu == 0: # Sonst fragte die App ewig nach demselben.
 			return { fehler = "Ein eigenes Modell oder Bild ließ sich nicht laden. Ist noch Platz auf dem Gerät? Hole die Karte sonst noch einmal." }
 		fehlt = speicher.fehlende(teile)
+	if teile:
+		fortschritt.emit("Lade Assets", teile.size(), teile.size(), "%s MB geladen" % _mb(alles) if alles else "alle schon auf dem Gerät")
 	speicher.raeume_auf(teile)
 	var datei := FileAccess.open(LETZTES, FileAccess.WRITE)
 	if datei:
@@ -70,6 +76,8 @@ func letztes() -> PackedByteArray:
 
 ## Schickt geaenderte Karten zurueck. Liefert { fehler } oder dazu { text, staende }.
 func sende(inhalt: PackedByteArray) -> Dictionary:
+	if basis and not await _klopfe_an():
+		return { fehler = KEIN_GODOT }
 	var a := await _frage(HTTPClient.METHOD_POST, "/godot/karte", inhalt)
 	if a.fehler:
 		return a
@@ -77,6 +85,10 @@ func sende(inhalt: PackedByteArray) -> Dictionary:
 	if not antwort is Dictionary:
 		return { fehler = "Die Antwort von Godot war nicht lesbar." }
 	return { fehler = "", text = String(antwort.get("text", "")), staende = antwort.get("staende", {}) }
+
+
+static func _mb(bytes: int) -> String:
+	return ("%.1f" % (bytes / 1048576.0)).replace(".", ",")
 
 
 ## Hoert dort jemand zu? Auf die Antwort selbst wartet die App lange, denn Godot kann gerade beschaeftigt sein. Ist es aus,
@@ -98,8 +110,6 @@ func _klopfe_an() -> bool:
 func _frage(art: HTTPClient.Method, weg: String, inhalt := PackedByteArray()) -> Dictionary:
 	if basis.is_empty():
 		return { fehler = "Verbinde dich zuerst mit Godot." }
-	if not await _klopfe_an():
-		return { fehler = KEIN_GODOT }
 	var anfrage := HTTPRequest.new()
 	anfrage.timeout = 60.0
 	anfrage.use_threads = true

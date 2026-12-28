@@ -211,7 +211,7 @@ Beginnt oder endet eine passende Linie in seiner Nähe, wird der Pfeil grün, un
 
 Verschiebst oder drehst du das Haus, ziehen die Linien nach dem Loslassen nach, das andere Ende bleibt, wo es ist. Ein Strg + Z nimmt beides zurück. Umbenennen stört nicht. Zum Lösen den Punkt mit **Linie ändern** wegziehen. Löschst du das Haus, bleiben die Linien liegen.
 
-Das geschieht nur im Editor. Im Spiel sind Straßen und Mauern feste Teile der Karte. Auf dem Tablet sind deine Objekte nicht zu sehen, dort rastet nichts ein. Bestehende Verbindungen bleiben erhalten, solange du das Ende nicht verschiebst.
+Das geschieht nur im Editor. Im Spiel sind Straßen und Mauern feste Teile der Karte. Auf dem Tablet sind deine Objekte nur Boxen, dort rastet nichts ein. Bestehende Verbindungen bleiben erhalten, solange du das Ende nicht verschiebst.
 
 ## Eigene Assets automatisch übernehmen
 
@@ -371,6 +371,7 @@ Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem 
 - **Mehrere Karten:** Liegen in der Szene Karten aneinander, kommen die markierte und bis zu drei Nachbarn mit. Striche laufen über die Grenze weiter. Unter **Karten** springst du zu einer Karte oder blendest sie mit dem Auge aus. Ausgeblendete bleiben unverändert. Gedrehte oder skalierte Karten fehlen, ebenso eine, die dieselbe Datei wie eine andere benutzt.
 - **Grenzen angleichen:** Ebenfalls unter **Karten**. **Jetzt angleichen** schließt alle sichtbaren Grenzen in der Mitte zwischen beiden Karten. **Automatisch angleichen** tut das beim Einschalten und danach nach jedem Strich am Rand, dann richtet sich die Karte daneben nach der bemalten.
 - **Eigene Texturen** für Böden, Straßen, Hänge, Aufkleber, Foliage und Pinselformen kommen mit. Eigene Modelle erscheinen auf dem Tablet als Box in ihrer Größe, in Godot bleiben sie, was sie sind.
+- **Objekte aus der Szene:** Was du in Godot selbst neben oder auf die Karten gestellt hast, etwa Figuren und Häuser, erscheint als graue Box. Unter **Ändern → Verschieben** ziehst du sie mit dem Stift an einen neuen Platz oder springst aus der Liste zu ihnen. Sie bleiben dabei auf dem Boden, Drehung und Größe ändern sich nicht. Nach dem Senden stehen sie auch in Godot dort. Lampen, Kameras und Unsichtbares fehlen.
 - **Gebiete und Spawn-Zonen** fehlen auf dem Tablet und bleiben in Godot unverändert.
 - Hat sich die Karte in Godot geändert, seit das Tablet sie geladen hat, fragt Godot nach, bevor es etwas ersetzt. *Karte → Neu aus Godot holen* bringt den neuesten Stand auf das Tablet.
 - Nicht gesendete Änderungen merkt sich der Browser. Nach dem Neuladen geht es damit weiter.
@@ -387,6 +388,7 @@ Dieselbe Bedienung gibt es als native App. Sie zeichnet mit Metal statt im Brows
 
 App und Addon müssen zusammenpassen. Meldet die App verschiedene Versionen, installiere die neueste.
 
+- **Beim Verbinden** zeigt sie, wie viele Assets schon geladen sind, und bereitet danach alle Texturen, Modelle und Shader vor. Das dauert beim ersten Mal am längsten, dafür hängt später beim Malen nichts mehr.
 - **Eigene Shader** an Modellen kommen mit, auch ihre eigenen `.gdshaderinc`. Skripte, Animationen und Kollisionen bleiben in Godot.
 - **Entwickeln am PC:** `godot --path . res://app/app.tscn` startet die App, die Bedienung steht dann unter `http://127.0.0.1:8075`. Nach neuen Symbolen `tools/app_bauen.gd` aufrufen. Das native Modul liegt in `app/ios/modul` und lässt sich nur auf einem Mac bauen, das erledigt `.github/workflows/app.yml`.
 

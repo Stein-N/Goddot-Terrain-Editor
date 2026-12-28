@@ -18,6 +18,7 @@ const Linienbild := preload("web_linien.gd")
 const Linien := preload("res://addons/terrain_editor/terrain_linien.gd")
 const Welt := preload("web_welt.gd")
 const Grenzen := preload("res://addons/terrain_editor/terrain_grenzen.gd")
+const Objekte := preload("web_objekte.gd")
 const Haenge := preload("res://addons/terrain_editor/terrain_haenge.gd")
 const W := Pinsel.Werkzeug
 const WERKZEUGE := {
@@ -26,10 +27,10 @@ const WERKZEUGE := {
 	fluss = W.FLUSS, see = W.SEE, meer = W.MEER, ufer = W.UFER,
 	hangtextur = W.HANGTEXTUR, mauer = W.MAUER, steg = W.STEG, bruecke = W.BRUECKE, baum = W.BAUM, busch = W.BUSCH, pflanze = W.PFLANZE, objekt = W.OBJEKT,
 	streuen = W.STREUEN, foliage = W.FOLIAGE, gras = W.GRAS,
-	radierer = W.RADIERER, linie = W.LINIE, anschluss = W.ANSCHLUSS,
+	radierer = W.RADIERER, linie = W.LINIE, anschluss = W.ANSCHLUSS, verschieben = W.AUSWAHL,
 }
 const REIHEN := [W.MAUER, W.STEG, W.BRUECKE, W.BUSCH, W.PFLANZE, W.OBJEKT] ## Setzen alle eine Reihe, nur aus anderen Typen.
-enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT, ZIEHT_FLAECHE } ## Was der Zeiger tut, der gerade arbeitet.
+enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT, ZIEHT_FLAECHE, ZIEHT_OBJEKT } ## Was der Zeiger tut, der gerade arbeitet.
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
 const FARBE_GLATT := Color(0.45, 0.8, 1.0)
@@ -69,7 +70,7 @@ var _e := {
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
 	farbe = "#b89e4d", seite = 0, uebergang = 10.0, grenzen = false,
-	finger = false, druck = true, linien = 0.0, rasten = false,
+	finger = false, druck = true, objekte = true, linien = 0.0, rasten = false,
 	gras_modell = -1, modell_dichte = 5.0, modell_hoehe = 0.5, modell_breite = 100.0,
 	gras_halme = TerrainDaten.GRAS_HALME, gras_bueschel = TerrainDaten.GRAS_BUESCHEL, gras_hoehe = TerrainDaten.GRAS_HOEHE, gras_breite = TerrainDaten.GRAS_BREITE,
 	baum_groesse = 100.0, baum_drehung = 0.0, baum_wuerfelt = true,
@@ -106,7 +107,10 @@ var _letzter_treffer := {}
 var _form_textur: ImageTexture
 var _form_fuer := []
 
-## Jeder Schritt ist { teile }, je geaenderter Karte { welt, vorher, nachher }.
+var _objekte := Objekte.new() ## Was in Godot sonst noch in der Szene steht.
+var _gesendete_objekte := []
+
+## Jeder Schritt ist { teile }, je geaenderter Karte { welt, vorher, nachher }. Ein verschobenes Objekt steht als "objekt" dabei.
 var _zurueck: Array[Dictionary] = []
 var _vor: Array[Dictionary] = []
 
@@ -117,6 +121,7 @@ var _abstand := 70.0
 
 var _godot := {} ## Kommen die Karten aus Godot: { verzeichnis }, sonst leer.
 var _ungesendet := false
+var _laedt := false ## Es wird noch vorbereitet, siehe web_vorwaermen.gd.
 var _alte_fassung: Array[Dictionary] = [] ## Nicht gesendete Karten, ueber die noch zu entscheiden ist.
 
 var _schaerfe_min := 0.0 ## So grob darf das 3D-Bild werden, 0: nicht mehr anpassen.
@@ -146,7 +151,7 @@ func _enter_tree() -> void:
 		var paket := String(_web.paket())
 		if paket:
 			_ankunft = _nimm_paket(Marshalls.base64_to_raw(paket))
-	if _ankunft:
+	if _ankunft and not t.alles_bereit: # In der App erst, wenn die Modelle vorbereitet sind.
 		t.daten = _ankunft[0].daten
 	t.aussehen = _katalog.aussehen
 
@@ -158,12 +163,17 @@ func _ready() -> void:
 			_terrain.daten = alt
 	_ebene = CanvasLayer.new()
 	add_child(_ebene)
+	_objekte.hoehe_bei = _hoehe_bei
+	add_child(_objekte)
 	if _web:
 		var dichte := float(JavaScriptBridge.eval("window.devicePixelRatio || 1", true)) if OS.has_feature("web") else DisplayServer.screen_get_scale()
 		_skala = dichte
 		# Hochaufgeloeste Tablets muessten sonst bis zu viermal so viele Bildpunkte rechnen.
 		get_viewport().scaling_3d_scale = clampf(1.4 / dichte, 0.5, 1.0)
 		_schaerfe_min = minf(0.8 / dichte, 1.0)
+	if _terrain.alles_bereit:
+		_laedt = true
+		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _web.fortschritt)
 	_stelle_auf(_ankunft)
 	_ankunft = []
 	if _welten.size() > 1:
@@ -171,7 +181,8 @@ func _ready() -> void:
 	else:
 		_stelle_kamera()
 	if _web:
-		await Vorwaermen.laufe(_kamera, _katalog)
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt if _terrain.alles_bereit else Callable())
+		_laedt = false
 		_web.bereit(_katalog.als_json(), _w.name)
 		if _godot:
 			_web.ungesendet(_ungesendet)
@@ -182,6 +193,8 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if _laedt:
+		return
 	if _kleber_offen: # Vor allem anderen, denn die naechste Nachricht kann die Karte schon wieder aendern.
 		for t in _kleber_offen:
 			t.welt.bild.aktualisiere(_wo_boden(t.welt, t.nachher), wo_objekte(t.vorher, t.nachher))
@@ -282,6 +295,9 @@ func _stelle_ein(was: String, wert: String) -> void:
 			w.linien.verbindet = false
 			w.bild.zeige_vorschau(null, {}, {})
 		_waehle_hang(-1)
+		_objekte.waehle(-1)
+		_objekte.zeige_schilder(_werkzeug == W.AUSWAHL)
+		_melde_objekte()
 		if _werkzeug == W.HANGTEXTUR:
 			_lies_haenge()
 	elif _e.has(was):
@@ -293,6 +309,8 @@ func _stelle_ein(was: String, wert: String) -> void:
 			TYPE_FLOAT: _e[was] = wert.to_float()
 			_: _e[was] = wert
 	match was:
+		"objekte":
+			_objekte.visible = _e.objekte
 		"linien":
 			for w in _welten:
 				w.terrain.zeige_hoehenlinien(_e.linien)
@@ -331,18 +349,28 @@ func _befiehl(was: String, wert: String) -> void:
 		"senden":
 			for w in _welten:
 				w.gesendet_bei = w.striche
+			_gesendete_objekte = _objekte.verschobene()
 			_web.an_godot(Marshalls.raw_to_base64(_antwort()))
 		"gesendet":
 			_ist_gesendet(wert)
 		"geholt":
 			var karten := _nimm_paket(Marshalls.base64_to_raw(String(_web.paket())), false)
 			if karten:
-				_stelle_auf(karten)
-				_web.bereit(_katalog.als_json(), _w.name)
-				_zeige_alles()
-				_melde_zustand()
-				_melde_karten()
-				_melde_ungesendet()
+				_nimm_geholte(karten)
+		"objekt": # Aus der Liste gewaehlt: gleich hinsehen.
+			_objekte.waehle(clampi(wert.to_int(), -1, _objekte.liste.size() - 1))
+			if _objekte.nr >= 0:
+				_ziel = _objekte.liste[_objekte.nr].lage * (_objekte.liste[_objekte.nr].box as AABB).get_center()
+				_abstand = clampf((_objekte.liste[_objekte.nr].box as AABB).size.length() * 6.0, 8.0, 80.0)
+				_stelle_kamera()
+			_melde_objekte()
+		"objekt_zurueck": # Dorthin, wo es in Godot steht.
+			if _objekte.nr >= 0:
+				var o := _objekte.liste[_objekte.nr]
+				_merke_schritt({ teile = [], objekt = { id = o.id, vorher = o.lage.origin, nachher = o.vorher } })
+				_objekte.stelle(_objekte.nr, o.vorher)
+				_geaendert([])
+				_melde_objekte()
 		"alte_fassung":
 			_nimm_alte_fassung()
 		"kamera":
@@ -449,6 +477,16 @@ func _setze_an(nr: int, art: String, ort: Vector2, druck: float, taste: int, ums
 
 ## Faengt an, was das gewaehlte Werkzeug tut. Liefert false, wenn der Zeiger dort die Kamera bewegen soll.
 func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bool, strg: bool) -> bool:
+	if _werkzeug == W.AUSWAHL:
+		var s := _strahl(bild)
+		_objekte.waehle(_objekte.bei(s[0], s[1]))
+		_melde_objekte()
+		if _objekte.nr < 0:
+			return false
+		_maler = nr
+		_tut = Tut.ZIEHT_OBJEKT
+		_objekte.greife(s[0], s[1])
+		return true
 	if _werkzeug == W.LINIE:
 		if not _greife_linie(_punkt(bild)):
 			return false
@@ -515,6 +553,9 @@ func _ziehe(bild: Vector2) -> void:
 	match _tut:
 		Tut.ZIEHT_PUNKT:
 			_linien.ziehe(_punkt(bild))
+		Tut.ZIEHT_OBJEKT:
+			var s := _strahl(bild)
+			_objekte.ziehe(s[0], s[1], _feld().grow(Objekte.RAND))
 		Tut.KLEBT:
 			_finde_ort(bild)
 			_klebe()
@@ -593,7 +634,7 @@ func _zeige_pinsel(umschalt := false, strg := false) -> void:
 		return
 	var farbe := FARBE_GLATT if glatt else (FARBE_WEG if weg or _werkzeug == W.RADIERER else FARBE)
 	for w in _sichtbare(): # Der Kreis laeuft ueber die Grenze weiter.
-		if not frei or _werkzeug in [W.LINIE, W.ANSCHLUSS, W.AUFKLEBER]:
+		if not frei or _werkzeug in [W.LINIE, W.ANSCHLUSS, W.AUFKLEBER, W.AUSWAHL]:
 			w.terrain.zeige_pinsel(Vector2.ZERO, 0.0, false, FARBE)
 		elif _e.nimmt_hoehe or _werkzeug == W.HANGTEXTUR:
 			w.terrain.zeige_pinsel(w.lokal(_ort), 0.25, false, FARBE)
@@ -967,6 +1008,14 @@ func _beende_strich() -> void:
 			_maler = -1
 			_linien.lege_ab()
 			return
+		Tut.ZIEHT_OBJEKT:
+			_maler = -1
+			var schritt := _objekte.lege_ab()
+			if schritt:
+				_merke_schritt({ teile = [], objekt = schritt })
+				_geaendert([])
+			_melde_objekte()
+			return
 		Tut.STEMPELT:
 			_maler = -1
 			_ansatz = _ort
@@ -1033,6 +1082,8 @@ func _verwirf_strich() -> void:
 	_entferne_band()
 	if _tut == Tut.ZIEHT_PUNKT:
 		_linien.verwirf()
+	elif _tut == Tut.ZIEHT_OBJEKT:
+		_objekte.lass_fallen()
 	for w in _welten:
 		if w.malt:
 			w.malt = false
@@ -1042,12 +1093,16 @@ func _verwirf_strich() -> void:
 				_stelle_her(w, strich.vorher)
 
 
-## Nimmt einen fertigen Schritt in die Liste fuer Rueckgaengig auf, je Karte { welt, vorher, nachher }.
-func _merke(teile: Array[Dictionary]) -> void:
-	_zurueck.append({ teile = teile })
+func _merke_schritt(schritt: Dictionary) -> void:
+	_zurueck.append(schritt)
 	if _zurueck.size() > SCHRITTE:
 		_zurueck.pop_front()
 	_vor.clear()
+
+
+## Nimmt einen fertigen Schritt in die Liste fuer Rueckgaengig auf, je Karte { welt, vorher, nachher }.
+func _merke(teile: Array[Dictionary]) -> void:
+	_merke_schritt({ teile = teile })
 	for t in teile:
 		if t.nachher.has("hoehen") or t.nachher.has("aufkleber") or t.nachher.has("objekte"):
 			_kleber_offen.append(t)
@@ -1115,6 +1170,11 @@ func _merke_linienschritt(e: Dictionary, nr_vorher: int, w: Welt) -> void:
 
 ## Geht einen Schritt zurueck ("vorher") oder wieder vor ("nachher").
 func _wende_an(schritt: Dictionary, wohin: String) -> void:
+	if schritt.has("objekt"):
+		var i := _objekte.finde(schritt.objekt.id)
+		if i >= 0:
+			_objekte.stelle(i, schritt.objekt[wohin])
+			_melde_objekte()
 	var teile: Array = schritt.teile.duplicate()
 	if wohin == "vorher": # Angeglichen wurde zuletzt, also kommt das zuerst weg.
 		teile.reverse()
@@ -1300,7 +1360,7 @@ func _stelle_auf(karten: Array[Dictionary]) -> void:
 		if i == _welten.size():
 			var neu := Welt.new()
 			neu.terrain = TerrainWelt.new()
-			for was: StringName in [&"merke_treffbar", &"nur_zeichnen", &"meer_spaeter", &"boden_shader", &"monster_spawnen", &"gebiete_musik", &"parallax", &"wasser_sperrt"]:
+			for was: StringName in [&"merke_treffbar", &"nur_zeichnen", &"meer_spaeter", &"alles_bereit", &"vorrat", &"boden_shader", &"monster_spawnen", &"gebiete_musik", &"parallax", &"wasser_sperrt"]:
 				neu.terrain.set(was, _welten[0].terrain.get(was))
 			_welten.append(neu)
 		var w := _welten[i]
@@ -1325,7 +1385,7 @@ func _stelle_auf(karten: Array[Dictionary]) -> void:
 	_ort = Vector2.INF
 	_treffer = {}
 	_w = _welten[0]
-	_ungesendet = _welten.any(func(w: Welt) -> bool: return w.ungesendet)
+	_ungesendet = _hat_ungesendetes()
 
 
 ## Gibt einer Karte ihre Aufkleber und Linien.
@@ -1629,6 +1689,7 @@ func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]
 		return []
 	_katalog.nimm(paket)
 	_godot = { verzeichnis = paket.verzeichnis }
+	_objekte.setze(paket.objekte)
 	_alte_fassung.clear()
 	var karten: Array[Dictionary] = paket.karten
 	if not mit_altem:
@@ -1638,6 +1699,10 @@ func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]
 	var a := Paket.lies_antwort(alt, _godot.verzeichnis) if alt else { fehler = "leer" }
 	if a.fehler:
 		return karten
+	for o: Dictionary in a.objekte: # Hat es in Godot niemand bewegt, bleibt es auch hier, wo es war.
+		var i := _objekte.finde(o.id)
+		if i >= 0 and _objekte.liste[i].vorher.distance_to(o.vorher) < 0.01:
+			_objekte.stelle(i, o.ort)
 	for k: Dictionary in a.karten:
 		for neu in karten:
 			if neu.karte != k.karte:
@@ -1648,6 +1713,25 @@ func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]
 			else:
 				_alte_fassung.append(k)
 	return karten
+
+
+## Tauscht alles gegen die frisch geholten Karten. Neue Modelle und Texturen bereitet die App vorher vor.
+func _nimm_geholte(karten: Array[Dictionary]) -> void:
+	if _terrain.alles_bereit:
+		_laedt = true
+		var liste: Array[TerrainAussehen] = []
+		liste.assign(karten.map(func(k: Dictionary) -> TerrainAussehen: return k.aussehen))
+		await Vorwaermen.bereite_texturen_vor(get_tree(), liste, _web.fortschritt)
+		await Vorwaermen.bereite_modelle_vor(_terrain, _katalog, _web.fortschritt)
+	_stelle_auf(karten)
+	_zeige_alles()
+	if _terrain.alles_bereit:
+		await Vorwaermen.laufe(_kamera, _katalog, _terrain, _web.fortschritt)
+		_laedt = false
+	_web.bereit(_katalog.als_json(), _w.name)
+	_melde_zustand()
+	_melde_karten()
+	_melde_ungesendet()
 
 
 func _nimm_alte_fassung() -> void:
@@ -1668,7 +1752,7 @@ func _antwort() -> PackedByteArray:
 	for w in _welten:
 		if w.ungesendet:
 			karten.append({ daten = w.terrain.daten, karte = w.karte, stand = w.stand, ersetzt = w.ersetzt })
-	return Paket.packe_antwort(karten)
+	return Paket.packe_antwort(karten, _objekte.verschobene())
 
 
 ## "antwort" nennt zu jeder angekommenen Karte ihren neuen Stand in Godot.
@@ -1681,15 +1765,21 @@ func _ist_gesendet(antwort: String) -> void:
 			w.stand = staende[w.karte]
 			w.ersetzt = false
 			w.ungesendet = w.striche != w.gesendet_bei
+	_objekte.bestaetige(_gesendete_objekte)
+	_gesendete_objekte = []
 	_melde_ungesendet()
 	if _ungesendet:
 		_sichern_in = 0.1
 
 
+func _hat_ungesendetes() -> bool:
+	return _welten.any(func(w: Welt) -> bool: return w.ungesendet) or not _objekte.verschobene().is_empty()
+
+
 func _melde_ungesendet() -> void:
 	if _godot.is_empty():
 		return
-	var da := _welten.any(func(w: Welt) -> bool: return w.ungesendet)
+	var da := _hat_ungesendetes()
 	if not da:
 		_sichern_in = -1.0
 		_schreibe(UNGESENDET, PackedByteArray()) # Der Browser merkt sich nur Geschriebenes, kein Loeschen.
@@ -1715,6 +1805,13 @@ func _hinweis(text: String) -> void:
 func _melde_zustand() -> void:
 	if _web:
 		_web.zustand(not _zurueck.is_empty(), not _vor.is_empty(), _terrain.daten.groesse)
+
+
+## Zahl und Auswahl der Objekte aus Godot fuer die Bedienleiste.
+func _melde_objekte() -> void:
+	if _web and _werkzeug == W.AUSWAHL:
+		_web.objekte(JSON.stringify({ namen = _objekte.liste.map(func(o: Dictionary) -> String: return o.name), nr = _objekte.nr, name = _objekte.liste[_objekte.nr].name if _objekte.nr >= 0 else "",
+				bewegt = _objekte.nr >= 0 and _objekte.verschobene().any(func(o: Dictionary) -> bool: return o.id == _objekte.liste[_objekte.nr].id) }))
 
 
 func _melde_stand() -> void:

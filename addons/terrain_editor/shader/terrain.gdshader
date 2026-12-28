@@ -811,7 +811,9 @@ void fragment() {
 	vec4 d = texture(boden_d, uv);
 	vec4 e = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 0.0)) : vec4(0.0);
 	vec4 f = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 1.0)) : vec4(0.0);
-	for (int i = 8; i < PLAETZE; i++) {
+	// Meist liegt hier keiner von ihnen, dann lohnt es nicht, sie einzeln durchzugehen.
+	bool weitere = dot(c + d + e + f, vec4(1.0)) > 0.0;
+	for (int i = 8; i < PLAETZE && weitere; i++) {
 		int k = quellen[i] - 8;
 		if (k >= 0 && vorhanden[i]) {
 			vec4 vier = k < 4 ? c : (k < 8 ? d : (k < 12 ? e : f));

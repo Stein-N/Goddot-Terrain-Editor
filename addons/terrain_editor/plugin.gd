@@ -1938,11 +1938,14 @@ func _tablet_schluessel() -> String:
 	return da
 
 
-## Mehrere Karten zugleich sind ein einziger Schritt.
-func _uebernimm_vom_tablet(liste: Array[Dictionary]) -> void:
+## Mehrere Karten und verschobene Objekte zugleich sind ein einziger Schritt.
+func _uebernimm_vom_tablet(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
 	var u := get_undo_redo()
-	u.create_action("Terrain: Änderungen vom Tablet", UndoRedo.MERGE_DISABLE, liste[0].terrain)
+	u.create_action("Terrain: Änderungen vom Tablet", UndoRedo.MERGE_DISABLE, liste[0].terrain if liste else objekte[0].knoten)
 	_haenge_nachbarn_an(u, liste)
+	for o in objekte:
+		u.add_do_property(o.knoten, &"transform", o.nachher)
+		u.add_undo_property(o.knoten, &"transform", o.vorher)
 	if liste.any(func(e: Dictionary) -> bool: return e.terrain == _terrain):
 		u.add_do_method(_leiste, &"zeige_terrain", _terrain)
 		u.add_undo_method(_leiste, &"zeige_terrain", _terrain)

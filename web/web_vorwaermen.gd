@@ -2,18 +2,128 @@ extends RefCounted
 ## Der Browser uebersetzt jeden Shader erst, wenn er ihn zum ersten Mal braucht, und haelt dafuer alles an. Auf dem iPad
 ## steht das Bild sonst beim ersten See, Baum oder Wasserfall sekundenlang. Darum zeichnet der Editor hinter dem Startbild
 ## einmal ein kleines Terrain, auf dem alles vorkommt.
+##
+## Die App uebersetzt ihre Shader ebenso, hebt sie aber auf. Dort kommen eigene Modelle in voller Form dazu: Jedes wird
+## vorher in seine Stufen zerlegt und mit jedem seiner Materialien einmal gezeichnet, mit Anzeige, wie weit es ist.
 
 const Pinsel := preload("res://addons/terrain_editor/terrain_pinsel.gd")
 const Aufkleberbild := preload("web_aufkleber.gd")
 const Katalog := preload("web_katalog.gd")
+const Objekte := preload("web_objekte.gd")
 const W := Pinsel.Werkzeug
 const BILDER := 3 ## So viele Bilder lang steht es da.
+const JE_BILD := 12000 ## Mikrosekunden Arbeit, dann bekommt die Anzeige ein Bild.
+const RUHE := 8 ## So viele Bilder lang darf kein Shader mehr dazukommen, dann sind alle fertig.
+const GEDULD := 20000 ## Millisekunden. Danach geht es auch ohne den Rest los.
 
 static var _behalten := [] ## Materialien, deren Shader Godot sonst mit dem Terrain wieder vergaesse.
 
 
-static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
+## Bringt alle Bodentexturen auf ein Format, eine nach der anderen.
+static func bereite_texturen_vor(baum: SceneTree, liste: Array[TerrainAussehen], melde: Callable) -> void:
+	var texturen := {}
+	for a in liste:
+		for t in TerrainWelt.alle_bodentexturen(a if a else TerrainAussehen.new()):
+			if not TerrainWelt.hat_stapel_mit(t):
+				texturen[t] = true
+	var da := 0
+	for t: Texture2D in texturen:
+		melde.call("Bereite Texturen vor", da, texturen.size())
+		await baum.process_frame
+		TerrainWelt.bereite_bild_vor(t)
+		da += 1
+	if texturen:
+		melde.call("Bereite Texturen vor", da, texturen.size())
+		await baum.process_frame
+
+
+## Zerlegt alle Modelle, die sich setzen lassen, und merkt sie sich in terrain.vorrat. "melde" bekommt Text, Stand und Ziel.
+static func bereite_modelle_vor(terrain: TerrainWelt, katalog: Katalog, melde: Callable) -> void:
+	var szenen := {}
+	for typ in katalog.objekte:
+		for szene in typ.szenen:
+			if szene:
+				szenen[szene] = true
+	for alt: Variant in terrain.vorrat.keys(): # Was es in Godot nicht mehr gibt.
+		if not szenen.has(alt):
+			terrain.vorrat.erase(alt)
+	var da := 0
+	var ab := 0
+	for szene: PackedScene in szenen:
+		if Time.get_ticks_usec() - ab > JE_BILD:
+			melde.call("Bereite Modelle vor", da, szenen.size())
+			await terrain.get_tree().process_frame
+			ab = Time.get_ticks_usec()
+		terrain._hole_vorlage(szene)
+		da += 1
+	melde.call("Bereite Modelle vor", da, szenen.size())
+
+
+## Zeichnet jedes Material aller Modelle einmal, eines je Bild.
+static func _zeichne_modelle(terrain: TerrainWelt, kamera: Camera3D, melde: Callable) -> void:
+	var meshes := {} # Je Shader und Aufbau der Punkte genuegt eines, der Rest unterscheidet sich nur in Werten.
+	for vorlage: TerrainWelt.Vorlage in terrain.vorrat.values():
+		var alle: Array = vorlage.meshes.duplicate()
+		for stufen: Array in vorlage.stufen:
+			for s: Dictionary in stufen:
+				alle.append(s.mesh)
+		for mesh: Mesh in alle:
+			for i in mesh.get_surface_count():
+				var m := mesh.surface_get_material(i)
+				var womit: Variant = m.shader if m is ShaderMaterial else m
+				meshes[[womit, mesh.surface_get_format(i) if mesh is ArrayMesh else -1]] = mesh
+	var da := 0
+	for mesh: Mesh in meshes.values():
+		melde.call("Baue Shader", da, meshes.size())
+		var teile: Array[GeometryInstance3D] = []
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = 1
+		mm.set_instance_transform(0, Transform3D.IDENTITY)
+		teile.append(MultiMeshInstance3D.new())
+		(teile[0] as MultiMeshInstance3D).multimesh = mm
+		teile.append(MeshInstance3D.new()) # Gebogene Mauern und Zaeune stehen einzeln da.
+		(teile[1] as MeshInstance3D).mesh = mesh
+		for teil in teile:
+			teil.lod_bias = 1000.0
+			kamera.add_child(teil)
+			teil.position = Vector3(0, 0, -maxf(mesh.get_aabb().size.length() * 1.5, 1.0) - mesh.get_aabb().get_center().length())
+		await kamera.get_tree().process_frame
+		await kamera.get_tree().process_frame
+		for teil in teile:
+			teil.queue_free()
+		da += 1
+	melde.call("Baue Shader", da, meshes.size())
+
+
+## Shader entstehen zum Teil nebenher in eigenen Threads. Wartet, bis keiner mehr dazukommt.
+static func _warte_auf_shader(baum: SceneTree) -> void:
+	var zahl := func() -> int:
+		var summe := 0
+		for was: RenderingServer.RenderingInfo in [RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_MESH, RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SURFACE,
+				RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_DRAW, RenderingServer.RENDERING_INFO_PIPELINE_COMPILATIONS_SPECIALIZATION]:
+			summe += RenderingServer.get_rendering_info(was)
+		return summe
+	var ende := Time.get_ticks_msec() + GEDULD
+	var ruhig := 0
+	var zuletzt: int = zahl.call()
+	while ruhig < RUHE and Time.get_ticks_msec() < ende:
+		await baum.process_frame
+		var jetzt: int = zahl.call()
+		ruhig = ruhig + 1 if jetzt == zuletzt else 0
+		zuletzt = jetzt
+
+
+## "terrain" und "melde" gibt nur die App an.
+static func laufe(kamera: Camera3D, katalog: Katalog, terrain: TerrainWelt = null, melde := Callable()) -> void:
+	var gruendlich := melde.is_valid() and terrain != null
+	if gruendlich:
+		await _zeichne_modelle(terrain, kamera, melde)
 	var t := TerrainWelt.new()
+	if gruendlich:
+		t.alles_bereit = true
+		t.vorrat = terrain.vorrat
 	t.nur_zeichnen = true
 	t.boden_shader = 2
 	t.merke_treffbar = true
@@ -44,6 +154,9 @@ static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
 		var boden := ShaderMaterial.new()
 		boden.shader = TerrainWelt._hole_shader(art[0], art[1], true, true, false, false, true)
 		weitere.append(boden)
+	if gruendlich:
+		weitere.append_array(_boeden_der_app(terrain))
+		weitere.append_array(Objekte.materialien())
 	for material in weitere:
 		var m := MeshInstance3D.new()
 		m.mesh = t._kacheln[1].mesh
@@ -52,7 +165,25 @@ static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
 		t.add_child(m)
 	for i in BILDER:
 		await kamera.get_tree().process_frame
+	if gruendlich:
+		await _warte_auf_shader(kamera.get_tree())
 	t.queue_free()
+
+
+## Der Boden der Karte mit und ohne festes Licht vom Himmel. Zwischen beiden wechselt das Terrain von selbst. Dazu die
+## Durchschnittsfarben, nach denen es beim ersten Einfaerben fragt.
+static func _boeden_der_app(terrain: TerrainWelt) -> Array[Material]:
+	var aus: Array[Material] = []
+	var plaetze := TerrainWelt.PLATZZAHLEN[TerrainWelt.PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= terrain._plaetze.size())]
+	for fest: bool in [false, true]:
+		var boden: ShaderMaterial = terrain._material.duplicate()
+		boden.shader = TerrainWelt._hole_shader(plaetze, true, true, true, fest, false, true)
+		aus.append(boden)
+	var a := terrain.aussehen if terrain.aussehen else TerrainAussehen.new()
+	for nr in a.boeden():
+		if a.lies(nr, &"textur"):
+			TerrainWelt._mittlere_farbe(a.lies(nr, &"textur"))
+	return aus
 
 
 ## Ein Absatz, ueber den ein Fluss faellt, daneben ein See, Gras, Bewuchs, Aufkleber und jedes Objekt einmal.

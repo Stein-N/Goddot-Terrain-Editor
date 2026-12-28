@@ -11,6 +11,7 @@ extends RefCounted
 const Vorschau := preload("terrain_vorschau.gd")
 const Import := preload("terrain_import.gd")
 const Lager := preload("terrain_lager.gd")
+const Szene := preload("terrain_szene.gd")
 const PROTOKOLL := 5 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
 const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
@@ -25,6 +26,10 @@ const FELDER: Array[StringName] = [
 	&"fassung", &"groesse", &"angeschlossen", &"hoehen", &"boden_a", &"boden_b", &"boden_c", &"boden_d", &"boden_e", &"boden_f", &"hang_art", &"hang_deckung", &"gras_form", &"gras_art",
 	&"objekte", &"wasser", &"wasser_soll", &"wasser_art", &"stroemung_x", &"stroemung_z", &"faelle", &"toenung", &"aufkleber", &"foliage",
 ]
+## Aus Pruefsummen gebaute Texturen und Szenen. Holt die App dieselbe Karte noch einmal, bleiben es dieselben, und nichts
+## muss neu vorbereitet werden.
+static var _gebaut := {}
+
 const BOXFARBE := Color(0.72, 0.68, 0.62)
 
 
@@ -33,7 +38,8 @@ const BOXFARBE := Color(0.72, 0.68, 0.62)
 ## Alles, was der Web-Editor braucht. "welten" sind { terrain, name, karte, ort }: "karte" ist die Kennung, unter der sie
 ## zurueckkommt, "ort" ihr Platz neben den anderen. "formen" sind eigene Pinselformen: Name -> Bild.
 ## Mit einem Lager stehen darin statt Bildern und Boxen nur Pruefsummen, "teile" nennt alle mit ihrer Groesse.
-static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null) -> PackedByteArray:
+## "objekte" sind die aus der Szene, siehe terrain_szene.gd.
+static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null, objekte := []) -> PackedByteArray:
 	var daten: Array[TerrainDaten] = []
 	var karten := []
 	var aussehen := [] ## Meist haben alle dasselbe, das reist dann nur einmal.
@@ -49,7 +55,7 @@ static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null) 
 	for schluessel: String in formen:
 		bilder[schluessel] = _packe_bild(formen[schluessel], 128, true)
 	var inhalt := {
-		protokoll = PROTOKOLL, karten = karten, aussehen = aussehen.map(_packe_aussehen.bind(lager)), formen = bilder,
+		protokoll = PROTOKOLL, karten = karten, objekte = objekte, aussehen = aussehen.map(_packe_aussehen.bind(lager)), formen = bilder,
 		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _modelle(t, typ.szenen, lager), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
 		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _modelle(t, typ.modelle, lager), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE, lager) }),
 		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE, lager) }),
@@ -196,8 +202,12 @@ static func _packe_boden(a: TerrainAussehen, nr: int, lager: Lager = null) -> Di
 	var aus := { bild = lager.lege_bild(textur, BODEN_KANTE) if lager else _packe_bild(textur.get_image() if textur else null, BODEN_KANTE) }
 	if a.eigener(nr):
 		aus.werte = _werte(a.eigener(nr))
-	if a.reliefdaten.has(nr):
-		aus.relief = lager.lege(a.reliefdaten[nr][1]) if lager else a.reliefdaten[nr][1]
+	if lager: # Die App hebt es auf, also lohnt es sich, ein fehlendes hier zu berechnen.
+		var relief: String = lager.einmal(textur, "relief%d|%s|%s" % [nr, a.lies(nr, &"normalbild"), a.lies(nr, &"hoehenbild")], func() -> String: return lager.lege(TerrainWelt.packe_relief(a, nr)))
+		if relief:
+			aus.relief = relief
+	elif a.reliefdaten.has(nr):
+		aus.relief = a.reliefdaten[nr][1]
 	return aus
 
 
@@ -262,7 +272,7 @@ static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
-	var texturen := {} # Dasselbe Bild steckt oft in vielen Modellen.
+	var texturen := _gebaut # Dasselbe Bild steckt oft in vielen Modellen.
 	var textur := func(wert: Variant) -> Texture2D:
 		if not wert is String:
 			return _textur_aus(wert)
@@ -273,9 +283,10 @@ static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 		var aus: Array[PackedScene] = []
 		for e: Variant in liste:
 			if e is String:
-				var szene := Lager.baue_modell(teil.call(e), textur) if teil.is_valid() else null
-				if szene:
-					aus.append(szene)
+				if not _gebaut.has(e) and teil.is_valid():
+					_gebaut[e] = Lager.baue_modell(teil.call(e), textur)
+				if _gebaut.get(e):
+					aus.append(_gebaut[e])
 			else:
 				aus.append_array(_baue_boxen([e]))
 		return aus
@@ -322,6 +333,7 @@ static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 		aus[LISTEN[i]] = listen[i].values().filter(func(typ: Resource) -> bool: return typ != null)
 	aus.verzeichnis = listen
 	aus.ausgeblendet = p.get("ausgeblendet", PackedStringArray())
+	aus.objekte = p.get("objekte", []) # Aeltere Addons schicken keine.
 	return aus
 
 
@@ -378,7 +390,14 @@ static func _baue_aussehen(p: Dictionary, welches: int, teil: Callable) -> Terra
 	for nr: int in p.boeden:
 		var e: Dictionary = p.boeden[nr]
 		# Immer eine eigene, denn an ihrem Namen haengt gleich das Relief.
-		var textur := _textur_aus((teil.call(e.bild) if e.bild and teil.is_valid() else PackedByteArray()) if e.bild is String else e.bild)
+		var textur: Texture2D
+		if e.bild is String:
+			var schluessel := "%s|%d|%d" % [e.bild, welches, nr]
+			if not _gebaut.has(schluessel) and e.bild and teil.is_valid():
+				_gebaut[schluessel] = _textur_aus(teil.call(e.bild))
+			textur = _gebaut.get(schluessel)
+		else:
+			textur = _textur_aus(e.bild)
 		if e.has("werte"):
 			var typ := TerrainBodenTyp.new()
 			for was: StringName in e.werte:
@@ -403,22 +422,26 @@ static func _baue_aussehen(p: Dictionary, welches: int, teil: Callable) -> Terra
 
 #region Web -> Godot
 
-## Die geaenderten Karten fuer den Rueckweg, je { daten, karte, stand, ersetzt }. "ersetzt" heisst, dass im Web eine ganz
-## andere Karte geoeffnet wurde.
-static func packe_antwort(karten: Array[Dictionary]) -> PackedByteArray:
-	return _schreibe({ protokoll = PROTOKOLL, karten = karten.map(func(k: Dictionary) -> Dictionary:
+## Die geaenderten Karten fuer den Rueckweg, je { daten, karte, stand, ersetzt }. "ersetzt" heisst, dass im Web eine ganz andere
+## Karte geoeffnet wurde. "objekte" sind die verschobenen, je { id, vorher, ort }.
+static func packe_antwort(karten: Array[Dictionary], objekte := []) -> PackedByteArray:
+	return _schreibe({ protokoll = PROTOKOLL, objekte = objekte, karten = karten.map(func(k: Dictionary) -> Dictionary:
 		return { karte = k.karte, stand = k.stand, ersetzt = k.ersetzt, inhalt = _lies_karte(k.daten) }) })
 
 
 ## Liest den Rueckweg. "typen" ist das Verzeichnis aus alle_typen() oder entpacke(), nur daraus kommen Typen.
-## Liefert { fehler } oder dazu { karten }, je Karte { karte, stand, ersetzt, daten }.
+## Liefert { fehler } oder dazu { karten, objekte }, je Karte { karte, stand, ersetzt, daten }.
 static func lies_antwort(bytes: PackedByteArray, typen: Array[Dictionary]) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
 	var kaputt := { fehler = "Die Karte ist beschädigt angekommen." }
-	if not p.get("karten") is Array or p.karten.is_empty() or p.karten.size() > HOECHSTENS:
+	var objekte: Variant = p.get("objekte", [])
+	if not p.get("karten") is Array or not objekte is Array or (p.karten.is_empty() and objekte.is_empty()) or p.karten.size() > HOECHSTENS or objekte.size() > Szene.HOECHSTENS:
 		return kaputt
+	for o: Variant in objekte:
+		if not (o is Dictionary and o.get("id") is String and o.get("vorher") is Vector3 and o.get("ort") is Vector3 and o.vorher.is_finite() and o.ort.is_finite()):
+			return kaputt
 	var karten: Array[Dictionary] = []
 	for e: Variant in p.karten:
 		if not (e is Dictionary and e.get("karte") is String and e.get("stand") is String and e.get("ersetzt") is bool and e.get("inhalt") is Dictionary):
@@ -429,7 +452,7 @@ static func lies_antwort(bytes: PackedByteArray, typen: Array[Dictionary]) -> Di
 		if karte.fehler:
 			return karte
 		karten.append({ karte = e.karte, stand = e.stand, ersetzt = e.ersetzt, daten = karte.daten })
-	return { fehler = "", karten = karten }
+	return { fehler = "", karten = karten, objekte = objekte }
 
 
 ## Uebernimmt Gebiete und Spawn-Zonen aus der Karte in Godot, notfalls auf die neue Groesse gebracht.
