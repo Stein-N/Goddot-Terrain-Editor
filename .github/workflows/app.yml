@@ -67,6 +67,12 @@ jobs:
           unzip -q -j "$RUNNER_TEMP/vorlagen.tpz" templates/ios.zip templates/version.txt -d "$ziel"
           rm "$RUNNER_TEMP/vorlagen.tpz"
 
+      - name: Messung einschalten
+        if: github.event_name == 'workflow_dispatch' # Nur Testfassungen schicken Renderdaten an den PC, siehe entwicklung/app_messung.gd.
+        run: |
+          perl -pi -e 's#,entwicklung/\*##' export_presets.cfg
+          ! grep -q 'entwicklung/' export_presets.cfg
+
       - name: Nach Xcode exportieren
         run: |
           exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1

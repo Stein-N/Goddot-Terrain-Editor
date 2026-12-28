@@ -185,6 +185,7 @@ var _meer: Meer ## Null ohne Meer oder ohne Wellen.
 ## muesste der Shader mitten im Malen neu uebersetzt werden, sobald ein weiterer dazukommt.
 var alles_bereit := false
 var vorrat := {} ## Dazu fertig zerlegte Modelle: Szene -> Vorlage. Mehrere Karten duerfen sich einen teilen.
+static var stoppuhr := Callable() ## Bekommt beim Messen (entwicklung/app_messung.gd) Name und Mikrosekunden jedes Teils, sonst leer.
 var meer_spaeter := false ## Fuer den Editor auf dem Tablet: Nach einem Strich folgen die Wellen erst mit hole_meer_nach().
 var _meer_offen := Rect2i() ## Dort hat sich seitdem etwas getan, wovon die Wellen abhaengen.
 var _meer_ganz := false ## Auf einer Karte daneben ist ein neues Ufer, alles muss neu gemessen werden.
@@ -1295,18 +1296,23 @@ func _bloecke_in(bereich: Rect2i, rand := 0) -> PackedInt32Array:
 func vorschau(bereich: Rect2i, ebenen: int) -> void:
 	if not bereich.has_area() and not ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
 		return
+	var um := Time.get_ticks_usec()
 	_lade_texturen(ebenen)
+	um = stoppe(&"vorschau/texturen", um)
 	if ebenen & TerrainDaten.Ebene.GEBIETE:
 		_zeichne_gebiete(bereich)
 	if ebenen & TerrainDaten.Ebene.HOEHE:
 		for i in _bloecke_in(bereich):
 			_passe_box_an(i, _hoehen_spanne(bereich))
+		um = stoppe(&"vorschau/boxen", um)
 	if ebenen & TerrainDaten.Ebene.GRAS:
 		for i in _bloecke_in(bereich):
 			_baue_gras(i)
+		um = stoppe(&"vorschau/gras", um)
 	if ebenen & TerrainDaten.Ebene.WASSER:
 		for i in _bloecke_in(bereich):
 			_baue_wasser(i)
+		um = stoppe(&"vorschau/wasser", um)
 	if ebenen & TerrainDaten.Ebene.AUFKLEBER:
 		_aufkleber.baue_neu()
 	if ebenen & TerrainDaten.Ebene.FOLIAGE:
@@ -1314,6 +1320,15 @@ func vorschau(bereich: Rect2i, ebenen: int) -> void:
 	if ebenen & TerrainDaten.Ebene.OBJEKTE:
 		_baue_objekte(_bloecke_in(bereich, 2) if bereich.has_area() else range(_objekte.size()))
 	_sicht_neu()
+	stoppe(&"vorschau/rest", um)
+
+
+## Meldet der Stoppuhr, wie lange etwas seit "seit" gedauert hat, und liefert die Zeit fuer das Naechste.
+static func stoppe(was: StringName, seit: int) -> int:
+	var jetzt := Time.get_ticks_usec()
+	if stoppuhr.is_valid():
+		stoppuhr.call(was, jetzt - seit)
+	return jetzt
 
 
 ## Nach einem Strich: alles, was von diesem Bereich abhaengt.

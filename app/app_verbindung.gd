@@ -88,6 +88,11 @@ func sende(inhalt: PackedByteArray) -> Dictionary:
 	return { fehler = "", text = String(antwort.get("text", "")), staende = antwort.get("staende", {}) }
 
 
+## Schickt Messwerte, nur in Entwicklungsfassungen, siehe entwicklung/app_messung.gd.
+func sende_messung(inhalt: PackedByteArray) -> Dictionary:
+	return await _frage(HTTPClient.METHOD_POST, "/godot/messung", inhalt)
+
+
 static func _mb(bytes: int) -> String:
 	return ("%.1f" % (bytes / 1048576.0)).replace(".", ",")
 
@@ -125,7 +130,7 @@ func _frage(art: HTTPClient.Method, weg: String, inhalt := PackedByteArray()) ->
 	if e[1] == 403:
 		return { fehler = "Dieser Code gilt nicht mehr. Scanne den QR-Code in Godot noch einmal." }
 	if e[1] == 404:
-		return { fehler = "Das Addon in Godot kennt die App noch nicht. Aktualisiere es." }
+		return { fehler = "Das Addon in Godot kennt die App noch nicht. Aktualisiere es.", unbekannt = true }
 	if e[1] != 200:
 		var a: Variant = JSON.parse_string((e[3] as PackedByteArray).get_string_from_utf8())
 		return { fehler = String(a.text) if a is Dictionary and a.get("text") is String else "Godot hat die Anfrage abgelehnt (%d)." % e[1] }

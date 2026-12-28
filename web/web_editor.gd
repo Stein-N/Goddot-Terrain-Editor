@@ -210,15 +210,18 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _laedt:
 		return
+	var um := Time.get_ticks_usec()
 	if _kleber_offen: # Vor allem anderen, denn die naechste Nachricht kann die Karte schon wieder aendern.
 		for t in _kleber_offen:
 			t.welt.bild.aktualisiere(_wo_boden(t.welt, t.nachher), wo_objekte(t.vorher, t.nachher))
 		_kleber_offen = []
+		um = TerrainWelt.stoppe(&"aufkleber", um)
 	if _linie_fertig:
 		if _linie_gezeigt:
 			_beende_strich()
 		else:
 			_zeige_linie()
+		um = TerrainWelt.stoppe(&"linie", um)
 	if _web:
 		_rueckstand.append_array(String(_web.nimm()).split("\n", false))
 		if _rueckstand or _maler >= 0:
@@ -229,16 +232,20 @@ func _process(delta: float) -> void:
 				_verarbeite(_rueckstand[i])
 			i += 1
 		_rueckstand = _rueckstand.slice(i)
+		um = TerrainWelt.stoppe(&"eingaben", um)
 	if _maler >= 0 and _tut == Tut.MALT:
 		_male_weiter(minf(delta, 0.1))
+		um = TerrainWelt.stoppe(&"malen", um)
 	if _band_neu:
 		_band_neu = false
 		_zeige_band()
 		_zeige_pinsel()
+		um = TerrainWelt.stoppe(&"band", um)
 	if _maler < 0 and not _linie_fertig: # Solange gemalt wird, hat der Strich Vorrang.
 		for w in _welten:
 			if w.terrain.hole_meer_nach():
 				break
+		um = TerrainWelt.stoppe(&"meer", um)
 	if _sichern_in > 0.0 and _maler < 0:
 		_sichern_in -= delta
 		if _sichern_in <= 0.0:
@@ -246,12 +253,14 @@ func _process(delta: float) -> void:
 				ResourceSaver.save(_terrain.daten, SICHERUNG, ResourceSaver.FLAG_COMPRESS)
 			else:
 				_schreibe(UNGESENDET, _antwort())
+			um = TerrainWelt.stoppe(&"sichern", um)
 	if _ist_bild_faellig(Time.get_ticks_usec()) and _grenze == BILDER:
 		_miss_tempo()
 	_melden_in -= delta
 	if _melden_in <= 0.0:
 		_melden_in = 0.2
 		_melde_stand()
+		TerrainWelt.stoppe(&"stand", um)
 
 
 func _exit_tree() -> void:
@@ -928,8 +937,10 @@ func _tupfe_einmal(ort: Vector2, dt: float) -> void:
 func _tupfe(orte: PackedVector2Array, dt: float) -> void:
 	if Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang) and _e.druck and _zeiger[_maler].art == "pen":
 		_pinsel.staerke = (_e.glattstaerke if _glatt else _e.staerke) / 100.0 * lerpf(0.15, 1.6, _druck)
+	var um := Time.get_ticks_usec()
 	for ort in orte:
 		_tupfe_einmal(ort, dt / orte.size())
+	TerrainWelt.stoppe(&"malen/pinsel", um)
 	# Dauert die Vorschau laenger, seltener zeichnen, damit der Pinsel fluessig bleibt.
 	var jetzt := Time.get_ticks_usec()
 	if jetzt < _naechste_vorschau or not _welten.any(func(w: Welt) -> bool: return w.malt and w.offen_ebenen != 0):
@@ -1096,10 +1107,13 @@ func _beende_strich() -> void:
 		w.pinsel.umgebung = Callable()
 		if not w.pinsel.bereich.has_area() and not w.pinsel.ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
 			continue
+		var um := Time.get_ticks_usec()
 		var strich := w.pinsel.beende()
+		um = TerrainWelt.stoppe(&"loslassen/rechnen", um)
 		if strich.is_empty() or (w != _w and strich.vorher == strich.nachher): # Nebenan nur gestreift.
 			continue
 		w.terrain.aktualisiere(w.pinsel.bereich, w.pinsel.ebenen)
+		TerrainWelt.stoppe(&"loslassen/aufbauen", um)
 		teile.append({ welt = w, vorher = strich.vorher, nachher = strich.nachher })
 		gemalt.append(w)
 	if teile:

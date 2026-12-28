@@ -10,6 +10,7 @@ const Paket := preload("terrain_paket.gd")
 const Qr := preload("terrain_qr.gd")
 const Lager := preload("terrain_lager.gd")
 const Szene := preload("terrain_szene.gd")
+const MESSUNG := "res://entwicklung/messung_empfang.gd" ## Gibt es nur im Projekt, in dem das Addon entsteht.
 
 var server := Server.new()
 ## Uebernimmt Karten, je { terrain, vorher, nachher }, und verschobene Objekte, je { knoten, vorher, nachher }. Das Plugin
@@ -110,6 +111,8 @@ static func anzeigename(t: TerrainWelt) -> String:
 func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionary:
 	if weg == "/godot/app/teile" and art == "POST":
 		return { code = 200, inhalt = _lager.hole(inhalt.get_string_from_ascii().split("\n", false)) }
+	if weg == "/godot/messung" and art == "POST" and ResourceLoader.exists(MESSUNG):
+		return load(MESSUNG).nimm(inhalt)
 	var mit_modellen := weg.ends_with("/modelle") # Auch die der Objekte, die in der Szene stehen.
 	var fuer_app := weg.begins_with("/godot/app/")
 	if not (art == "GET" and weg in ["/godot/karte", "/godot/karte/modelle", "/godot/app/karte", "/godot/app/karte/modelle"]) and not (art == "POST" and weg == "/godot/karte"):
