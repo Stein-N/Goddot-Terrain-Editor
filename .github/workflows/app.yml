@@ -27,7 +27,7 @@ env:
 jobs:
   bauen:
     name: iPad und iPhone
-    runs-on: macos-15-intel # Die Macs mit Apple-Chip (macos-latest) sind oft stundenlang ausgebucht. Der Ablauf passt fuer beide.
+    runs-on: macos-26-intel # Godot 4.8 braucht das SDK aus Xcode 26. Die Macs mit Apple-Chip (macos-26) sind oft stundenlang ausgebucht, der Ablauf passt fuer beide.
     timeout-minutes: 60
     defaults:
       run:
@@ -47,7 +47,7 @@ jobs:
           exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet "scons==$SCONS"
-          "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=template_release ios_min_version=15.0
+          "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=template_release ios_min_version=15.0 build_profile=klassen.json
           cp terrain_oberflaeche.gdextension ..
           ls -la ../bin
 
