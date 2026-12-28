@@ -13,6 +13,18 @@ static NSString *als_nsstring(const String &p_text) {
 	return [NSString stringWithUTF8String:utf8.get_data()] ?: @"";
 }
 
+// Kritzeln haelt Striche mit dem Pencil zurueck, um zu pruefen, ob sie Handschrift sind. Hier wird gemalt, nicht geschrieben.
+static void ohne_kritzeln(UIView *p_ansicht) {
+	for (id<UIInteraction> i in [p_ansicht.interactions copy]) {
+		if ([i isKindOfClass:[UIScribbleInteraction class]] || [i isKindOfClass:[UIIndirectScribbleInteraction class]]) {
+			[p_ansicht removeInteraction:i];
+		}
+	}
+	for (UIView *v in p_ansicht.subviews) {
+		ohne_kritzeln(v);
+	}
+}
+
 static UIViewController *oberster() {
 	UIWindow *fenster = nil;
 	for (UIScene *szene in UIApplication.sharedApplication.connectedScenes) {
@@ -208,6 +220,7 @@ static UIViewController *oberster() {
 
 - (void)webView:(WKWebView *)w didFinishNavigation:(WKNavigation *)n {
 	self.bereit = YES;
+	ohne_kritzeln(w);
 	NSArray<NSString *> *liste = [self.wartet copy];
 	[self.wartet removeAllObjects];
 	for (NSString *js in liste) {

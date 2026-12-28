@@ -392,7 +392,6 @@ App und Addon müssen zusammenpassen. Meldet die App verschiedene Versionen, ins
 - **Beim Verbinden** zeigt sie, wie viele Assets schon geladen sind, und bereitet danach alle Texturen, Modelle und Shader vor. Das dauert beim ersten Mal am längsten, dafür hängt später beim Malen nichts mehr.
 - **Eigene Shader** an Modellen kommen mit, auch ihre eigenen `.gdshaderinc`. Skripte, Animationen und Kollisionen bleiben in Godot.
 - **Entwickeln am PC:** `godot --path . res://app/app.tscn` startet die App, die Bedienung steht dann unter `http://127.0.0.1:8075`. Nach neuen Symbolen `tools/app_bauen.gd` aufrufen. Das native Modul liegt in `app/ios/modul` und lässt sich nur auf einem Mac bauen, das erledigt `.github/workflows/app.yml`.
-- **Messen auf dem Gerät:** Von Hand gestartete Läufe von `app.yml` bauen eine Entwicklungsfassung. Sie schickt alle zwei Sekunden an Godot, was jedes Bild kostet: Rechenzeit je Teil, Zeichnen, Grafikchip, Zeichenaufrufe und Speicher. Das geht nur mit diesem Projekt, denn nur hier gibt es den Ordner `entwicklung`. Die Werte landen in `release/messung`, `godot --headless --path . --script res://entwicklung/messung_zeigen.gd` fasst die neuesten zusammen. In Releases fehlt die Messung ganz.
 
 ## Karten verbinden
 

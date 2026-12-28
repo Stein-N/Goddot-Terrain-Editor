@@ -14,6 +14,7 @@ signal fortschritt(text: String, da: int, alles: int, mehr: String)
 var speicher := Speicher.new()
 var basis := ""
 var schluessel := ""
+var frist := 60.0 ## Sekunden, die eine Anfrage dauern darf. 0: beliebig lange.
 var mit_modellen := false ## Auch die Modelle der Objekte, die in der Szene stehen.
 
 
@@ -88,11 +89,6 @@ func sende(inhalt: PackedByteArray) -> Dictionary:
 	return { fehler = "", text = String(antwort.get("text", "")), staende = antwort.get("staende", {}) }
 
 
-## Schickt Messwerte, nur in Entwicklungsfassungen, siehe entwicklung/app_messung.gd.
-func sende_messung(inhalt: PackedByteArray) -> Dictionary:
-	return await _frage(HTTPClient.METHOD_POST, "/godot/messung", inhalt)
-
-
 static func _mb(bytes: int) -> String:
 	return ("%.1f" % (bytes / 1048576.0)).replace(".", ",")
 
@@ -117,7 +113,7 @@ func _frage(art: HTTPClient.Method, weg: String, inhalt := PackedByteArray()) ->
 	if basis.is_empty():
 		return { fehler = "Verbinde dich zuerst mit Godot." }
 	var anfrage := HTTPRequest.new()
-	anfrage.timeout = 60.0
+	anfrage.timeout = frist
 	anfrage.use_threads = true
 	anfrage.download_chunk_size = 1 << 18
 	add_child(anfrage)
@@ -130,7 +126,7 @@ func _frage(art: HTTPClient.Method, weg: String, inhalt := PackedByteArray()) ->
 	if e[1] == 403:
 		return { fehler = "Dieser Code gilt nicht mehr. Scanne den QR-Code in Godot noch einmal." }
 	if e[1] == 404:
-		return { fehler = "Das Addon in Godot kennt die App noch nicht. Aktualisiere es.", unbekannt = true }
+		return { fehler = "Das Addon in Godot kennt die App noch nicht. Aktualisiere es." }
 	if e[1] != 200:
 		var a: Variant = JSON.parse_string((e[3] as PackedByteArray).get_string_from_utf8())
 		return { fehler = String(a.text) if a is Dictionary and a.get("text") is String else "Godot hat die Anfrage abgelehnt (%d)." % e[1] }

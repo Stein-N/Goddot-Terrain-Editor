@@ -3,9 +3,6 @@ extends SceneTree
 ## Aufruf: godot --headless --path . --script res://tests/test_app.gd
 
 const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
-const Empfang := preload("res://entwicklung/messung_empfang.gd")
-const Zeigen := preload("res://entwicklung/messung_zeigen.gd")
-const Messung := preload("res://entwicklung/app_messung.gd")
 const Lager := preload("res://addons/terrain_editor/terrain_lager.gd")
 const Vorlage := preload("res://addons/terrain_editor/terrain_vorlage.gd")
 const Tablet := preload("res://addons/terrain_editor/terrain_tablet.gd")
@@ -26,8 +23,6 @@ func _laufe() -> void:
 	_pruefe_paket()
 	_pruefe_symbole()
 	_pruefe_speicher()
-	Empfang.ordner = "user://test_messung"
-	_pruefe_messung()
 	await _pruefe_ablauf()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -227,19 +222,6 @@ func _pruefe_speicher() -> void:
 	DirAccess.remove_absolute(ORDNER)
 
 
-## Die Messung gehoert nur in Entwicklungsfassungen.
-func _pruefe_messung() -> void:
-	print("Messung")
-	var c := ConfigFile.new()
-	c.load("res://export_presets.cfg")
-	_pruefe(Array(c.get_sections()).filter(func(s: String) -> bool: return c.has_section_key(s, "exclude_filter")).all(func(s: String) -> bool: return "entwicklung/*" in String(c.get_value(s, "exclude_filter")).split(",")), "Kein Export nimmt sie von selbst mit")
-	var ablauf := FileAccess.get_file_as_string("res://.github/workflows/app.yml")
-	_pruefe(ablauf.contains("- name: Messung einschalten\n        if: github.event_name == 'workflow_dispatch'"), "Nur von Hand gestartete Laeufe schalten sie ein")
-	_pruefe(Empfang.nimm("kein JSON".to_utf8_buffer()).code == 400 and Empfang.nimm("[{\"art\":\"anderes\"}]".to_utf8_buffer()).code == 400 and Empfang.datei.is_empty(), "Unsinn schreibt nichts")
-	var takt := { bild = 33.0, skript = 20.0, zeichnen = 3.0, server = 2.0, grafik = 6.0 }
-	_pruefe(Zeigen.woran(takt, 0.9) == "Rechenzeit" and Zeigen.woran(takt.merged({ skript = 3.0, grafik = 21.0 }, true), 0.9) == "Grafikchip" and Zeigen.woran(takt.merged({ skript = 3.0, zeichnen = 25.0, grafik = 0.0 }, true), 0.9) == "Grafikchip" and Zeigen.woran(takt.merged({ bild = 16.7 }, true)) == "nichts", "Der Bericht nennt, woran es haengt")
-
-
 ## Haengt die App, kommen alle Stiftpunkte auf einmal. Der Strich muss trotzdem dem Bogen folgen, nicht der Geraden ans Ende.
 func _pruefe_bogen(b: Bruecke, e: Node) -> void:
 	var gross: Vector2 = e.get_viewport().get_visible_rect().size
@@ -265,25 +247,49 @@ func _pruefe_bogen(b: Bruecke, e: Node) -> void:
 	await process_frame
 
 
-## Beim Malen von vorhin sind Messwerte entstanden, die jetzt in Godot ankommen.
-func _pruefe_messwerte(app: Node) -> void:
-	var m: Node = app.get_children().filter(func(n: Node) -> bool: return n.get_script() == Messung)[0]
-	_pruefe(TerrainWelt.stoppuhr.is_valid() and await _warte(func() -> bool: return m._gemeldet), "Die Messwerte kommen in Godot an")
-	var text := FileAccess.get_file_as_string(Empfang.datei)
-	_pruefe(text.begins_with("{") and text.contains("\"art\":\"geraet\"") and not text.contains("0123456789abcdef01"), "Vorn steht das Geraet, der Schluessel nirgends")
-	m._sendet = true # Ab hier von Hand.
-	m.zeilen.clear()
-	m._bilder.clear()
-	m._zustand = "see"
-	for ms: float in [16.0, 40.0]:
-		m._bilder.append({ bild = ms, skript = ms - 6.0, zeichnen = 2.0, server = 1.0, grafik = 3.0, teile = { &"vorschau/wasser": int(ms * 500.0) } })
-	m._schliesse_fenster()
-	var z: Dictionary = m.zeilen[0]
-	_pruefe(z.bilder == 2 and z.verpasst == 1 and z.bild == [28.0, 16.0, 40.0] and z.teile["vorschau/wasser"] == [14.0, 20.0] and z.laengstes.teile["vorschau/wasser"] == 20.0, "Zusammengefasst wird richtig")
-	var bericht := Zeigen.bericht(JSON.stringify({ art = "geraet", geraet = "iPad" }) + "\n" + JSON.stringify(z))
-	_pruefe(bericht.contains("geraet iPad") and bericht.contains("50%") and bericht.contains("vorschau/wasser 14.0 / 20.0") and bericht.contains("Rechenzeit"), "Der Bericht zeigt es")
-	m.free()
-	_pruefe(not TerrainWelt.stoppuhr.is_valid(), "Ohne Messung laeuft keine Stoppuhr")
+## See und Meer legen beim Malen nur Farbe auf den Boden, gerechnet wird beim Loslassen.
+func _pruefe_ueberzug(b: Bruecke, e: Node) -> void:
+	var gross: Vector2 = e.get_viewport().get_visible_rect().size
+	var d: TerrainDaten = e._terrain.daten
+	var zeile := func(vorgang: String, p: Vector2) -> String:
+		var s: Vector2 = e._kamera.unproject_position(Vector3(p.x, e._hoehe_bei(p), p.y)) / gross
+		return "z|%s|7|pen|%.5f|%.5f|0.8|-1|0|0" % [vorgang, s.x, s.y]
+	var schritte: int = e._zurueck.size()
+	var hoehen := d.hoehen.duplicate()
+	b.js.clear()
+	b.zeilen.append_array(["e|werkzeug|see", "e|groesse|6", "e|umkehren|0", zeile.call("ab", Vector2(-12, 0))])
+	await process_frame
+	await process_frame
+	for i in range(1, 25):
+		b.zeilen.append(zeile.call("zieht", Vector2(-12 + i, 4.0 * sin(i / 4.0))))
+		await process_frame
+	await process_frame
+	var stuecke := Array(b.js).filter(func(z: String) -> bool: return z.begins_with("terrainWeb.ueberzug(\"M"))
+	_pruefe(stuecke.size() > 15 and stuecke.all(func(z: String) -> bool: return z.ends_with(",false)")) and d.hoehen == hoehen and e._maler == 7, "Beim Malen von Wasser kommt nur Farbe dazu, der Boden bleibt (%d Stuecke)" % stuecke.size())
+	b.js.clear()
+	e._stelle_kamera()
+	await process_frame
+	await process_frame
+	_pruefe(b.hat("terrainWeb.spur(\"\"") and Array(b.js).filter(func(z: String) -> bool: return z.begins_with("terrainWeb.ueberzug(")).size() == 1, "Bewegt sich die Kamera, wird die Farbe neu gelegt")
+	b.js.clear()
+	b.zeilen.append(zeile.call("auf", Vector2(12, 4.0 * sin(6.0))))
+	_pruefe(await _warte(func() -> bool: return e._zurueck.size() == schritte + 1) and range(25).all(func(i: int) -> bool: return d.wasser_bei(Vector2(-12 + i, 4.0 * sin(i / 4.0))) > TerrainDaten.KEIN_WASSER), "Nach dem Loslassen steht das Wasser auf dem ganzen Weg")
+	var zu_frueh: bool = b.hat("terrainWeb.spur(\"\"") and e._terrain.hole_meer_nach()
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.spur(\"\"")) and not zu_frueh and e._maler == -1 and e._terrain._wasser.any(func(m: MeshInstance3D) -> bool: return m.mesh != null), "Die Farbe geht erst, wenn das Wasser zu sehen ist")
+	b.zeilen.append("b|zurueck|")
+	await process_frame
+	await process_frame
+	_pruefe(d.hoehen == hoehen and d.wasser.count(TerrainDaten.KEIN_WASSER) == d.wasser.size(), "Ein Schritt nimmt den ganzen See zurueck")
+	b.js.clear()
+	b.zeilen.append_array(["e|umkehren|1", zeile.call("ab", Vector2(0, 0))])
+	await process_frame
+	await process_frame
+	_pruefe(Array(b.js).any(func(z: String) -> bool: return z.begins_with("terrainWeb.ueberzug(") and z.ends_with(",true)")), "Zuschuetten zeigt eine andere Farbe")
+	b.zeilen.append_array([zeile.call("auf", Vector2(0, 0)), "e|umkehren|0"])
+	for i in 4:
+		await process_frame
+	while e._zurueck.size() > schritte:
+		e._befiehl("zurueck", "")
 
 
 func _warte(auf: Callable, sekunden := 20.0) -> bool:
@@ -354,6 +360,7 @@ func _pruefe_ablauf() -> void:
 	var app: Node = load("res://app/app.tscn").instantiate()
 	var b := Bruecke.new()
 	app.bruecke = b
+	app.verbindung.frist = 0.0 # Mit --fixed-fps laeuft die Uhr viel zu schnell ab. Wie lange es hoechstens dauert, regelt _warte().
 	root.add_child(app)
 	_pruefe(b.html.contains("window.APP = ") and not b.html.contains("$GODOT") and b.html.contains("data:image/svg+xml;base64,"), "Die Seite kommt ohne Engine und mit Symbolen")
 	b.scanne()
@@ -380,8 +387,8 @@ func _pruefe_ablauf() -> void:
 		await process_frame
 	b.zeilen.append("z|auf|7|pen|0.56|0.5|0|0|0|0")
 	_pruefe(await _warte(func() -> bool: return e._zurueck.size() == 1) and e._ungesendet, "Der Stift malt")
-	await _pruefe_messwerte(app)
 	await _pruefe_bogen(b, e)
+	await _pruefe_ueberzug(b, e)
 	b.zeilen.append("b|senden|")
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and t.daten.hoehen == e._terrain.daten.hoehen and t.daten.typen[0] == turm, "Die Aenderung kommt in Godot an, mit dem Original")
 	_pruefe(await _warte(func() -> bool: return not e._ungesendet), "Danach ist nichts mehr offen")
@@ -408,9 +415,6 @@ func _pruefe_ablauf() -> void:
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainApp.fehler(\"Godot ist nicht zu erreichen")), "Ohne Godot gibt es einen Hinweis")
 	for name_: String in teile:
 		DirAccess.remove_absolute(app.verbindung.speicher._pfad(name_))
-	for datei in DirAccess.get_files_at(Empfang.ordner):
-		DirAccess.remove_absolute(Empfang.ordner.path_join(datei))
-	DirAccess.remove_absolute(Empfang.ordner)
 	for datei: String in ["user://letztes_paket.bin", "user://app.cfg", "user://terrain_karte.res"]:
 		DirAccess.remove_absolute(datei)
 	app.free()

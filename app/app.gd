@@ -14,7 +14,6 @@ const Vorwaermen := preload("res://web/web_vorwaermen.gd")
 const HUELLE := "res://web/huelle.html"
 const SYMBOLE := "res://app/symbole.json" ## Alle SVGs des Addons, denn im Export stecken sonst nur kleine Bilder davon.
 const EINSTELLUNGEN := "user://app.cfg"
-const MESSUNG := "res://entwicklung/app_messung.gd" ## Fehlt in Releases, siehe export_presets.cfg.
 
 var verbindung := Verbindung.new()
 var web := Web.new()
@@ -137,10 +136,6 @@ func _starte(paket: PackedByteArray) -> void:
 	editor._teile = verbindung.speicher.lies
 	_stelle_licht_ein()
 	add_child(editor)
-	if ResourceLoader.exists(MESSUNG):
-		var messung: Node = load(MESSUNG).new()
-		messung.app = self
-		add_child(messung)
 
 
 ## Licht und Schatten der Szene sind auf den Browser abgestimmt, der mit OpenGL zeichnet. Mit Metal und Vulkan gelten

@@ -30,7 +30,7 @@ const WERKZEUGE := {
 	radierer = W.RADIERER, linie = W.LINIE, anschluss = W.ANSCHLUSS, verschieben = W.AUSWAHL,
 }
 const REIHEN := [W.MAUER, W.STEG, W.BRUECKE, W.BUSCH, W.PFLANZE, W.OBJEKT] ## Setzen alle eine Reihe, nur aus anderen Typen.
-enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT, ZIEHT_FLAECHE, ZIEHT_OBJEKT } ## Was der Zeiger tut, der gerade arbeitet.
+enum Tut { MALT, ZIEHT_LINIE, STEMPELT, KLEBT, ZIEHT_PUNKT, ZIEHT_FLAECHE, ZIEHT_OBJEKT, ZIEHT_WASSER } ## Was der Zeiger tut, der gerade arbeitet.
 const FARBE := Color(1.0, 0.95, 0.4)
 const FARBE_WEG := Color(1.0, 0.4, 0.35)
 const FARBE_GLATT := Color(0.45, 0.8, 1.0)
@@ -103,6 +103,8 @@ var _pfad := PackedVector2Array() ## Verlauf einer Linie, die gerade gezogen wir
 var _gerade := false
 var _winkel := false
 var _band_neu := false
+var _ueberzogen := 0 ## So viele Punkte von _pfad liegen beim Malen von See und Meer schon unter dem blauen Ueberzug.
+var _farbe_bleibt := false ## Das Becken ist fertig, das Wasser folgt in den naechsten Bildern. So lange bleibt der Ueberzug.
 var _linie_fertig := false ## Losgelassen, gerechnet wird im naechsten Bild. Bis dahin ist die ganze Spur zu sehen.
 var _linie_gezeigt := false ## Sie steht schon im Bild, es fehlt nur die Nacharbeit.
 var _kleber_offen: Array[Dictionary] = [] ## Teile eines Schritts, denen die Aufkleber erst im naechsten Bild folgen. Auf Mauern dauert das Abtasten.
@@ -213,18 +215,15 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if _laedt:
 		return
-	var um := Time.get_ticks_usec()
 	if _kleber_offen: # Vor allem anderen, denn die naechste Nachricht kann die Karte schon wieder aendern.
 		for t in _kleber_offen:
 			t.welt.bild.aktualisiere(_wo_boden(t.welt, t.nachher), wo_objekte(t.vorher, t.nachher))
 		_kleber_offen = []
-		um = TerrainWelt.stoppe(&"aufkleber", um)
 	if _linie_fertig:
 		if _linie_gezeigt:
 			_beende_strich()
 		else:
 			_zeige_linie()
-		um = TerrainWelt.stoppe(&"linie", um)
 	if _web:
 		_rueckstand.append_array(String(_web.nimm()).split("\n", false))
 		if _rueckstand or _maler >= 0:
@@ -235,20 +234,20 @@ func _process(delta: float) -> void:
 				_verarbeite(_rueckstand[i])
 			i += 1
 		_rueckstand = _rueckstand.slice(i)
-		um = TerrainWelt.stoppe(&"eingaben", um)
 	if _maler >= 0 and _tut == Tut.MALT:
 		_male_weiter(minf(delta, 0.1))
-		um = TerrainWelt.stoppe(&"malen", um)
 	if _band_neu:
 		_band_neu = false
 		_zeige_band()
 		_zeige_pinsel()
-		um = TerrainWelt.stoppe(&"band", um)
 	if _maler < 0 and not _linie_fertig: # Solange gemalt wird, hat der Strich Vorrang.
+		var offen := false
 		for w in _welten:
 			if w.terrain.hole_meer_nach():
+				offen = true
 				break
-		um = TerrainWelt.stoppe(&"meer", um)
+		if _farbe_bleibt and not offen:
+			_entferne_band()
 	if _sichern_in > 0.0 and _maler < 0:
 		_sichern_in -= delta
 		if _sichern_in <= 0.0:
@@ -256,14 +255,12 @@ func _process(delta: float) -> void:
 				ResourceSaver.save(_terrain.daten, SICHERUNG, ResourceSaver.FLAG_COMPRESS)
 			else:
 				_schreibe(UNGESENDET, _antwort())
-			um = TerrainWelt.stoppe(&"sichern", um)
 	if _ist_bild_faellig(Time.get_ticks_usec()) and _grenze == BILDER:
 		_miss_tempo()
 	_melden_in -= delta
 	if _melden_in <= 0.0:
 		_melden_in = 0.2
 		_melde_stand()
-		TerrainWelt.stoppe(&"stand", um)
 
 
 func _exit_tree() -> void:
@@ -334,7 +331,7 @@ func _ist_ueberholt(i: int) -> bool:
 	var nr := _rueckstand[i].get_slice("|", 2)
 	if nr.to_int() == _maler and _tut in [Tut.ZIEHT_LINIE, Tut.KLEBT]:
 		return false
-	if nr.to_int() == _maler and _tut == Tut.MALT and _stift != Vector2.INF:
+	if nr.to_int() == _maler and _tut in [Tut.MALT, Tut.ZIEHT_WASSER] and _stift != Vector2.INF:
 		var t := _rueckstand[i].split("|")
 		if _punkt(Vector2(t[4].to_float(), t[5].to_float())).distance_to(_punkt(_stift)) >= PINSELWEG * _skala:
 			return false
@@ -508,7 +505,7 @@ func _nimm_zeiger(vorgang: String, nr: int, art: String, ort: Vector2, druck: fl
 			if nr == _maler:
 				if vorgang == "auf" and _tut != Tut.KLEBT:
 					_ziehe(ort)
-				if _tut == Tut.ZIEHT_LINIE:
+				if _tut in [Tut.ZIEHT_LINIE, Tut.ZIEHT_WASSER]:
 					_linie_fertig = true
 				else:
 					_beende_strich()
@@ -587,6 +584,8 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 		_waehle_hang(_haenge.bei(_w.lokal(_ort)))
 		_zeiger[nr].ruht = true
 		return true
+	if _farbe_bleibt:
+		_entferne_band()
 	_maler = nr
 	_druck = druck
 	_umgekehrt = umkehren
@@ -611,6 +610,11 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 		_pfad = PackedVector2Array([_ort])
 		_gerade = strg or _e.gerade or _e.winkel or _werkzeug == W.RAMPE
 		_winkel = _e.winkel or (strg and umschalt)
+		_band_neu = true
+	elif _pinsel.werkzeug in [W.SEE, W.MEER]:
+		_tut = Tut.ZIEHT_WASSER # Becken, Ufer und Wasser entstehen erst beim Loslassen, bis dahin liegt Farbe auf dem Boden.
+		_pfad = PackedVector2Array([_ort])
+		_ueberzogen = 0
 		_band_neu = true
 	else:
 		_tut = Tut.MALT
@@ -643,6 +647,12 @@ func _ziehe(bild: Vector2) -> void:
 				var ab := _ort - _pfad[0]
 				_ort = _pfad[0] + Vector2.from_angle(snappedf(ab.angle(), PI / 4.0)) * ab.length()
 			_band_neu = true # Damit wandert auch der Pinselkreis, einmal je Bild.
+		Tut.ZIEHT_WASSER:
+			_finde_ort(bild)
+			_stift = bild
+			if _pfad[-1].distance_to(_ort) > 0.2:
+				_pfad.append(_ort)
+			_band_neu = true
 		_:
 			_finde_ort(bild)
 			if _tut == Tut.MALT and _maler >= 0:
@@ -663,7 +673,7 @@ func _finde_ort(bild: Vector2) -> void:
 	var s := _strahl(bild)
 	var klebt := _werkzeug == W.AUFKLEBER
 	# Waehrend eines Strichs zaehlt der Boden von vorher, sonst wandert der Pinsel dem Boden hinterher, den er anhebt.
-	var strich := _maler >= 0 and _tut in [Tut.MALT, Tut.ZIEHT_LINIE]
+	var strich := _maler >= 0 and _tut in [Tut.MALT, Tut.ZIEHT_LINIE, Tut.ZIEHT_WASSER]
 	var naechste := INF
 	var hier := Vector2.INF
 	if klebt:
@@ -905,31 +915,43 @@ func _melde_tiefe() -> void:
 #region Malen
 
 func _male_weiter(dt: float) -> void:
-	var orte := PackedVector2Array()
 	if _strecke.is_empty() or _strecke[-1] != _ort:
 		_strecke.append(_ort)
+	var orte := _schritte_entlang(_zuletzt, _strecke)
+	_strecke.clear()
+	if orte.is_empty() and Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang):
+		orte.append(_ort)
+	_zuletzt = _ort
+	_tupfe(orte, dt)
+
+
+## Wo der Pinsel ansetzt, wenn er von "start" aus diese Strecke abfaehrt: in gleichen Schritten, der letzte genau am Ende.
+func _schritte_entlang(start: Vector2, strecke: PackedVector2Array) -> PackedVector2Array:
+	var orte := PackedVector2Array()
 	var lang := 0.0
-	var von := _zuletzt
-	for p in _strecke:
+	var von := start
+	for p in strecke:
 		lang += von.distance_to(p)
 		von = p
-	# In gleichen Schritten den ganzen Weg entlang, nicht geradewegs ans Ende.
 	var schritte := ceili(lang / maxf(_pinsel.radius * 0.35, 0.25))
 	var da := 0.0
-	von = _zuletzt
-	for p in _strecke:
+	von = start
+	for p in strecke:
 		var stueck := von.distance_to(p)
 		while orte.size() < schritte - 1 and lang * (orte.size() + 1.0) / schritte <= da + stueck:
 			orte.append(von.lerp(p, (lang * (orte.size() + 1.0) / schritte - da) / stueck))
 		da += stueck
 		von = p
 	if schritte:
-		orte.append(_ort)
-	_strecke.clear()
-	if orte.is_empty() and Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang):
-		orte.append(_ort)
-	_zuletzt = _ort
-	_tupfe(orte, dt)
+		orte.append(strecke[-1])
+	return orte
+
+
+## Malt See oder Meer den ganzen gezogenen Weg entlang.
+func _male_wasser() -> void:
+	_tupfe_einmal(_pfad[0], 0.033)
+	for ort in _schritte_entlang(_pfad[0], _pfad.slice(1)):
+		_tupfe_einmal(ort, 0.033)
 
 
 ## Laesst den laufenden Strich auch auf dieser Karte malen. Alle folgen der Hoehe, an der er begonnen hat.
@@ -967,10 +989,8 @@ func _tupfe_einmal(ort: Vector2, dt: float) -> void:
 func _tupfe(orte: PackedVector2Array, dt: float) -> void:
 	if Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang) and _e.druck and _zeiger[_maler].art == "pen":
 		_pinsel.staerke = (_e.glattstaerke if _glatt else _e.staerke) / 100.0 * lerpf(0.15, 1.6, _druck)
-	var um := Time.get_ticks_usec()
 	for ort in orte:
 		_tupfe_einmal(ort, dt / orte.size())
-	TerrainWelt.stoppe(&"malen/pinsel", um)
 	# Dauert die Vorschau laenger, seltener zeichnen, damit der Pinsel fluessig bleibt.
 	var jetzt := Time.get_ticks_usec()
 	if jetzt < _naechste_vorschau or not _welten.any(func(w: Welt) -> bool: return w.malt and w.offen_ebenen != 0):
@@ -1025,6 +1045,9 @@ func _beende_alles() -> void:
 ## Zeigt eine losgelassene Linie, so frueh es geht. Rueckgaengig, das Flussnetz und die Umgebung folgen ein Bild spaeter.
 func _zeige_linie() -> void:
 	_linie_gezeigt = true
+	if _tut == Tut.ZIEHT_WASSER: # Zu sehen ist es erst nach der Nacharbeit, bis dahin bleibt die Farbe liegen.
+		_male_wasser()
+		return
 	_ziehe_linie(true)
 	for w in _welten:
 		if w.malt:
@@ -1121,6 +1144,9 @@ func _beende_strich() -> void:
 		Tut.ZIEHT_LINIE:
 			if not gezeigt:
 				_ziehe_linie()
+		Tut.ZIEHT_WASSER:
+			if not gezeigt:
+				_male_wasser()
 		Tut.ZIEHT_FLAECHE:
 			_maler = -1
 			_fuelle()
@@ -1137,19 +1163,19 @@ func _beende_strich() -> void:
 		w.pinsel.umgebung = Callable()
 		if not w.pinsel.bereich.has_area() and not w.pinsel.ebenen & (TerrainDaten.Ebene.OBJEKTE | TerrainDaten.Ebene.AUFKLEBER):
 			continue
-		var um := Time.get_ticks_usec()
 		var strich := w.pinsel.beende()
-		um = TerrainWelt.stoppe(&"loslassen/rechnen", um)
 		if strich.is_empty() or (w != _w and strich.vorher == strich.nachher): # Nebenan nur gestreift.
 			continue
 		w.terrain.aktualisiere(w.pinsel.bereich, w.pinsel.ebenen)
-		TerrainWelt.stoppe(&"loslassen/aufbauen", um)
 		teile.append({ welt = w, vorher = strich.vorher, nachher = strich.nachher })
 		gemalt.append(w)
 	if teile:
 		teile.append_array(_schliesse_naehte(gemalt))
 		_merke(teile)
-	_entferne_band() # Erst jetzt ist das Ergebnis an seiner Stelle.
+	if _tut == Tut.ZIEHT_WASSER and teile:
+		_farbe_bleibt = true
+	else:
+		_entferne_band() # Erst jetzt ist das Ergebnis an seiner Stelle.
 	if _tut == Tut.STEMPELT and _werkzeug != W.BAUM and _e.form_wuerfelt:
 		_e.form_drehung = float(randi_range(0, 359))
 		_web.wert("form_drehung", _e.form_drehung)
@@ -1305,7 +1331,12 @@ func _linie() -> PackedVector2Array:
 ## Zeigt die gezogene Linie als farbiges Band. Es liegt als eigene Ebene ueber dem Bild und nicht im 3D-Raum: So steht es
 ## auch dann noch da, wenn Godot nach dem Loslassen rechnet. Die Kamera ruht dabei, darum passt es immer zum Boden.
 func _zeige_band() -> void:
-	if _web == null or _maler < 0 or _tut != Tut.ZIEHT_LINIE:
+	if _web == null or _maler < 0:
+		return
+	if _tut == Tut.ZIEHT_WASSER:
+		_zeige_ueberzug()
+		return
+	if _tut != Tut.ZIEHT_LINIE:
 		return
 	var pfad := _linie()
 	if pfad.size() < 2 or (pfad.size() == 2 and pfad[0].distance_to(pfad[-1]) < 0.05):
@@ -1318,6 +1349,35 @@ func _zeige_band() -> void:
 			halb = maxf(0.3, (_pinsel.reihen - 1) * _pinsel.abstand * 0.5)
 	var bild := get_viewport().get_visible_rect().size
 	_web.spur(_als_form(Pinsel._versetze(pfad, halb), Pinsel._versetze(pfad, -halb)), bild.x, bild.y, "wasser" if _pinsel.werkzeug == W.FLUSS else "")
+
+
+## Faerbt beim Malen von See und Meer, was der Pinsel ueberstrichen hat, je Aufruf nur das neue Stueck.
+func _zeige_ueberzug() -> void:
+	var form := ""
+	while _ueberzogen < _pfad.size():
+		var hier := _pfad[_ueberzogen]
+		var davor := _pfad[maxi(_ueberzogen - 1, 0)]
+		# Auf langen Stuecken soll die Farbe dem Boden folgen.
+		var stuecke := maxi(ceili(davor.distance_to(hier) / 4.0), 1)
+		for i in stuecke:
+			var um := _pinselrand(davor.lerp(hier, i / float(stuecke)))
+			um.append_array(_pinselrand(davor.lerp(hier, (i + 1.0) / stuecke)))
+			form += _als_form(Geometry2D.convex_hull(um))
+		_ueberzogen += 1
+	if form:
+		var bild := get_viewport().get_visible_rect().size
+		_web.ueberzug(form, bild.x, bild.y, _umgekehrt)
+
+
+## Der Rand des Pinsels an diesem Ort.
+func _pinselrand(ort: Vector2) -> PackedVector2Array:
+	var r := _pinsel.radius
+	if _pinsel.eckig:
+		return [ort + Vector2(-r, -r), ort + Vector2(r, -r), ort + Vector2(r, r), ort + Vector2(-r, r)]
+	var aus := PackedVector2Array()
+	for i in 20:
+		aus.append(ort + Vector2.from_angle(TAU * i / 20.0) * r)
+	return aus
 
 
 ## Umriss aus Punkten auf dem Boden, "zurueck" laeuft rueckwaerts, als Pfad fuer SVG.
@@ -1334,6 +1394,7 @@ func _als_form(hin: PackedVector2Array, zurueck := PackedVector2Array()) -> Stri
 
 func _entferne_band() -> void:
 	_band_neu = false
+	_farbe_bleibt = false
 	if _web:
 		_web.spur("", 1.0, 1.0, "")
 
@@ -1401,6 +1462,12 @@ func _zeige_feld(feld: Rect2) -> void:
 
 
 func _stelle_kamera() -> void:
+	if _farbe_bleibt:
+		_entferne_band()
+	elif _maler >= 0 and _tut == Tut.ZIEHT_WASSER: # Mit dem Mausrad geht das auch beim Malen. Dann liegt die Farbe woanders.
+		_entferne_band()
+		_ueberzogen = 0
+		_band_neu = true
 	var feld := _feld()
 	_ziel.x = clampf(_ziel.x, feld.position.x, feld.end.x)
 	_ziel.z = clampf(_ziel.z, feld.position.y, feld.end.y)

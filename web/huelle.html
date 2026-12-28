@@ -14,6 +14,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2024; col
 #spur { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #spur path { fill: rgba(255, 242, 102, .45); }
 #spur.wasser path { fill: rgba(58, 150, 235, .7); }
+#s_ueberzug { opacity: .6; } /* Fuer alle Stuecke zusammen, damit sie sich nicht gegenseitig verdunkeln. */
+#spur #s_ueberzug path { fill: rgb(58, 150, 235); }
+#spur #s_ueberzug.weg path { fill: rgb(255, 102, 89); }
 #spur polyline { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .85; vector-effect: non-scaling-stroke; }
 /* Laeuft auch weiter, waehrend Godot rechnet und die Seite sonst stillsteht. */
 #spur.rechnet { will-change: opacity; animation: rechnet .5s .15s ease-in-out infinite alternate; }
@@ -124,7 +127,7 @@ $GODOT_HEAD_INCLUDE
 </head>
 <body>
 <canvas id="canvas" tabindex="0">Dieser Browser kann die Karte nicht zeichnen.</canvas>
-<svg id="spur" aria-hidden="true"><svg id="s_band" width="100%" height="100%" preserveAspectRatio="none"><path/></svg><polyline id="s_tinte"/></svg>
+<svg id="spur" aria-hidden="true"><svg id="s_band" width="100%" height="100%" preserveAspectRatio="none"><path/><g id="s_ueberzug"></g></svg><polyline id="s_tinte"/></svg>
 
 <div id="bedienung" hidden>
 	<nav id="leiste" class="tafel" aria-label="Werkzeuge"><div id="gruppen"></div><div id="werkzeuge"></div></nav>
@@ -361,7 +364,15 @@ terrainWeb.spur = (form, breit, hoch, art) => {
 	s.classList.toggle('wasser', art === 'wasser');
 	$('s_band').setAttribute('viewBox', '0 0 ' + breit + ' ' + hoch);
 	$('s_band').firstElementChild.setAttribute('d', form);
-	if (!form) { tinte = null; zeichneTinte(); s.classList.remove('rechnet'); }
+	if (!form) { tinte = null; zeichneTinte(); s.classList.remove('rechnet'); $('s_ueberzug').replaceChildren(); }
+};
+// Beim Malen von See und Meer kommt immer nur das neue Stueck dazu.
+terrainWeb.ueberzug = (form, breit, hoch, weg) => {
+	$('s_band').setAttribute('viewBox', '0 0 ' + breit + ' ' + hoch);
+	$('s_ueberzug').classList.toggle('weg', weg);
+	const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+	p.setAttribute('d', form);
+	$('s_ueberzug').append(p);
 };
 
 // Zeiger. Nur hier ist zu erkennen, ob ein Stift oder ein Finger das Bild beruehrt.
@@ -398,6 +409,9 @@ function lasseLos(vorgang, e) {
 canvas.addEventListener('pointerup', (e) => lasseLos('auf', e));
 canvas.addEventListener('pointercancel', (e) => lasseLos('weg', e));
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); sende('r', e.deltaMode ? e.deltaY * 30 : e.deltaY); }, { passive: false });
+// Sonst prueft iPadOS bei jedem Strich mit dem Pencil, ob er Handschrift ist (Kritzeln), und haelt ihn so lange zurueck. Die
+// Zeigerereignisse oben kommen trotzdem.
+for (const art of ['touchstart', 'touchmove']) canvas.addEventListener(art, (e) => e.preventDefault(), { passive: false });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 for (const was of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(was, (e) => e.preventDefault(), { passive: false });
 
