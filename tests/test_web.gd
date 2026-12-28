@@ -20,6 +20,8 @@ func _laufe() -> void:
 	_pruefe_wo_objekte()
 	await _pruefe_striche()
 	_pruefe_netz_spaeter()
+	await _pruefe_meer_spaeter()
+	await _pruefe_shader()
 	await _pruefe_editor()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
@@ -166,6 +168,73 @@ func _pruefe_netz_spaeter() -> void:
 		karten.append(d)
 	var gleich := func(was: StringName) -> bool: return karten[0].get(was) == karten[1].get(was)
 	_pruefe([&"hoehen", &"wasser", &"boden_a", &"stroemung_x", &"stroemung_z"].all(gleich), "Am Ende steht dieselbe Karte da")
+
+
+## Beim Loslassen darf das Meer den Editor nicht aufhalten. Die Wellen folgen in den Bildern danach und sind am Ende dieselben.
+func _pruefe_meer_spaeter() -> void:
+	print("Wellen erst nach dem Strich")
+	var paare := [] # Je zwei Karten nebeneinander: einmal sofort gerechnet, einmal spaeter.
+	for spaeter: bool in [false, true]:
+		var paar: Array[TerrainWelt] = []
+		for k in 2:
+			var t := _welt(TerrainDaten.neu(64))
+			t.position = Vector3(64 * k, 0, 1000 * int(spaeter)) # Die Paare liegen weit auseinander.
+			t.meer_spaeter = spaeter
+			paar.append(t)
+		paare.append(paar)
+	await process_frame
+	var male := func(t: TerrainWelt, werkzeug: int, von: Vector2, bis: Vector2, radius: float) -> void:
+		var p := Pinsel.new()
+		p.werkzeug = werkzeug
+		p.radius = radius
+		p.staerke = 0.6
+		p.beginne(t.daten, von)
+		for i in 9:
+			t.vorschau(p.tupfe(von.lerp(bis, i / 8.0), 0.05), p.tupfer_ebenen)
+		p.beende()
+		t.aktualisiere(p.bereich, p.ebenen)
+	var hole := func(paar: Array[TerrainWelt]) -> int:
+		var aufrufe := 0
+		while aufrufe < 500 and paar.any(func(t: TerrainWelt) -> bool: return t.hole_meer_nach()):
+			aufrufe += 1
+		return aufrufe
+	var wasser := func(paar: Array[TerrainWelt]) -> Array:
+		return paar.map(func(t: TerrainWelt) -> Array: return t._wasser.map(func(m: MeshInstance3D) -> Array: return _abdruck(m).slice(1)))
+	for schritt: Array in [
+			["Neues Meer", 0, W.MEER, Vector2(-10, 10), Vector2(10, 12), 7.0],
+			["Meer an der Grenze", 1, W.MEER, Vector2(-30, 10), Vector2(-15, 12), 6.0],
+			["Meer bis zur Karte daneben", 0, W.MEER, Vector2(15, 10), Vector2(30, 12), 6.0],
+			["Insel nahe der Grenze", 0, W.HOEHER, Vector2(24, 10), Vector2(27, 11), 3.0],
+			["Huegel am Strand", 0, W.HOEHER, Vector2(-14, 2), Vector2(-4, 2), 4.0]]:
+		for paar in paare:
+			male.call(paar[schritt[1]], schritt[2], schritt[3], schritt[4], schritt[5])
+		var davor: RefCounted = paare[1][schritt[1]]._meer
+		var aufrufe: int = hole.call(paare[1])
+		_pruefe(aufrufe > 0 and aufrufe < 500 and paare[1][schritt[1]]._meer != davor and wasser.call(paare[0]) == wasser.call(paare[1]), "%s: am Ende dieselben Wellen auf beiden Karten" % schritt[0])
+	_pruefe(not paare[1][0].hole_meer_nach() and not paare[1][1].hole_meer_nach(), "Danach ist nichts mehr offen")
+	var t: TerrainWelt = paare[1][0]
+	male.call(t, W.MEER, Vector2(-20, -20), Vector2(-10, -20), 5.0)
+	t.daten = TerrainDaten.neu(32) # Mitten in der Nacharbeit kommt eine kleinere Karte.
+	_pruefe(not t.hole_meer_nach() and t._meer == null, "Eine neue Karte vergisst, was von der alten offen war")
+	for paar in paare:
+		for w: TerrainWelt in paar:
+			w.free()
+
+
+func _pruefe_shader() -> void:
+	print("Schneller Boden")
+	var e: Node = load("res://web/web_editor.tscn").instantiate()
+	root.add_child(e)
+	await process_frame
+	var t: TerrainWelt = e._terrain
+	var code := t._material.shader.code
+	_pruefe(t.ist_schnell() and "#define SCHNELL 1" in code, "Der Editor im Browser nimmt den schnellen Shader")
+	_pruefe("#define ANZEIGEN 1" in code, "Pinselkreis und Hoehenlinien bleiben trotzdem")
+	var shader := t._material.shader
+	t.daten.stelle_toenung_bereit()
+	t.aktualisiere(t.daten.alles(), TerrainDaten.Ebene.FARBE)
+	_pruefe(t._material.shader == shader, "Beim ersten Einfaerben muss der Browser nichts neu uebersetzen")
+	e.free()
 
 
 func _pruefe_editor() -> void:

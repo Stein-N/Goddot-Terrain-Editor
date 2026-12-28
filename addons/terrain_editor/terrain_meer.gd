@@ -21,6 +21,7 @@ var _m := 0 ## Punkte je Seite des groben Rasters, ein Punkt je Meter.
 var _rand := 0 ## Soviel davon liegt auf den Nachbarkarten.
 var _abstand := PackedFloat32Array()
 var _kraft := PackedFloat32Array()
+var _hat_muendung := false ## Sonst ist _kraft ueberall 1.
 
 
 ## Null, wenn es auf der Karte kein Meer gibt. "nebenan" liefert zu einem Ort neben der Karte (Boden, Spiegel, Art), leer
@@ -48,21 +49,29 @@ func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
 	_abstand.fill(INF)
 	fluss.resize(_m * _m)
 	fluss.fill(INF)
+	var h := d.hoehen
+	var w := d.wasser
+	var arten := d.wasser_art
 	var meer := 0
 	var anderes := 0
 	for z in _m:
 		var zeile := z - _rand
 		var drin := zeile >= 0 and zeile <= d.groesse
+		var von := zeile * 2 * _n
+		var trocken := drin and w.slice(von, von + _n).count(Daten.KEIN_WASSER) == _n
 		for x in _m:
 			var spalte := x - _rand
 			var boden: float
 			var spiegel: float
 			var art: int
 			if drin and spalte >= 0 and spalte <= d.groesse:
-				var i := zeile * 2 * _n + spalte * 2
-				boden = d.hoehen[i]
-				spiegel = d.wasser[i]
-				art = d.wasser_art[i]
+				if trocken:
+					_abstand[z * _m + x] = 0.0
+					continue
+				var i := von + spalte * 2
+				boden = h[i]
+				spiegel = w[i]
+				art = arten[i]
 			else:
 				var dort: Vector3 = nebenan.call(Vector2(spalte - _halb, zeile - _halb))
 				if dort.z < 0.0:
@@ -83,6 +92,7 @@ func _miss_abstand(d: TerrainDaten, nebenan: Callable) -> bool:
 	_glaette()
 	_kraft.resize(_m * _m)
 	_kraft.fill(1.0)
+	_hat_muendung = anderes > 0
 	if anderes:
 		_breite_aus(fluss, MUENDUNG)
 		for i in fluss.size():
@@ -157,13 +167,15 @@ func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
 	land_kraft.resize(_n * _n)
 	var h := d.hoehen
 	var w := d.wasser
+	var arten := d.wasser_art
+	var hoechstens := hoch * GIPFEL + 0.1 # Etwas mehr, damit die Flaeche nie im Sand endet.
 	var neu := PackedInt32Array()
 	for z in _n:
 		if w.slice(z * _n, z * _n + _n).count(Daten.KEIN_WASSER) == _n:
 			continue
 		for x in _n:
 			var i := z * _n + x
-			if w[i] > h[i] and d.wasser_art[i] == Daten.Wasserart.MEER and ((x > 0 and w[i - 1] <= h[i - 1]) or (x < _n - 1 and w[i + 1] <= h[i + 1]) or (z > 0 and w[i - _n] <= h[i - _n]) or (z < _n - 1 and w[i + _n] <= h[i + _n])):
+			if w[i] > h[i] and arten[i] == Daten.Wasserart.MEER and ((x > 0 and w[i - 1] <= h[i - 1]) or (x < _n - 1 and w[i + 1] <= h[i + 1]) or (z > 0 and w[i - _n] <= h[i - _n]) or (z < _n - 1 and w[i + _n] <= h[i + _n])):
 				neu.append(i)
 				land_spiegel[i] = w[i]
 				land_grat[i] = w[i]
@@ -188,7 +200,7 @@ func _folge_dem_strand(d: TerrainDaten, hoch: float) -> void:
 				if dort >= AUFLAUF or (land_weg[k] >= 0.0 and land_weg[k] <= dort):
 					continue
 				var grat := maxf(land_grat[i], h[k])
-				if noetig(grat - land_spiegel[i], dort) > hoch * GIPFEL + 0.1: # Etwas mehr, damit die Flaeche nie im Sand endet.
+				if noetig(grat - land_spiegel[i], dort) > hoechstens:
 					continue
 				land_weg[k] = dort
 				land_grat[k] = grat
@@ -206,6 +218,11 @@ static func noetig(ueber: float, weg: float) -> float:
 
 ## An einem Rasterpunkt der Karte: Abstand zum Ufer, Kraft der Wellen, Richtung aufs Meer hinaus.
 func werte_an(x: int, z: int) -> Vector4:
+	var gx := minf(x * Daten.ZELLE + _rand, _m - 1.001)
+	var gz := minf(z * Daten.ZELLE + _rand, _m - 1.001)
+	var i := int(gz) * _m + int(gx)
+	if not _hat_muendung and _abstand[i] == WEIT and _abstand[i + 1] == WEIT and _abstand[i + _m] == WEIT and _abstand[i + _m + 1] == WEIT: # Weit draussen, dort laeuft jede Welle gleich.
+		return Vector4(WEIT, 1.0, 0.0, 0.0)
 	return werte_bei(Vector2(x, z) * Daten.ZELLE - Vector2.ONE * _halb)
 
 

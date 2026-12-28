@@ -15,6 +15,7 @@ static var _behalten := [] ## Materialien, deren Shader Godot sonst mit dem Terr
 static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
 	var t := TerrainWelt.new()
 	t.nur_zeichnen = true
+	t.boden_shader = 2
 	t.merke_treffbar = true
 	t.monster_spawnen = false
 	t.gebiete_musik = false
@@ -41,7 +42,7 @@ static func laufe(kamera: Camera3D, katalog: Katalog) -> void:
 	var weitere: Array[Material] = []
 	for art: Array in [[8, true]] + ([[12, false], [12, true]] if eigene else []):
 		var boden := ShaderMaterial.new()
-		boden.shader = TerrainWelt._hole_shader(art[0], art[1])
+		boden.shader = TerrainWelt._hole_shader(art[0], art[1], true, true, false, false, true)
 		weitere.append(boden)
 	for material in weitere:
 		var m := MeshInstance3D.new()

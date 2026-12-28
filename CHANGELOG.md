@@ -2,6 +2,13 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 1.8.2
+
+- Tablet: Der Boden wird mit dem schnellen Shader gezeichnet, der bisher nur auf Android und iOS von selbst galt. Das Bild braucht deutlich weniger Grafikzeit, Pinselkreis und Höhenlinien bleiben
+- Tablet: Weitermalen an einem vorhandenen Meer ist wieder so flüssig wie vor den Wellen
+- Tablet: Nach einem Strich am Meer hängt der Editor viel kürzer. Wasser und Wellen folgen in den Bildern danach
+- Meer: Wasserflächen entstehen auch in Godot schneller, sie sehen genauso aus wie vorher
+
 ## 1.8.1
 
 - Eigene Assets: `[mitgeliefert]` in `terrain_assets.cfg` nimmt mitgelieferte Typen, Böden und Hangtexturen aus der Auswahl, alle mit `ausblenden = true` oder einzeln. Fertige Karten behalten sie, auch auf dem Tablet stehen sie nicht mehr zur Wahl

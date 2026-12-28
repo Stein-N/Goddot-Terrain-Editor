@@ -134,6 +134,8 @@ func _enter_tree() -> void:
 	var t: TerrainWelt = $TerrainWelt
 	t.merke_treffbar = true
 	t.nur_zeichnen = true
+	t.meer_spaeter = true
+	t.boden_shader = 2 # Der volle ist fuer Tablets zu langsam, und im Browser waehlt das Terrain ihn nicht von selbst ab.
 	_w = Welt.new()
 	_w.terrain = t
 	_welten = [_w]
@@ -201,6 +203,10 @@ func _process(delta: float) -> void:
 		_band_neu = false
 		_zeige_band()
 		_zeige_pinsel()
+	if _maler < 0 and not _linie_fertig: # Solange gemalt wird, hat der Strich Vorrang.
+		for w in _welten:
+			if w.terrain.hole_meer_nach():
+				break
 	if _sichern_in > 0.0 and _maler < 0:
 		_sichern_in -= delta
 		if _sichern_in <= 0.0:
@@ -1292,7 +1298,7 @@ func _stelle_auf(karten: Array[Dictionary]) -> void:
 		if i == _welten.size():
 			var neu := Welt.new()
 			neu.terrain = TerrainWelt.new()
-			for was: StringName in [&"merke_treffbar", &"nur_zeichnen", &"monster_spawnen", &"gebiete_musik", &"parallax", &"wasser_sperrt"]:
+			for was: StringName in [&"merke_treffbar", &"nur_zeichnen", &"meer_spaeter", &"boden_shader", &"monster_spawnen", &"gebiete_musik", &"parallax", &"wasser_sperrt"]:
 				neu.terrain.set(was, _welten[0].terrain.get(was))
 			_welten.append(neu)
 		var w := _welten[i]

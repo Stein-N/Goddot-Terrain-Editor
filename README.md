@@ -417,7 +417,7 @@ In den Beispielszenen ist es an. **K** wechselt zur Übersichtskamera (`beispiel
 
 ## Spiele für Handys
 
-Auf Android und iOS zeichnet das Addon den Boden von selbst mit einem schnelleren Shader. Er mischt höchstens zwei Böden je Bildpunkt, lässt Parallax weg und zeigt das Relief nur bei Pflaster, Kies, Fels und Ähnlichem in der Nähe. Mit **Shader** ganz unten in der Werkzeugleiste legst du ihn für alle Karten der Szene fest: *Automatisch*, *Voll* oder *Schnell (Handy)*. Das gilt im Editor und im Spiel, du siehst also schon beim Malen, wie es auf dem Handy aussieht. Für eine einzelne Karte steht dasselbe im Inspektor unter **Leistung** als *Boden Shader*, im Code: `terrain.boden_shader = 2`. In den Beispielszenen schaltet **H** um. *Voll* gilt auch auf dem Handy und ist dort viel zu langsam, zum Exportieren also *Automatisch* oder *Schnell* wählen.
+Auf Android und iOS und beim [Zeichnen auf dem Tablet](#auf-dem-tablet-zeichnen) entsteht der Boden von selbst mit einem schnelleren Shader. Er mischt höchstens zwei Böden je Bildpunkt, lässt Parallax weg und zeigt das Relief nur bei Pflaster, Kies, Fels und Ähnlichem in der Nähe. Mit **Shader** ganz unten in der Werkzeugleiste legst du ihn für alle Karten der Szene fest: *Automatisch*, *Voll* oder *Schnell (Handy)*. Das gilt im Editor und im Spiel, du siehst also schon beim Malen, wie es auf dem Handy aussieht. Für eine einzelne Karte steht dasselbe im Inspektor unter **Leistung** als *Boden Shader*, im Code: `terrain.boden_shader = 2`. In den Beispielszenen schaltet **H** um. *Voll* gilt auch auf dem Handy und ist dort viel zu langsam, zum Exportieren also *Automatisch* oder *Schnell* wählen.
 
 Im Spiel spart die schnelle Fassung noch an weiteren Stellen, ohne dass man es sieht:
 

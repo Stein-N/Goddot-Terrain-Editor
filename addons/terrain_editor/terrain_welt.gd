@@ -181,6 +181,10 @@ var _gesetzt := {} ## Block -> was in _objekte steht. Bleibt es gleich, bleibt a
 var _wasser: Array[MeshInstance3D] = []
 var _wasser_stand := {} ## Block -> Fingerabdruck von allem, woraus seine Wasserflaeche entstand.
 var _meer: Meer ## Null ohne Meer oder ohne Wellen.
+var meer_spaeter := false ## Fuer den Editor auf dem Tablet: Nach einem Strich folgen die Wellen erst mit hole_meer_nach().
+var _meer_offen := Rect2i() ## Dort hat sich seitdem etwas getan, wovon die Wellen abhaengen.
+var _meer_ganz := false ## Auf einer Karte daneben ist ein neues Ufer, alles muss neu gemessen werden.
+var _meer_bloecke := PackedInt32Array() ## Ihre Wasserflaeche fehlt noch.
 var _meer_nebenan: Array[TerrainWelt] = [] ## Karten, deren Ufer dabei mitzaehlt.
 var _textur_feuchte: ImageTexture
 var _sperre: StaticBody3D ## Unsichtbare Waende am Wasser.
@@ -834,7 +838,8 @@ func _aktualisiere_aussehen() -> void:
 
 func _waehle_shader() -> void:
 	var plaetze := PLATZZAHLEN[PLATZZAHLEN.find_custom(func(zahl: int) -> bool: return zahl >= _plaetze.size())]
-	_material.shader = _hole_shader(plaetze, _textur_hang != null, ist_schnell(), _textur_toenung != null, _himmel_fest, _textur_feuchte != null)
+	# Auf dem Tablet haelt jeder neue Shader den Browser an. Darum steckt die Einfaerbung dort von Anfang an mit drin.
+	_material.shader = _hole_shader(plaetze, _textur_hang != null, ist_schnell(), _textur_toenung != null or nur_zeichnen, _himmel_fest, _textur_feuchte != null, nur_zeichnen)
 
 
 ## Ab wo das grobe Gitter zeichnet.
@@ -981,7 +986,7 @@ func baue_neu() -> void:
 	_nutze_eigene_typen()
 	if _material == null:
 		_material = ShaderMaterial.new()
-		_material.shader = _hole_shader(8, false, ist_schnell())
+		_material.shader = _hole_shader(8, false, ist_schnell(), true, false, false, nur_zeichnen)
 		# Der Boden fuellt das Bild. Zuletzt gezeichnet, rechnet er nichts aus, was hinter Baeumen und Figuren liegt.
 		# Davor kommen Gras und Bewuchs, ebenfalls erst nach den Baeumen.
 		_material.render_priority = 2
@@ -1206,6 +1211,9 @@ func _raeume_auf() -> void:
 	_gesetzt.clear()
 	_wasser.clear()
 	_wasser_stand.clear()
+	_meer_offen = Rect2i()
+	_meer_ganz = false
+	_meer_bloecke.clear()
 	_spawner = null
 	_foliage = null
 	_gras_modelle = null
@@ -1327,14 +1335,17 @@ func aktualisiere(bereich: Rect2i, ebenen: int) -> void:
 		for i in _suche_faelle():
 			if i not in bloecke:
 				bloecke.append(i)
-		if (_meer == null or _meer.betrifft(daten, bereich.grow(1).intersection(daten.alles()))) and _pruefe_meer(): # Eine neue Uferlinie veraendert die Wellen auch weiter draussen.
-			for i in _bloecke_in(bereich, roundi(Meer.WEIT / ZELLE) + 2):
+		if meer_spaeter and bereich != daten.alles(): # Eine ganze Karte ist neu geladen, da passt vom alten Meer nichts mehr.
+			_meer_offen = _meer_offen.merge(bereich) if _meer_offen.has_area() else bereich
+			if _meer or daten.wasser_art.count(TerrainDaten.Wasserart.MEER): # Dann aendern die Wellen die Flaechen gleich noch einmal.
+				for i in bloecke:
+					if i not in _meer_bloecke:
+						_meer_bloecke.append(i)
+				bloecke.clear()
+		else:
+			for i in _miss_meer(bereich):
 				if i not in bloecke:
 					bloecke.append(i)
-			if Engine.is_editor_hint() or nur_zeichnen: # Beim Malen am Rand sollen auch die Wellen nebenan stimmen.
-				for t in _meer_nebenan:
-					if is_instance_valid(t) and t._bereit and t._meer:
-						t._baue_meer_neu()
 		for i in bloecke:
 			_baue_wasser(i)
 		var ort := Rect2(Vector2(bereich.position) * ZELLE - Vector2.ONE * daten.groesse * 0.5, Vector2(bereich.size) * ZELLE)
@@ -1577,12 +1588,14 @@ func ist_schnell() -> bool:
 
 ## Der Boden-Shader mit so vielen Plaetzen und nur dem, was die Karte braucht. Ungenutzte Plaetze kosten sonst spuerbar
 ## Zeit: Mit allen 24 dauert der Boden fast dreimal so lang wie mit 8.
-static func _hole_shader(plaetze: int, hangkarte: bool, schnell := false, toenung := true, himmel_fest := false, meer := false) -> Shader:
+## "anzeigen" laesst auch der schnellen Fassung Pinselkreis und Hoehenlinien, im Editor hat sie die immer.
+static func _hole_shader(plaetze: int, hangkarte: bool, schnell := false, toenung := true, himmel_fest := false, meer := false, anzeigen := false) -> Shader:
+	anzeigen = anzeigen or not schnell or Engine.is_editor_hint()
 	meer = meer and not schnell and not _wenig_texturen()
-	var schluessel := [plaetze, hangkarte, schnell, toenung or not schnell, himmel_fest and schnell, meer]
+	var schluessel := [plaetze, hangkarte, schnell, toenung or not schnell, himmel_fest and schnell, meer, anzeigen]
 	if not _boden_shader.has(schluessel):
 		var s := Shader.new()
-		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte)).replace("#define STAPEL 0", "#define STAPEL %d" % int(schnell or _wenig_texturen())).replace("#define SCHNELL 0", "#define SCHNELL %d" % int(schnell)).replace("#define ANZEIGEN 1", "#define ANZEIGEN %d" % int(not schnell or Engine.is_editor_hint())).replace("#define MEER 0", "#define MEER %d" % int(meer))
+		s.code = SHADER.code.replace("#define PLAETZE 24", "#define PLAETZE %d" % plaetze).replace("#define HANGKARTE 1", "#define HANGKARTE %d" % int(hangkarte)).replace("#define STAPEL 0", "#define STAPEL %d" % int(schnell or _wenig_texturen())).replace("#define SCHNELL 0", "#define SCHNELL %d" % int(schnell)).replace("#define ANZEIGEN 1", "#define ANZEIGEN %d" % int(anzeigen)).replace("#define MEER 0", "#define MEER %d" % int(meer))
 		if schnell:
 			s.code = s.code.replace("#define TOENUNG 1", "#define TOENUNG %d" % int(toenung)).replace("#define LICHTFEST 0", "#define LICHTFEST %d" % int(himmel_fest))
 		_boden_shader[schluessel] = s
@@ -1987,7 +2000,48 @@ func _zeige_grasmodelle(g: MultiMeshInstance3D, modell: Dictionary) -> void:
 
 #region Wasser
 
-## Baut die Wasserflaeche eines Blocks, nur dort, wo der Spiegel ueber dem Grund liegt.
+## Misst nach einer Aenderung das Meer neu, wenn es sie etwas angeht. Liefert die Bloecke, deren Wasserflaeche danach nicht
+## mehr stimmt: Eine neue Uferlinie veraendert die Wellen auch weiter draussen.
+func _miss_meer(bereich: Rect2i) -> PackedInt32Array:
+	if _meer and not _meer.betrifft(daten, bereich.grow(1).intersection(daten.alles())):
+		return PackedInt32Array()
+	if not _pruefe_meer():
+		return PackedInt32Array()
+	var rand := roundi(Meer.WEIT / ZELLE) + 2
+	# Beim Malen am Rand sollen auch die Wellen nebenan stimmen. Weiter innen aendert sich dort nichts.
+	if (Engine.is_editor_hint() or nur_zeichnen) and not daten.alles().encloses(bereich.grow(rand)):
+		for t in _meer_nebenan:
+			if is_instance_valid(t) and t._bereit and t._meer:
+				if t.meer_spaeter:
+					t._meer_ganz = true
+				else:
+					t._baue_meer_neu()
+	return _bloecke_in(bereich, rand)
+
+
+## Holt einen Teil dessen nach, was meer_spaeter aufgeschoben hat, hoechstens ein paar Millisekunden je Aufruf. Falsch, wenn
+## nichts mehr offen ist.
+func hole_meer_nach() -> bool:
+	if _meer_offen.has_area() or _meer_ganz:
+		var bereich := daten.alles() if _meer_ganz else _meer_offen
+		var neu := PackedInt32Array()
+		if not _meer_ganz:
+			neu = _miss_meer(bereich)
+		elif _pruefe_meer():
+			neu = _bloecke_in(bereich)
+		_meer_offen = Rect2i()
+		_meer_ganz = false
+		for i in neu:
+			if i not in _meer_bloecke:
+				_meer_bloecke.append(i)
+		return not _meer_bloecke.is_empty()
+	var ende := Time.get_ticks_usec() + 4000
+	while _meer_bloecke and Time.get_ticks_usec() < ende:
+		_baue_wasser(_meer_bloecke[-1])
+		_meer_bloecke.resize(_meer_bloecke.size() - 1)
+	return not _meer_bloecke.is_empty()
+
+
 ## Misst das Meer neu. Liefert, ob es eines gibt oder gab.
 func _pruefe_meer() -> bool:
 	var davor := _meer
@@ -2072,6 +2126,7 @@ func _setze_wellenabstand(wert: float) -> void:
 	_stelle_wellen_ein()
 
 
+## Baut die Wasserflaeche eines Blocks, nur dort, wo der Spiegel ueber dem Grund liegt.
 func _baue_wasser(block: int) -> void:
 	var anzeige := _wasser[block]
 	var w := daten.wasser
@@ -2106,7 +2161,6 @@ func _baue_wasser(block: int) -> void:
 		return
 	_wasser_stand[block] = abdruck
 	anzeige.mesh = null
-	var nummern := {}
 	var punkte := PackedVector3Array()
 	var tiefen := PackedVector2Array()
 	var gefaelle := PackedVector2Array()
@@ -2115,66 +2169,118 @@ func _baue_wasser(block: int) -> void:
 	var danach := PackedFloat32Array()
 	var fluss := PackedFloat32Array()
 	var indizes := PackedInt32Array()
-	const STILL: Array[float] = [0.0, 0.0, 0.0, 0.0]
+	# Einmal geholt statt fuer jeden Punkt: Beim Malen am Meer laeuft das hier zehntausende Male je Bild.
+	var meer := _meer != null
+	var land_weg := _meer.land_weg if meer else PackedFloat32Array()
+	var land_grat := _meer.land_grat if meer else PackedFloat32Array()
+	var land_spiegel := _meer.land_spiegel if meer else PackedFloat32Array()
+	var land_kraft := _meer.land_kraft if meer else PackedFloat32Array()
+	var arten := daten.wasser_art
+	var fliesst := not daten.stroemung_x.is_empty()
+	var breit := je + 1
+	var nummern := PackedInt32Array() ## Je Rasterpunkt des Blocks seine Nummer im Mesh, -1: noch keine.
+	nummern.resize(breit * breit)
+	nummern.fill(-1)
+	var ergaenzte := {} ## Ergaenzte Ecken koennen in Nachbarzellen verschieden hoch liegen und zaehlen dann getrennt.
+	var ecken := PackedInt32Array([0, 0, 0, 0])
 	for z in range(start.y, start.y + je):
 		if not nass[z - start.y + 1] and not nass[z - start.y + 2]:
 			continue
 		for x in range(start.x, start.x + je):
 			var i := z * n + x
-			var am_strand := _meer != null and (_meer.land_weg[i] >= 0.0 or _meer.land_weg[i + 1] >= 0.0 or _meer.land_weg[i + n] >= 0.0 or _meer.land_weg[i + n + 1] >= 0.0)
-			if not am_strand and not (w[i] > h[i] or w[i + 1] > h[i + 1] or w[i + n] > h[i + n] or w[i + n + 1] > h[i + n + 1]):
+			var am_strand := meer and (land_weg[i] >= 0.0 or land_weg[i + 1] >= 0.0 or land_weg[i + n] >= 0.0 or land_weg[i + n + 1] >= 0.0)
+			var wa := w[i]
+			var wb := w[i + 1]
+			var wc := w[i + n]
+			var wd := w[i + n + 1]
+			if not am_strand and not (wa > h[i] or wb > h[i + 1] or wc > h[i + n] or wd > h[i + n + 1]):
 				continue
-			if _ist_stufe(w[i], w[i + 1], w[i + n], w[i + n + 1]):
-				continue # Hier stuerzt ein Wasserfall hinab, der hat sein eigenes Mesh.
 			# Am Rand fehlende Ecken auf Hoehe der Nachbarn ergaenzen, das Ufer verdeckt sie.
-			var ersatz := maxf(maxf(w[i], w[i + 1]), maxf(w[i + n], w[i + n + 1]))
+			var ersatz := wa
+			if wa != wb or wa != wc or wa != wd:
+				if _ist_stufe(wa, wb, wc, wd):
+					continue # Hier stuerzt ein Wasserfall hinab, der hat sein eigenes Mesh.
+				ersatz = maxf(maxf(wa, wb), maxf(wc, wd))
 			if am_strand and ersatz <= KEIN_WASSER:
 				for k: int in [i, i + 1, i + n, i + n + 1]:
-					if _meer.land_weg[k] >= 0.0:
-						ersatz = maxf(ersatz, _meer.land_spiegel[k])
-			var ecken := PackedInt32Array()
-			for k: int in [i, i + 1, i + n, i + n + 1]:
-				# Ergaenzte Ecken koennen in Nachbarzellen verschieden hoch liegen und zaehlen dann getrennt.
-				var weg: float = _meer.land_weg[k] if _meer else Meer.LAND
-				var y := w[k] if w[k] > KEIN_WASSER else (_meer.land_spiegel[k] if weg >= 0.0 else ersatz)
-				var schluessel := Vector2i(k, roundi(y * 20.0))
-				if not nummern.has(schluessel):
-					nummern[schluessel] = punkte.size()
-					var kx := k % n
-					var kz := k / n
-					punkte.append(Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb))
+					if land_weg[k] >= 0.0:
+						ersatz = maxf(ersatz, land_spiegel[k])
+			for e in 4:
+				var kx := x + (e & 1)
+				var kz := z + (e >> 1)
+				var k := kz * n + kx
+				var y := w[k]
+				var gefuellt := y > KEIN_WASSER
+				var weg := land_weg[k] if meer else Meer.LAND
+				var platz := (kz - start.y) * breit + kx - start.x
+				var nr: int
+				if gefuellt or weg >= 0.0:
+					nr = nummern[platz]
+					if nr < 0:
+						nummern[platz] = punkte.size()
+						if not gefuellt:
+							y = land_spiegel[k]
+				else:
+					y = ersatz
+					var schluessel := Vector2i(k, roundi(y * 20.0))
+					nr = ergaenzte.get(schluessel, -1)
+					if nr < 0:
+						ergaenzte[schluessel] = punkte.size()
+				if nr >= 0:
+					ecken[e] = nr
+					continue
+				ecken[e] = punkte.size()
+				var punkt := Vector3(kx * ZELLE - halb, y, kz * ZELLE - halb)
+				punkte.append(punkt)
+				var see := Vector4.ZERO # Abstand zum Ufer, Kraft, Richtung hinaus.
+				var tiefe := y - h[k]
+				if weg >= 0.0:
+					tiefe = y - maxf(h[k], land_grat[k])
+					see = Vector4(-weg, land_kraft[k], 0.0, 0.0)
+				else:
 					# Neben einem Wasserfall verdeckt kein Ufer die ergaenzte Ecke: dort laeuft das Wasser unsichtbar aus.
-					var tiefe := minf(y - h[k], INF if w[k] > KEIN_WASSER else -0.15)
+					if not gefuellt:
+						tiefe = minf(tiefe, -0.15)
 					for f in faelle:
-						tiefe = minf(tiefe, _platz_am_fall(f, punkte[-1]))
-					var see := Vector4.ZERO # Abstand zum Ufer, Kraft, Richtung hinaus.
-					if weg >= 0.0:
-						tiefe = y - maxf(h[k], _meer.land_grat[k])
-						see = Vector4(-weg, _meer.land_kraft[k], 0.0, 0.0)
-					elif _meer and w[k] > h[k] and daten.wasser_art[k] == TerrainDaten.Wasserart.MEER:
+						tiefe = minf(tiefe, _platz_am_fall(f, punkt))
+					if meer and y > h[k] and gefuellt and arten[k] == TerrainDaten.Wasserart.MEER:
 						see = _meer.werte_an(kx, kz)
 					elif am_strand:
 						tiefe = minf(y - h[k], -0.15)
-					tiefen.append(Vector2(tiefe, see.x))
-					var g := Vector2.ZERO
-					if kx > 0 and kx < n - 1 and absf(w[k - 1] - w[k]) < STUFE and absf(w[k + 1] - w[k]) < STUFE:
-						g.x = w[k - 1] - w[k + 1]
-					if kz > 0 and kz < n - 1 and absf(w[k - n] - w[k]) < STUFE and absf(w[k + n] - w[k]) < STUFE:
-						g.y = w[k - n] - w[k + n]
-					gefaelle.append(g / (2.0 * ZELLE))
-					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized() if see.y <= 0.0 else Vector3(see.z, sqrt(maxf(1.0 - see.z * see.z - see.w * see.w, 0.0)), see.w))
-					if faelle:
-						_fuege_stroemung_an(davor, danach, faelle, punkte[-1])
-					else:
-						davor.append_array(STILL)
-						danach.append_array(STILL)
-					var v := daten.stroemung_an(k)
-					fluss.append(v.x)
-					fluss.append(v.y)
-					fluss.append(see.y)
-					fluss.append(0.0)
-				ecken.append(nummern[schluessel])
-			indizes.append_array(PackedInt32Array([ecken[0], ecken[1], ecken[2], ecken[1], ecken[3], ecken[2]]))
+				tiefen.append(Vector2(tiefe, see.x))
+				var hier := w[k]
+				var g := Vector2.ZERO
+				if kx > 0 and kx < n - 1:
+					var links := w[k - 1]
+					var rechts := w[k + 1]
+					if links != rechts and absf(links - hier) < STUFE and absf(rechts - hier) < STUFE:
+						g.x = links - rechts
+				if kz > 0 and kz < n - 1:
+					var oben := w[k - n]
+					var unten := w[k + n]
+					if oben != unten and absf(oben - hier) < STUFE and absf(unten - hier) < STUFE:
+						g.y = oben - unten
+				gefaelle.append(g / (2.0 * ZELLE))
+				if see.y > 0.0:
+					normalen.append(Vector3(see.z, sqrt(maxf(1.0 - see.z * see.z - see.w * see.w, 0.0)), see.w))
+				else:
+					normalen.append(Vector3(g.x, 2.0 * ZELLE, g.y).normalized())
+				if faelle:
+					_fuege_stroemung_an(davor, danach, faelle, punkt)
+				var v := daten.stroemung_an(k) if fliesst else Vector2.ZERO
+				fluss.append(v.x)
+				fluss.append(v.y)
+				fluss.append(see.y)
+				fluss.append(0.0)
+			indizes.append(ecken[0])
+			indizes.append(ecken[1])
+			indizes.append(ecken[2])
+			indizes.append(ecken[1])
+			indizes.append(ecken[3])
+			indizes.append(ecken[2])
+	if faelle.is_empty(): # Ueberall null: kein Fall in der Naehe.
+		davor.resize(punkte.size() * 4)
+		danach.resize(punkte.size() * 4)
 	if punkte.is_empty():
 		return
 	var felder := []
