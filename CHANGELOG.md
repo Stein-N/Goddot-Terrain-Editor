@@ -2,6 +2,14 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 1.9.0
+
+- **App für iPad und iPhone:** dieselbe Bedienung wie im Browser, gezeichnet wird nativ mit Metal. Sie wird unsigniert auf GitHub gebaut, das README beschreibt, wie sie aufs Gerät kommt
+- App: Eigene Modelle erscheinen mit ihren Materialien, Texturen und Shadern statt als graue Box. Sie bleiben auf dem Gerät gespeichert, danach lädt die App nur, was neu ist
+- App: Beim Verbinden steht da, wie viele Assets schon geladen sind. Danach bereitet sie alle Böden, Modelle und Shader vor, damit beim Malen nichts mehr hängt
+- App: Die letzte Karte lässt sich auch ohne Verbindung öffnen und später senden
+- Tablet: Figuren, Häuser und anderes, was du selbst in die Szene gestellt hast, erscheint als graue Box und lässt sich unter *Ändern → Verschieben* mit dem Stift versetzen. In Godot nimmt Strg + Z es zurück
+
 ## 1.8.2
 
 - Tablet: Der Boden wird mit dem schnellen Shader gezeichnet, der bisher nur auf Android und iOS von selbst galt. Das Bild braucht deutlich weniger Grafikzeit, Pinselkreis und Höhenlinien bleiben
