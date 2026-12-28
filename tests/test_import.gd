@@ -21,8 +21,10 @@ func _laufe() -> void:
 	_pruefe_foliage_und_aufkleber()
 	_pruefe_vorschlag()
 	_pruefe_verwaist()
+	_pruefe_ausgeblendet()
 	_raeume(BASIS)
 	Import.verwaist.clear()
+	Import.ausgeblendet.clear()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
 	quit(1 if _fehler else 0)
 
@@ -261,3 +263,45 @@ func _pruefe_verwaist() -> void:
 	DirAccess.remove_absolute(i.cfg_pfad())
 	_start(i)
 	_pruefe(Import.verwaist.is_empty(), "Fehlt die ganze cfg, verschwindet nichts")
+
+
+func _pruefe_ausgeblendet() -> void:
+	print("Mitgelieferte ausblenden")
+	var i := _neu("aus")
+	var alle := Import.mitgelieferte()
+	_pruefe(alle.size() == 52 and alle.has_all(["baum/laubbaum", "bruecke/holzbruecke", "foliage/gaensebluemchen", "aufkleber/pfuetze", "gras/weizen", "boden/wiese", "hang/bergwand"]), "Alle mitgelieferten haben eine eigene Kennung (%d)" % alle.size())
+	_cfg(i, "[mitgeliefert]\nausblenden = [\"baum\", \"Mauer/Zaun\", \"pflanze/hang*\", \"foliage/Gänseblümchen\", \"boden/erde\"]\nbehalten = \"baum/laubbaum\"\n")
+	_start(i)
+	var namen := _namen(TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp)
+	_pruefe(i.fehler.is_empty() and namen.has("Laubbaum") and namen.has("Steinmauer") and namen.has("Efeu") and not ["Nadelbaum", "Hangkiefer", "Zaun", "Hangfarn"].any(namen.has), "Arten, einzelne und Muster, mit Ausnahme %s" % i.fehler)
+	_pruefe(_namen(TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp).size() == 4, "Umlaute gehen auch")
+	_pruefe(Import.ausgeblendet.has(TerrainObjektTyp.EIGENE + "/2_zaun.tres"), "Die angepasste Fassung verschwindet mit")
+	_pruefe(Import.waehlbar("boden", [0, 1, 2]) == [0, 2] and Import.waehlbar("boden", [0, 1, 2], [1]) == [0, 1, 2] and Import.waehlbar("hang", [0, 1]) == [0, 1], "Der Boden fehlt, ausser er ist gerade benutzt")
+	var zaun := load(TerrainObjektTyp.MITGELIEFERT + "/2_zaun.tres") as TerrainObjektTyp
+	var d := TerrainDaten.neu(64)
+	var keine: Array[TerrainDaten] = []
+	_pruefe(not Paket.alle_typen(keine)[0].has(zaun.resource_path) and Paket.alle_typen(keine, true)[0].has(zaun.resource_path), "Vom Tablet kommt er trotzdem heil zurueck")
+	d.typen.append(zaun)
+	_pruefe(Paket.alle_typen([d] as Array[TerrainDaten])[0].has(zaun.resource_path), "Karten behalten ihn")
+	_modell(i, "a.tscn", _erstes("mauer"))
+	_cfg(i, "[mitgeliefert]\nausblenden = true\n[mauer/meine]\nmodelle = [\"a.tscn\"]\n")
+	_start(i)
+	var rest := Paket.lade_typen(TerrainObjektTyp.MITGELIEFERT, i.ziel_objekte, TerrainObjektTyp)
+	_pruefe(i.fehler.is_empty() and rest.size() == 1 and rest[0].name == "Meine", "Alles aus, nur das Eigene steht noch da")
+	_pruefe(Import.waehlbar("boden", [0, 1]) == [0, 1] and Import.waehlbar("boden", [0, 1, 8]) == [8], "Ohne eigenen Boden bleiben die mitgelieferten")
+	for fall: Array in [
+		["ausblenden = [\"baun\", \"gras\"]", "Meintest du „baum“", "Tippfehler in der Art"],
+		["ausblenden = [\"baum/laubaum\", \"gras\"]", "Meintest du „baum/laubbaum“", "Tippfehler im Namen"],
+		["ausblende = true\nausblenden = \"gras\"", "Meintest du „ausblenden“", "Tippfehler im Schluessel"],
+		["ausblenden = \"gras\"\nbehalten = 3", "muss true oder eine Liste sein", "Falscher Wert"],
+	]:
+		_cfg(i, "[mitgeliefert]\n%s\n" % fall[0])
+		_start(i)
+		_pruefe(i.fehler.size() == 1 and i.fehler[0].contains(fall[1]) and i.fehler[0].contains("Zeile 1") and Import.ausgeblendet.size() == 12, "%s: %s" % [fall[2], i.fehler])
+	_cfg(i, "")
+	_start(i)
+	_pruefe(Import.ausgeblendet.is_empty() and _namen(TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp).size() == 19, "Ohne den Eintrag sind alle wieder da")
+
+
+func _namen(ordner: String, klasse: Script) -> Array:
+	return Paket.lade_typen(ordner, "res://gibt_es_nicht", klasse).map(func(t: Resource) -> String: return t.name)

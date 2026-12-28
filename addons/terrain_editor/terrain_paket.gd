@@ -9,7 +9,7 @@ extends RefCounted
 
 const Vorschau := preload("terrain_vorschau.gd")
 const Import := preload("terrain_import.gd")
-const PROTOKOLL := 4 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
+const PROTOKOLL := 5 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
 const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
 const MAX_ENTPACKT := 256 * 1024 * 1024
@@ -51,6 +51,7 @@ static func packe(welten: Array[Dictionary], formen := {}) -> PackedByteArray:
 		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE) }),
 		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE) }),
 		gras_typen = _packe_typen(typen[3], func(typ: TerrainGrasTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
+		ausgeblendet = PackedStringArray(Import.ausgeblendet.keys().filter(func(s: String) -> bool: return not s.contains("://"))), # Boeden und Haenge. Typen fehlen einfach.
 	})
 
 
@@ -63,12 +64,13 @@ static func stand(d: TerrainDaten) -> String:
 
 
 ## Alle waehlbaren Typen und dazu die, die es nur auf diesen Karten gibt: je Liste aus LISTEN ein Verzeichnis Schluessel -> Typ.
-static func alle_typen(karten: Array[TerrainDaten]) -> Array[Dictionary]:
+## Mit "auch_versteckte" fuer den Rueckweg: Wer waehrenddessen etwas ausblendet, soll seine Karte trotzdem zurueckbekommen.
+static func alle_typen(karten: Array[TerrainDaten], auch_versteckte := false) -> Array[Dictionary]:
 	var aus: Array[Dictionary] = []
 	for paar: Array in [[TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp.EIGENE, TerrainObjektTyp], [TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp.EIGENE, TerrainFoliageTyp],
 			[TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, TerrainAufkleberTyp], [TerrainGrasTyp.MITGELIEFERTES_GRAS, TerrainGrasTyp.EIGENES_GRAS, TerrainGrasTyp]]:
 		var hier := {}
-		for typ: Resource in lade_typen(paar[0], paar[1], paar[2]):
+		for typ: Resource in lade_typen(paar[0], paar[1], paar[2], auch_versteckte):
 			hier[schluessel_von(typ)] = typ
 		for d in karten:
 			for typ: Resource in d.get(LISTEN[aus.size()]):
@@ -79,14 +81,14 @@ static func alle_typen(karten: Array[TerrainDaten]) -> Array[Dictionary]:
 
 
 ## Mitgelieferte Typen, angepasste an ihrem Platz, ganz eigene dahinter.
-static func lade_typen(mitgeliefert: String, eigene: String, klasse: Script) -> Array:
+static func lade_typen(mitgeliefert: String, eigene: String, klasse: Script, auch_versteckte := false) -> Array:
 	var aus := []
 	for ordner: String in [mitgeliefert, eigene]:
 		if not DirAccess.dir_exists_absolute(ordner):
 			continue
 		# Im Export heissen die Dateien anders, list_directory nennt trotzdem die urspruenglichen Namen.
 		for datei in ResourceLoader.list_directory(ordner):
-			if datei.get_extension() != "tres" or Import.verwaist.has(ordner.path_join(datei)):
+			if datei.get_extension() != "tres" or not (auch_versteckte or Import.steht_zur_wahl(ordner.path_join(datei))):
 				continue
 			var typ := load(ordner.path_join(datei))
 			if typ == null or not is_instance_of(typ, klasse):
@@ -205,7 +207,7 @@ static func _boxen(t: TerrainWelt, szenen: Array[PackedScene]) -> Array:
 
 #region Im Web auspacken
 
-## Liefert { fehler } oder dazu { karten, formen, typen, foliage_typen, aufkleber_typen, verzeichnis }. Je Karte
+## Liefert { fehler } oder dazu { karten, formen, typen, foliage_typen, aufkleber_typen, verzeichnis, ausgeblendet }. Je Karte
 ## { name, karte, ort, stand, daten, aussehen }.
 static func entpacke(bytes: PackedByteArray) -> Dictionary:
 	var p := _lies(bytes)
@@ -249,6 +251,7 @@ static func entpacke(bytes: PackedByteArray) -> Dictionary:
 	for i in LISTEN.size():
 		aus[LISTEN[i]] = listen[i].values().filter(func(typ: Resource) -> bool: return typ != null)
 	aus.verzeichnis = listen
+	aus.ausgeblendet = p.get("ausgeblendet", PackedStringArray())
 	return aus
 
 

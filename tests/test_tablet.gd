@@ -3,6 +3,7 @@ extends SceneTree
 ## Aufruf: godot --headless --path . --script res://tests/test_tablet.gd
 
 const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
+const Import := preload("res://addons/terrain_editor/terrain_import.gd")
 const Qr := preload("res://addons/terrain_editor/terrain_qr.gd")
 const Server := preload("res://addons/terrain_editor/terrain_server.gd")
 const Tablet := preload("res://addons/terrain_editor/terrain_tablet.gd")
@@ -26,6 +27,7 @@ func _laufe() -> void:
 	var web := _pruefe_hinweg(t)
 	_pruefe_rueckweg(t, web)
 	_pruefe_kaputtes(t)
+	_pruefe_ausgeblendet(t)
 	_pruefe_beispiele()
 	await _pruefe_server(t)
 	await _pruefe_download()
@@ -293,6 +295,16 @@ func _pruefe_kaputtes(t: TerrainWelt) -> void:
 	var heil := { karte = "k", stand = "s", ersetzt = false, inhalt = Paket._lies_karte(t.daten) }
 	for karten: Variant in [[], "x", [1], [heil, heil], [heil, { karte = "l" }]]:
 		_pruefe(Paket.lies_antwort(Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = karten }), typen).fehler != "", "Abgelehnt: Liste %s" % str(karten).left(30))
+
+
+func _pruefe_ausgeblendet(t: TerrainWelt) -> void:
+	print("Mitgelieferte ausgeblendet")
+	var zaun := TerrainObjektTyp.MITGELIEFERT + "/2_zaun.tres"
+	Import.ausgeblendet = { zaun: true, "boden/1": true, "hang/2": true }
+	var web := Paket.entpacke(Paket.packe([{ terrain = t, name = "Probe", karte = "karte|.", ort = Vector3.ZERO }] as Array[Dictionary]))
+	Import.ausgeblendet = {}
+	_pruefe(web.ausgeblendet == PackedStringArray(["boden/1", "hang/2"]), "Boeden und Haenge reisen als Liste mit %s" % web.ausgeblendet)
+	_pruefe(web.typen.size() > 5 and not web.typen.any(func(typ: TerrainObjektTyp) -> bool: return typ.resource_path == zaun), "Der Zaun kommt gar nicht erst an")
 
 
 func _pruefe_beispiele() -> void:

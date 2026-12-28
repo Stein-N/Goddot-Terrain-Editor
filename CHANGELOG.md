@@ -2,6 +2,10 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 1.8.1
+
+- Eigene Assets: `[mitgeliefert]` in `terrain_assets.cfg` nimmt mitgelieferte Typen, Böden und Hangtexturen aus der Auswahl, alle mit `ausblenden = true` oder einzeln. Fertige Karten behalten sie, auch auf dem Tablet stehen sie nicht mehr zur Wahl
+
 ## 1.8.0
 
 - **Entfernt: Sprungkanten,** mit ihrem Signal `sprungkante`. Karten mit Sprungkanten laden weiter, der Boden behält seine Form. Verbindungen zu dem Signal im eigenen Code bitte löschen

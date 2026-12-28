@@ -82,6 +82,47 @@ dateien = ["quellen/*"]
 
 Texte und Farben (`"#8fae5a"`) stehen in Anführungszeichen, Schalter sind `true` oder `false`. Böden und Hangtexturen kommen in das gemeinsame Aussehen `res://terrain_objekte/aussehen.tres`. Karten mit einem anderen Aussehen sehen sie nicht. Vorschaubilder neben dem Modell sowie Normal- und Höhenkarten neben der Textur findet das Addon auch ohne Eintrag.
 
+### Mitgelieferte Assets ausblenden
+
+Wer nur mit eigenen Assets arbeitet, nimmt die mitgelieferten in derselben cfg aus der Auswahl:
+
+```ini
+[mitgeliefert]
+ausblenden = true
+```
+
+Oder nur einen Teil:
+
+```ini
+[mitgeliefert]
+ausblenden = ["baum", "gras", "mauer/zaun", "pflanze/hang*"]
+behalten = ["baum/laubbaum"]
+```
+
+- **`ausblenden`:** `true` für alles, eine ganze Art oder einzelne als `art/name`. Es zählt der Name aus der Leiste, klein geschrieben: aus *Kurzes Gras* wird `foliage/kurzes_gras`. Umlaute gehen auch als `ae`, `oe`, `ue`. `*` steht für beliebige Zeichen.
+- **`behalten`:** Ausnahmen davon, in derselben Schreibweise.
+- **Karten behalten alles,** was schon darauf steht. Nimmst du den Eintrag heraus, ist auch die Auswahl wieder vollständig.
+- **Angepasste** mitgelieferte Typen verschwinden mit. Was du mit **+ Eigener …** oder über die cfg angelegt hast, bleibt.
+- **Böden und Hangtexturen:** Es bleibt stehen, was gerade benutzt wird, und die Standardtextur für Abhänge. Gibt es keine eigenen Böden, bleiben die mitgelieferten in der Auswahl. Der *Feldweg* bei den Straßen ist `boden/erde`.
+- **Tablet:** Dort gilt dasselbe, sobald du die Karte neu öffnest. Typen, die auf der Karte schon vorkommen, bleiben dort wählbar.
+
+| Art | Mitgeliefert |
+| --- | --- |
+| `steg` | `steg` |
+| `bruecke` | `holzbruecke`, `steinbruecke` |
+| `mauer` | `zaun`, `steinmauer`, `ziegelmauer`, `stadtmauer` |
+| `baum` | `laubbaum`, `nadelbaum`, `hangkiefer`, `krummer_laubbaum` |
+| `busch` | `hecke`, `busch`, `hangbusch` |
+| `pflanze` | `blumen`, `hangfarn`, `efeu`, `polsterblumen` |
+| `objekt` | `steine` |
+| `gras` | `horstgras`, `wiesengras`, `weizen`, `schilf`, `pampasgras`, `trockengras` |
+| `foliage` | `kurzes_gras`, `wildblumen`, `gaensebluemchen`, `farn`, `seegras` |
+| `boden` | `wiese`, `erde`, `sand`, `fels`, `waldboden`, `pflaster`, `asphalt`, `kies` |
+| `hang` | `bergwand`, `schichtfels`, `schiefer`, `moosfels`, `kalkfels`, `erdhang`, `eiswand`, `bruchstein` |
+| `aufkleber` | `moos`, `risse`, `laub`, `schmutz`, `pfuetze`, `fussspuren` |
+
+Pinselformen und die gezeichneten Halme beim Gras bleiben immer.
+
 ## Vorschaubild
 
 - **Muss:** Jeder Typ bringt ein Bild für die Auswahl mit.

@@ -111,7 +111,7 @@ func _nimm(alle: Array[Dictionary], inhalt: PackedByteArray) -> Dictionary:
 	var daten: Array[TerrainDaten] = []
 	for e in alle:
 		daten.append(e.terrain.daten)
-	var a := Paket.lies_antwort(inhalt, Paket.alle_typen(daten))
+	var a := Paket.lies_antwort(inhalt, Paket.alle_typen(daten, true))
 	if a.fehler:
 		return _fehler(a.fehler)
 	if _wartet:

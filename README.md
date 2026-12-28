@@ -215,7 +215,7 @@ Das geschieht nur im Editor. Im Spiel sind Straßen und Mauern feste Teile der K
 
 ## Eigene Assets automatisch übernehmen
 
-Modelle und Bilder in `res://assets/terrain_editor` legen, dann oben in der Leiste auf **… neue Dateien eintragen** klicken. Das Addon schreibt für jedes Asset einen Eintrag in `terrain_assets.cfg` und legt daraus Mauern, Bäume, Böden, Foliage oder Aufkleber an. In der cfg änderst du Art, Name und Einstellungen. Ersetzt du ein Modell, erscheint das neue auch auf fertigen Karten. Alle Arten und Werte stehen in [MODELLE.md](addons/terrain_editor/MODELLE.md#viele-assets-auf-einmal-terrain_assetscfg).
+Modelle und Bilder in `res://assets/terrain_editor` legen, dann oben in der Leiste auf **… neue Dateien eintragen** klicken. Das Addon schreibt für jedes Asset einen Eintrag in `terrain_assets.cfg` und legt daraus Mauern, Bäume, Böden, Foliage oder Aufkleber an. In der cfg änderst du Art, Name und Einstellungen. Ersetzt du ein Modell, erscheint das neue auch auf fertigen Karten. Die mitgelieferten Assets lassen sich dort mit `[mitgeliefert]` ganz oder teilweise [ausblenden](addons/terrain_editor/MODELLE.md#mitgelieferte-assets-ausblenden). Alle Arten und Werte stehen in [MODELLE.md](addons/terrain_editor/MODELLE.md#viele-assets-auf-einmal-terrain_assetscfg).
 
 ## Eigene Straßen, Wege und Böden
 

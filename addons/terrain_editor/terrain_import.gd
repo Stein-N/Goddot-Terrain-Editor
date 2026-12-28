@@ -17,6 +17,7 @@ const MODELLE: Array[String] = ["glb", "gltf", "fbx", "blend", "tscn", "scn"]
 const BILDER: Array[String] = ["png", "jpg", "jpeg", "webp", "tga", "svg", "bmp", "exr", "hdr"]
 const OBJEKTARTEN := { "steg": K.STEG, "bruecke": K.BRUECKE, "mauer": K.MAUER, "baum": K.BAUM, "busch": K.BUSCH, "pflanze": K.PFLANZE, "objekt": K.SONSTIGES }
 const IGNORIEREN := "ignorieren"
+const MITGELIEFERT := "mitgeliefert"
 
 ## Schluessel in der cfg -> [Eigenschaft, Art des Werts]. Eine Liste nach dem Doppelpunkt nennt die erlaubten Woerter in der
 ## Reihenfolge des Enums.
@@ -84,9 +85,16 @@ const KOPF := """; Eigene Assets fuer den Terrain Editor.
 ; Diese Dateien sollen nie vorgeschlagen werden:
 ; [ignorieren]
 ; dateien = ["quellen/*"]
+;
+; Mitgelieferte Assets aus der Auswahl nehmen, alle mit true oder einzeln nach Art und Name. Karten behalten sie:
+; [mitgeliefert]
+; ausblenden = ["baum", "gras", "mauer/zaun"]
+; behalten = ["baum/laubbaum"]
 """
 
 static var verwaist := {} ## Pfade von Typen, deren Eintrag fehlt. Karten behalten sie, in der Auswahl stehen sie nicht mehr.
+## Was [mitgeliefert] ausblendet: Pfade von Typen, dazu "boden/3" und "hang/2" fuer Boeden und Hangtexturen. Karten behalten alles.
+static var ausgeblendet := {}
 
 var ordner := ORDNER
 var ziel_objekte := TerrainObjektTyp.EIGENE
@@ -105,6 +113,7 @@ var boden_texturen := PackedStringArray() ## Bilder neuer Boeden, sie brauchen M
 
 var _belegt := {} ## Dateien, die in irgendeinem Eintrag stehen.
 var _ignoriert := PackedStringArray()
+var _mitgeliefert: Array[Dictionary] = [] ## Die Abschnitte [mitgeliefert], meist einer.
 var _speichere: Callable
 
 
@@ -129,6 +138,7 @@ func laufe(speichere: Callable) -> void:
 	if boeden:
 		_erstelle_boeden(boeden)
 	_merke_verwaiste()
+	_blende_aus()
 	suche_neue()
 	var sortiert := Array(fehler)
 	sortiert.sort_custom(func(a: String, b: String) -> bool: return _zeile_in(a) < _zeile_in(b))
@@ -141,6 +151,7 @@ func lies() -> void:
 	eintraege.clear()
 	_belegt.clear()
 	_ignoriert.clear()
+	_mitgeliefert.clear()
 	if not FileAccess.file_exists(cfg_pfad()):
 		return
 	var kopf := RegEx.create_from_string("^\\s*\\[([^\\[\\]\"=,]+)\\]\\s*(;.*)?$")
@@ -160,6 +171,9 @@ func lies() -> void:
 		if s.titel == IGNORIEREN:
 			var muster: Variant = werte.get("dateien", [])
 			_ignoriert.append_array(PackedStringArray(Array(muster).map(func(m: Variant) -> String: return str(m)) if muster is Array or muster is PackedStringArray else [str(muster)]))
+			continue
+		if s.titel == MITGELIEFERT:
+			_mitgeliefert.append({ titel = s.titel, zeile = s.zeile, werte = werte })
 			continue
 		var teile: PackedStringArray = s.titel.split("/")
 		var arten: Array = OBJEKTARTEN.keys() + PFLICHT.keys()
@@ -190,6 +204,8 @@ func _lies_werte(s: Dictionary) -> Dictionary:
 		# Was davor stand, ist trotzdem gelesen. Es reicht, um die Dateien nicht noch einmal vorzuschlagen.
 	for schluessel in cfg.get_section_keys("x") if cfg.has_section("x") else PackedStringArray():
 		aus[schluessel] = cfg.get_value("x", schluessel)
+	if s.titel == MITGELIEFERT:
+		return aus # Dort stehen Namen und keine Dateien.
 	for wert: Variant in aus.values():
 		for datei: Variant in wert if wert is Array or wert is PackedStringArray else [wert]:
 			if datei is String:
@@ -464,6 +480,76 @@ func _merke_verwaiste() -> void:
 		for datei in DirAccess.get_files_at(wo) if DirAccess.dir_exists_absolute(wo) else PackedStringArray():
 			if datei.begins_with(VORSATZ) and datei.get_extension() == "tres" and not da.has(wo.path_join(datei)):
 				verwaist[wo.path_join(datei)] = true
+
+
+## Liest [mitgeliefert]. "behalten" gewinnt immer gegen "ausblenden". Bei einem Fehler gilt der Rest trotzdem.
+func _blende_aus() -> void:
+	ausgeblendet.clear()
+	if _mitgeliefert.is_empty():
+		return
+	var alle := mitgelieferte()
+	for e in _mitgeliefert:
+		for schluessel: String in e.werte:
+			if schluessel not in ["ausblenden", "behalten"]:
+				_fehler(e, "„%s“ gibt es hier nicht.%s" % [schluessel, _meintest_du(schluessel, ["ausblenden", "behalten"])])
+	for was: String in ["ausblenden", "behalten"]:
+		for e in _mitgeliefert:
+			for titel in _waehle_mitgelieferte(e, was, alle):
+				for schluessel: String in alle[titel]:
+					if was == "ausblenden":
+						ausgeblendet[schluessel] = true
+					else:
+						ausgeblendet.erase(schluessel)
+
+
+## Die Titel aus mitgelieferte(), die ein Wert meint: true, "baum", "baum/laubbaum", "baum/hang*" oder eine Liste davon.
+func _waehle_mitgelieferte(e: Dictionary, was: String, alle: Dictionary) -> Array:
+	var wert: Variant = e.werte.get(was, [])
+	if wert is bool:
+		return alle.keys() if wert else []
+	var liste: Array = [wert] if wert is String else (Array(wert) if wert is Array or wert is PackedStringArray else [null])
+	if not liste.all(func(w: Variant) -> bool: return w is String):
+		_fehler(e, "„%s“ muss true oder eine Liste sein, zum Beispiel [\"baum\", \"mauer/zaun\"]." % was)
+		return []
+	var arten: Array = OBJEKTARTEN.keys() + PFLICHT.keys()
+	var aus := []
+	for wunsch: String in liste:
+		var muster := _schlicht(wunsch.strip_edges()).replace(" ", "_")
+		var treffer := alle.keys().filter(func(titel: String) -> bool: return titel.match(muster + "/*" if muster in arten else muster))
+		if treffer.is_empty():
+			_fehler(e, "Mitgeliefert ist kein „%s“.%s" % [wunsch, _meintest_du(muster, alle.keys() if muster.contains("/") else arten)])
+		aus.append_array(treffer)
+	return aus
+
+
+## Alles, was das Addon mitbringt: "art/name" -> Schluessel fuer "ausgeblendet". Der Name ist der aus der Leiste. Wer einen
+## Typ dort anpasst, bekommt eine Fassung in terrain_objekte, sie gehoert dazu.
+static func mitgelieferte() -> Dictionary:
+	var aus := {}
+	for paar: Array in [[TerrainObjektTyp.MITGELIEFERT, TerrainObjektTyp.EIGENE, ""], [TerrainFoliageTyp.MITGELIEFERT, TerrainFoliageTyp.EIGENE, "foliage"],
+			[TerrainAufkleberTyp.MITGELIEFERT, TerrainAufkleberTyp.EIGENE, "aufkleber"], [TerrainGrasTyp.MITGELIEFERTES_GRAS, TerrainGrasTyp.EIGENES_GRAS, "gras"]]:
+		for datei in ResourceLoader.list_directory(paar[0]):
+			var typ := load(String(paar[0]).path_join(datei)) if datei.get_extension() == "tres" else null
+			if typ:
+				var art: String = paar[2] if paar[2] else OBJEKTARTEN.find_key((typ as TerrainObjektTyp).gruppe())
+				aus["%s/%s" % [art, kennung_aus(typ.name)]] = [typ.resource_path, String(paar[1]).path_join(datei)]
+	for i in TerrainAussehen.FEST:
+		aus["boden/" + kennung_aus(TerrainDaten.BODEN_NAMEN[i])] = ["boden/%d" % i]
+	for i in TerrainAussehen.HANG_FEST:
+		aus["hang/" + kennung_aus(TerrainAussehen.HANGARTEN[i].name)] = ["hang/%d" % i]
+	return aus
+
+
+## Gehoert dieser Typ in die Auswahl?
+static func steht_zur_wahl(pfad: String) -> bool:
+	return not verwaist.has(pfad) and not ausgeblendet.has(pfad)
+
+
+## Nummern von Boeden ("boden") oder Hangtexturen ("hang") ohne die ausgeblendeten. "immer" bleibt, zum Beispiel was gerade
+## benutzt ist. Ganz leer wird die Auswahl nie, ohne Boden laesst sich nicht malen.
+static func waehlbar(art: String, nummern: Array, immer: Array = []) -> Array:
+	var aus := nummern.filter(func(i: int) -> bool: return i in immer or not ausgeblendet.has("%s/%d" % [art, i]))
+	return aus if aus else nummern
 
 
 ## Die passenden Einstellungen fuer neue Modelle einer Kategorie, siehe MODELLE.md.

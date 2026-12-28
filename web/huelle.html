@@ -213,13 +213,13 @@ window.terrainWeb = {
 		K = JSON.parse(katalog);
 		// Nummern aus einem frueheren Katalog koennen jetzt etwas anderes meinen.
 		Object.assign(G, { gras_modell: -1, aufkleber: 0, form: '', foliage: K.foliage[0] ? [K.foliage[0].nr] : [] });
-		T.boden.w.boden = T.strasse.w.boden = 1;
+		for (const [t, liste] of [[T.boden, waehlbar(K.boeden)], [T.strasse, strassen()]]) t.w.boden = (liste.find((b) => b.nr === 1) || liste[0]).nr;
 		$('senden').hidden = $('holen').hidden = $('k_name').hidden = !name;
 		$('k_name').textContent = name;
 		G.streuen = K.objekte.filter((o) => ['7_blumen.tres', '8_steine.tres'].includes(o.datei)).map((o) => o.nr);
 		for (const t of Object.values(T).filter((t) => t.gruppe)) {
 			const erster = K.objekte.find((o) => o.gruppe === t.gruppe);
-			Object.assign(t.w, { typ: erster ? erster.nr : 0, abstand: erster ? erster.abstand : 3 });
+			Object.assign(t.w, { typ: erster ? erster.nr : -1, abstand: erster ? erster.abstand : 3 });
 		}
 		if (K.aufkleber[0]) T.aufkleber.w.groesse = K.aufkleber[0].groesse;
 		$('start').hidden = true;
@@ -376,7 +376,7 @@ const T = {
 	plateau: { n: 'Plateau', h: 'Hebt den Boden genau eine Stufe an, mit steiler Kante.', um: 'Stufe hinab', w: { groesse: 8 }, o: () => [regler('stufe', 'Stufe', 0.5, 6, 0.5, meter)] },
 	rampe: { n: 'Rampe', h: 'Von unten nach oben ziehen und loslassen. Verbindet zwei Höhen mit einer Schräge.', w: { groesse: 4 }, breite: true, min: 0.5 },
 	hang: { n: 'Abhang', h: () => HAENGE[G.hang][1], um: () => HAENGE[G.hang][2], w: { groesse: 6, staerke: 50 }, o: optionenHang },
-	boden: { n: 'Bemalen', h: 'Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels, auch darauf lässt sich malen. Umkehren legt den Fels wieder frei.', um: 'Zu Wiese', w: { groesse: 5, staerke: 100, boden: 1 }, o: () => [boeden(K.boeden), ...neigung()] },
+	boden: { n: 'Bemalen', h: 'Malt den gewählten Boden. Steile Hänge werden von selbst zu Fels, auch darauf lässt sich malen. Umkehren legt den Fels wieder frei.', um: 'Zu Wiese', w: { groesse: 5, staerke: 100, boden: 1 }, o: () => [boeden(waehlbar(K.boeden)), ...neigung()] },
 	strasse: { n: 'Straße', h: 'Weg ziehen und loslassen.', w: { groesse: 3, boden: 1 }, linie: true, breite: true, o: optionenStrasse },
 	toenung: { n: 'Tönung', h: 'Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, o: optionenToenung },
 	aufkleber: { n: 'Aufkleber', h: 'Klebt Moos, Risse, Laub und Spuren auf Boden, Felsen, Mauern und Bäume. Tippen setzt einen, Ziehen eine Spur.', um: 'Entfernen', w: { groesse: 1.2 }, max: 10, schritt: 0.05, o: optionenAufkleber },
@@ -518,6 +518,8 @@ function mehrfach(was, liste) {
 	return e;
 }
 const boeden = (liste) => kacheln('boden', liste);
+// Ohne das, was terrain_assets.cfg ausblendet. "immer" bleibt, weil es gerade benutzt ist. Ganz leer wird die Liste nie.
+const waehlbar = (liste, ...immer) => { const da = liste.filter((x) => !x.aus || immer.includes(x.nr)); return da.length ? da : liste; };
 
 // Optionen je Werkzeug
 function optionenHeben() {
@@ -551,7 +553,7 @@ function optionenHangtextur() {
 	if (haenge.nr < 0) return aus;
 	const hier = haenge.liste[haenge.nr].art;
 	const e = el('div', { className: 'kacheln' });
-	for (const x of [{ nr: -1, name: 'Standard', farbe: (K.haenge.find((h) => h.nr === K.hang_standard) || K.haenge[0]).farbe }, ...K.haenge]) {
+	for (const x of [{ nr: -1, name: 'Standard', farbe: (K.haenge.find((h) => h.nr === K.hang_standard) || K.haenge[0]).farbe }, ...waehlbar(K.haenge, hier, K.hang_standard)]) {
 		const k = druckknopf('', x.nr === hier, () => sende('b', 'hangtextur', x.nr));
 		k.append(x.bild ? el('img', { src: x.bild, alt: '' }) : el('i', { style: 'background:' + x.farbe }), x.name);
 		e.append(k);
@@ -565,7 +567,7 @@ function neigung() {
 		regler('neigung_bis', 'Bis', 0, 90, 1, grad, { nimm: (v) => { setze('neigung_bis', v); if (G.neigung_von > v) { setze('neigung_von', v); } } }));
 	return aus;
 }
-const strassen = () => [[1, 'Feldweg'], [5, 'Pflaster'], [6, 'Asphalt'], [7, 'Kies'], [2, 'Sand']].map(([nr, name]) => ({ ...K.boeden[nr], name })).concat(K.boeden.filter((b) => b.nr >= 8));
+const strassen = (...immer) => waehlbar([[1, 'Feldweg'], [5, 'Pflaster'], [6, 'Asphalt'], [7, 'Kies'], [2, 'Sand']].map(([nr, name]) => ({ ...K.boeden[nr], name })).concat(K.boeden.filter((b) => b.nr >= 8)), ...immer);
 function optionenStrasse() { return [boeden(strassen()), regler('strasse_ungenau', 'Ungenau', 0, 100, 5, prozent), schalter('strasse_ebnen', 'Boden darunter ebnen')]; }
 function optionenToenung() {
 	const TOENE = [['Hell', '#ccd69e'], ['Dunkel', '#21331a'], ['Trocken', '#b89e4d'], ['Herbst', '#b36629'], ['Moos', '#476b24'], ['Schnee', '#edf5ff']];
@@ -647,7 +649,7 @@ function optionenLinie() {
 		aus.push(r('stroemung', 'Strömung', 0, 4, 0.1, (v) => zahl(v) + ' m/s'), s('ufer_begehbar', 'Ufer bleibt begehbar'), s('sandufer', 'Sandufer'));
 	} else {
 		const e = el('div', { className: 'kacheln' });
-		for (const b of strassen()) {
+		for (const b of strassen(linie.boden)) {
 			const k = druckknopf('', b.nr === linie.boden, () => { aendereLinie('boden', b.nr); e.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === k)); });
 			k.append(el('i', { style: 'background:' + b.farbe }), b.name);
 			e.append(k);

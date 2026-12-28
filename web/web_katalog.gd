@@ -13,6 +13,7 @@ var aufkleber: Array[TerrainAufkleberTyp] = []
 var gras: Array[TerrainGrasTyp] = []
 var formen := {} ## Schluessel -> Bild. Eigene Bilder kommen dazu.
 var aussehen: TerrainAussehen
+var ausgeblendet := PackedStringArray() ## "boden/3" und "hang/2", siehe terrain_import.gd.
 
 
 func _init() -> void:
@@ -37,6 +38,7 @@ func nimm(paket: Dictionary) -> void:
 	foliage.assign(paket.foliage_typen)
 	aufkleber.assign(paket.aufkleber_typen)
 	gras.assign(paket.gras_typen)
+	ausgeblendet = paket.ausgeblendet
 	_lade_formen()
 	formen.merge(paket.formen)
 
@@ -45,11 +47,11 @@ func als_json() -> String:
 	var a := aussehen if aussehen else TerrainAussehen.new()
 	var boeden := []
 	for i in a.boeden():
-		boeden.append({ nr = i, name = String(TerrainDaten.BODEN_NAMEN[i]) if i < TerrainAussehen.FEST else String(a.lies(i, &"name")), farbe = _farbe(a.lies(i, &"farbe")), bild = _klein(a.lies(i, &"textur")) })
+		boeden.append({ nr = i, name = String(TerrainDaten.BODEN_NAMEN[i]) if i < TerrainAussehen.FEST else String(a.lies(i, &"name")), farbe = _farbe(a.lies(i, &"farbe")), bild = _klein(a.lies(i, &"textur")), aus = ausgeblendet.has("boden/%d" % i) })
 	var haenge := []
 	for i in a.haenge():
 		haenge.append({ nr = i, name = a.hang_name(i), farbe = _farbe(TerrainAussehen.HANGARTEN[i].farbe if i < TerrainAussehen.HANG_FEST else a.lies(TerrainAussehen.HANG + i - TerrainAussehen.HANG_FEST, &"farbe")),
-			bild = _klein(a.lies(TerrainAussehen.HANG_ERSATZ + i if i < TerrainAussehen.HANG_FEST else TerrainAussehen.HANG + i - TerrainAussehen.HANG_FEST, &"textur")) })
+			bild = _klein(a.lies(TerrainAussehen.HANG_ERSATZ + i if i < TerrainAussehen.HANG_FEST else TerrainAussehen.HANG + i - TerrainAussehen.HANG_FEST, &"textur")), aus = ausgeblendet.has("hang/%d" % i) })
 	return JSON.stringify({
 		boeden = boeden,
 		haenge = haenge,

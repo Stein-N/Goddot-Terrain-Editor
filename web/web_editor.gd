@@ -752,7 +752,7 @@ func _stelle_pinsel_ein(glaetten: bool, p := _pinsel) -> void:
 	p.form_bild = _toenungsform
 	p.aufkleber_typ = _katalog.aufkleber[clampi(_e.aufkleber, 0, _katalog.aufkleber.size() - 1)] if _katalog.aufkleber else null
 	p.streuung = _e.streuung
-	p.typ = _katalog.objekte[clampi(_e.typ, 0, _katalog.objekte.size() - 1)] if _katalog.objekte else null
+	p.typ = _katalog.objekte[_e.typ] if _e.typ >= 0 and _e.typ < _katalog.objekte.size() else null # -1: Zu diesem Werkzeug gibt es keinen.
 	p.reihen = _e.reihen
 	if p.typ:
 		p.abstand = _terrain.laenge_von(p.typ) if p.typ.art == TerrainObjektTyp.Art.KETTE else _e.abstand

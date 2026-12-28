@@ -698,6 +698,16 @@ func _eigene_boeden() -> Dictionary:
 	return aus
 
 
+## Mitgelieferte und eigene Boeden, ohne die in der cfg ausgeblendeten. "benutzt" steht immer dabei.
+func _waehlbare_boeden(mitgeliefert: Dictionary, benutzt := -1) -> Dictionary:
+	var namen := mitgeliefert.duplicate()
+	namen.merge(_eigene_boeden())
+	var aus := {}
+	for i: int in Import.waehlbar("boden", namen.keys(), [benutzt]):
+		aus[i] = namen[i]
+	return aus
+
+
 ## Kleines Vorschaubild: die eigene Textur oder die Farbe des Bodens.
 func _boden_bild(i: int, groesse: int) -> Texture2D:
 	var t: Texture2D = _lies_boden(i, &"textur")
@@ -889,16 +899,15 @@ func _zeige_optionen() -> void:
 			var namen := {}
 			for i in TerrainAussehen.FEST:
 				namen[i] = String(TerrainDaten.BODEN_NAMEN[i])
-			namen.merge(_eigene_boeden())
+			namen = _waehlbare_boeden(namen)
 			if not namen.has(boden):
-				boden = 1
+				boden = 1 if namen.has(1) else namen.keys()[0]
 			_boden_wahl(namen, boden, func(i: int) -> void: boden = i)
 			_zeige_boden(boden)
 		W.STRASSE:
-			var namen := BELAEGE.duplicate()
-			namen.merge(_eigene_boeden())
+			var namen := _waehlbare_boeden(BELAEGE)
 			if not namen.has(belag):
-				belag = 1
+				belag = 1 if namen.has(1) else namen.keys()[0]
 			_boden_wahl(namen, belag, func(i: int) -> void: belag = i)
 			_zeige_boden(belag)
 		W.HANGTEXTUR:
@@ -1296,7 +1305,7 @@ func _zeige_hangtexturen() -> void:
 	var raster := GridContainer.new()
 	raster.columns = 2
 	var gruppe := ButtonGroup.new()
-	for art in arten:
+	for art: int in Import.waehlbar("hang", Array(arten), [standard, hang_textur]):
 		var k := Button.new()
 		k.text = a.hang_name(art)
 		k.icon = _hang_bild(a, art, int(24 * EditorInterface.get_editor_scale()))
@@ -1378,9 +1387,9 @@ func _pruefe_assets() -> void:
 		return # Danach meldet sich Godot noch einmal.
 	var pfad := _import.cfg_pfad()
 	_assets_zeit = FileAccess.get_modified_time(pfad) if FileAccess.file_exists(pfad) else 0
-	var davor := Import.verwaist.duplicate()
+	var davor := [Import.verwaist.duplicate(), Import.ausgeblendet.duplicate()]
 	_import.laufe(speichere)
-	if _import.geaendert or davor != Import.verwaist:
+	if _import.geaendert or davor != [Import.verwaist, Import.ausgeblendet]:
 		lade_typen()
 		zeige_spaeter()
 		if is_instance_valid(_terrain):
@@ -1575,7 +1584,7 @@ func lade_typen(nur_neue := false) -> void:
 
 
 func _tres_dateien(ordner: String) -> Array:
-	return Array(DirAccess.get_files_at(ordner)).filter(func(d: String) -> bool: return d.get_extension() == "tres" and not Import.verwaist.has(ordner.path_join(d))) if DirAccess.dir_exists_absolute(ordner) else []
+	return Array(DirAccess.get_files_at(ordner)).filter(func(d: String) -> bool: return d.get_extension() == "tres" and Import.steht_zur_wahl(ordner.path_join(d))) if DirAccess.dir_exists_absolute(ordner) else []
 
 
 func _waehle_typ(t: TerrainObjektTyp) -> void:
@@ -2497,9 +2506,7 @@ func _zeige_linie() -> void:
 			_haken("Ufer bleibt begehbar", "An: flacher als 45°. Aus: steiles Ufer, auch schmal sehr tief.", e[&"ufer_begehbar"], func(w: bool) -> void: _aendere_linie(&"ufer_begehbar", w))
 			_haken("Sandufer", "Ein Streifen Sand rund um das Wasser. An Steilhängen wird daraus Fels.", e[&"sandufer"], func(w: bool) -> void: _aendere_linie(&"sandufer", w))
 		TerrainLinie.Art.STRASSE:
-			var namen := BELAEGE.duplicate()
-			namen.merge(_eigene_boeden())
-			_boden_wahl(namen, e[&"boden"], func(i: int) -> void: _aendere_linie(&"boden", i))
+			_boden_wahl(_waehlbare_boeden(BELAEGE, e[&"boden"]), e[&"boden"], func(i: int) -> void: _aendere_linie(&"boden", i))
 			var ungenau: float = e.get(&"ungenau", 0.0)
 			_regler("Ungenau", 0.0, 100.0, 5.0, ungenau * 100.0, "%", func(w: float) -> void: _aendere_linie(&"ungenau", w / 100.0)).tooltip_text = UNGENAU
 			var anders := Button.new()
