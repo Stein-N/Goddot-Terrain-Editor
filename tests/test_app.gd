@@ -1,0 +1,303 @@
+extends SceneTree
+## Prueft die App fuer iPad und iPhone am PC: eigene Modelle in voller Form, den Zwischenspeicher und den Weg hin und zurueck.
+## Aufruf: godot --headless --path . --script res://tests/test_app.gd
+
+const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
+const Lager := preload("res://addons/terrain_editor/terrain_lager.gd")
+const Vorlage := preload("res://addons/terrain_editor/terrain_vorlage.gd")
+const Tablet := preload("res://addons/terrain_editor/terrain_tablet.gd")
+const AppBauen := preload("res://tools/app_bauen.gd")
+const Speicher := preload("res://app/app_speicher.gd")
+
+var _fehler := 0
+var _anzahl := 0
+
+
+func _init() -> void:
+	_laufe.call_deferred()
+
+
+func _laufe() -> void:
+	_pruefe_mitgelieferte()
+	_pruefe_materialien()
+	_pruefe_paket()
+	_pruefe_symbole()
+	_pruefe_speicher()
+	await _pruefe_ablauf()
+	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
+	quit(1 if _fehler else 0)
+
+
+func _pruefe(gut: bool, was: String) -> void:
+	_anzahl += 1
+	if not gut:
+		_fehler += 1
+	print("  %s  %s" % ["ok    " if gut else "FEHLER", was])
+
+
+func _textur(farbe: Color, kante := 16) -> ImageTexture:
+	var bild := Image.create_empty(kante, kante, false, Image.FORMAT_RGB8)
+	bild.fill(farbe)
+	return ImageTexture.create_from_image(bild)
+
+
+func _bild_aus(lager: Lager) -> Callable:
+	return func(name_: String) -> Texture2D: return Paket._textur_aus(lager.inhalt[name_]) if name_ else null
+
+
+## Kommt dieselbe Form an? Verglichen wird, was am Ende gezeichnet wird.
+func _gleich(a: Vorlage, b: Vorlage) -> bool:
+	if a.meshes.size() != b.meshes.size() or not a.masse.is_equal_approx(b.masse):
+		return false
+	for i in a.meshes.size():
+		if not a.mesh_lagen[i].is_equal_approx(b.mesh_lagen[i]) or a.meshes[i].get_surface_count() != b.meshes[i].get_surface_count():
+			return false
+		for k in a.meshes[i].get_surface_count():
+			var x := a.meshes[i].surface_get_arrays(k)
+			var y := b.meshes[i].surface_get_arrays(k)
+			if x[Mesh.ARRAY_VERTEX].size() != y[Mesh.ARRAY_VERTEX].size() or (x[Mesh.ARRAY_TEX_UV] == null) != (y[Mesh.ARRAY_TEX_UV] == null) or (x[Mesh.ARRAY_COLOR] == null) != (y[Mesh.ARRAY_COLOR] == null):
+				return false
+			if Vorlage.lod_stufen(a.meshes[i], k).size() != Vorlage.lod_stufen(b.meshes[i], k).size():
+				return false
+			var m := a.meshes[i].surface_get_material(k)
+			var n := b.meshes[i].surface_get_material(k)
+			if (m == null) != (n == null) or (m and m.get_class() != n.get_class()):
+				return false
+			if m is BaseMaterial3D and (m.albedo_color != n.albedo_color or m.vertex_color_use_as_albedo != n.vertex_color_use_as_albedo or m.transparency != n.transparency or m.cull_mode != n.cull_mode or m.roughness != n.roughness):
+				return false
+	return true
+
+
+func _pruefe_mitgelieferte() -> void:
+	print("Hin und zurueck")
+	var lager := Lager.new()
+	var schlecht := PackedStringArray()
+	var zahl := 0
+	for datei in ResourceLoader.list_directory("res://addons/terrain_editor/modelle"):
+		if datei.get_extension() != "tscn":
+			continue
+		var szene := load("res://addons/terrain_editor/modelle/" + datei) as PackedScene
+		var name_ := lager.lege_modell(szene)
+		var neu := Lager.baue_modell(lager.inhalt[name_], _bild_aus(lager)) if name_ else null
+		var vorher := Vorlage.new(szene)
+		vorher.ergaenze_lods()
+		zahl += 1
+		if neu == null or not _gleich(vorher, Vorlage.new(neu)):
+			schlecht.append(datei)
+	_pruefe(zahl > 20 and schlecht.is_empty(), "Alle %d mitgelieferten Modelle ueberstehen die Reise %s" % [zahl, ", ".join(schlecht)])
+
+
+func _pruefe_materialien() -> void:
+	print("Materialien")
+	var lager := Lager.new()
+	var shader := ShaderMaterial.new()
+	shader.shader = Shader.new()
+	shader.shader.code = "shader_type spatial;\n#include \"res://addons/terrain_editor/shader/farbraum.gdshaderinc\"\nuniform vec4 ton : source_color = vec4(1.0);\nuniform sampler2D muster;\nvoid fragment() { ALBEDO = ton.rgb * texture(muster, UV).rgb; }\n"
+	shader.set_shader_parameter(&"ton", Color.RED)
+	shader.set_shader_parameter(&"muster", _textur(Color.WHITE))
+	var standard := StandardMaterial3D.new()
+	standard.albedo_texture = _textur(Color.BLUE, 2048)
+	standard.normal_enabled = true
+	standard.normal_texture = _textur(Color(0.5, 0.5, 1.0))
+	standard.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+	standard.uv1_scale = Vector3(2, 3, 1)
+	var wurzel := Node3D.new()
+	for m: Material in [shader, standard]:
+		var teil := MeshInstance3D.new()
+		teil.mesh = BoxMesh.new()
+		teil.material_override = m
+		teil.position = Vector3(wurzel.get_child_count() * 2.0, 0.5, 0)
+		wurzel.add_child(teil)
+		teil.owner = wurzel
+	var skript := GDScript.new()
+	skript.source_code = "extends Node3D\n"
+	skript.reload()
+	wurzel.set_script(skript)
+	var szene := PackedScene.new()
+	szene.pack(wurzel)
+	wurzel.free()
+	var name_ := lager.lege_modell(szene)
+	_pruefe(name_.length() == 64 and lager.bilder_in[name_].size() == 3 and lager.inhalt.size() == 4, "Modell und Bilder liegen einzeln im Lager")
+	var knoten := Lager.baue_modell(lager.inhalt[name_], _bild_aus(lager)).instantiate()
+	_pruefe(knoten.get_script() == null, "Skripte bleiben in Godot")
+	var a := (knoten.get_child(0) as MeshInstance3D).mesh.surface_get_material(0) as ShaderMaterial
+	_pruefe(a and a.shader.code == shader.shader.code and a.get_shader_parameter(&"ton") == Color.RED and a.get_shader_parameter(&"muster") is Texture2D, "Eigener Shader mit Werten und Bild")
+	var b := (knoten.get_child(1) as MeshInstance3D).mesh.surface_get_material(0) as StandardMaterial3D
+	_pruefe(b and b.albedo_texture.get_width() == Lager.BILD_KANTE and b.normal_enabled and b.normal_texture and b.transparency == standard.transparency and b.uv1_scale == standard.uv1_scale, "Standardmaterial mit verkleinerten Bildern")
+	knoten.free()
+	_pruefe(lager.lege_modell(szene) == name_ and lager.inhalt.size() == 4, "Unveraendert bleibt die Pruefsumme gleich")
+	_pruefe(Lager.baue_modell("Unsinn, kein Modell".to_utf8_buffer(), _bild_aus(lager)) == null and Lager.baue_modell(Lager.verpacke([{ lage = 3 }]), _bild_aus(lager)) == null, "Kaputtes ergibt kein Modell")
+	var teile: Dictionary = bytes_to_var(lager.hole(PackedStringArray([name_, "gibt es nicht"])))
+	_pruefe(teile.size() == 1 and Lager.summe(teile[name_]) == name_, "Geliefert wird nur, was es gibt")
+
+
+func _pruefe_paket() -> void:
+	print("Paket fuer die App")
+	var turm := TerrainObjektTyp.new()
+	turm.name = "Eigener Turm"
+	turm.szenen = [load("res://addons/terrain_editor/modelle/busch.tscn"), null]
+	var blume := TerrainFoliageTyp.new()
+	blume.name = "Eigene Blume"
+	blume.bilder = [_textur(Color.YELLOW)]
+	var d := TerrainDaten.neu(64)
+	d.typen = [turm]
+	d.objekte = [PackedFloat32Array(range(TerrainDaten.SCHRITT))]
+	d.foliage_typen = [blume]
+	var dichte := PackedByteArray()
+	dichte.resize(d.punkte() * d.punkte())
+	d.foliage = [dichte]
+	var t := TerrainWelt.new()
+	t.monster_spawnen = false
+	t.daten = d
+	t.aussehen = TerrainAussehen.new()
+	t.aussehen.setze(TerrainDaten.Boden.ERDE, &"textur", _textur(Color.ORANGE, 64))
+	root.add_child(t)
+	var welten: Array[Dictionary] = [{ terrain = t, name = "Karte", karte = "a|b", ort = Vector3.ZERO }]
+	var lager := Lager.new()
+	var bytes := Paket.packe(welten, {}, lager)
+	var teile := Paket.teile_in(bytes)
+	_pruefe(teile.size() >= 3 and teile.keys().all(func(k: String) -> bool: return lager.inhalt[k].size() == teile[k]), "Das Paket nennt alle Teile mit Groesse (%d)" % teile.size())
+	_pruefe(Paket.teile_in(Paket.packe(welten)).is_empty(), "Der Browser bekommt weiter alles auf einmal")
+	var gefragt := {}
+	var p := Paket.entpacke(bytes, func(name_: String) -> PackedByteArray:
+		gefragt[name_] = true
+		return lager.inhalt[name_])
+	_pruefe(p.fehler == "" and gefragt.keys().all(func(k: String) -> bool: return teile.has(k)), "Gebraucht wird nichts, was nicht genannt war %s" % p.fehler)
+	var neu: TerrainObjektTyp = p.karten[0].daten.typen[0]
+	_pruefe(neu.name == "Eigener Turm" and neu.szenen.size() == 1 and Vorlage.new(neu.szenen[0]).dreiecke() == Vorlage.new(turm.szenen[0]).dreiecke(), "Das echte Modell statt einer Box")
+	_pruefe(p.karten[0].daten.foliage_typen[0].bilder[0] is Texture2D and p.karten[0].aussehen.lies(TerrainDaten.Boden.ERDE, &"textur") is Texture2D, "Bilder von Bewuchs und Boden sind da")
+	var antwort := Paket.lies_antwort(Paket.packe_antwort([{ daten = p.karten[0].daten, karte = "a|b", stand = "", ersetzt = false }] as Array[Dictionary]), Paket.alle_typen([d] as Array[TerrainDaten], true))
+	_pruefe(antwort.fehler == "" and antwort.karten[0].daten.typen[0] == turm, "Zurueck kommt nur der Schluessel, in Godot bleibt das Original %s" % antwort.fehler)
+	t.free()
+
+
+## Steht im Test dort, wo auf dem iPad das native Modul sitzt.
+class Bruecke:
+	var html := ""
+	var js := PackedStringArray()
+	var zeilen := PackedStringArray()
+	var geteilt := ""
+	func starte(seite: String) -> void: html = seite
+	func fuehre_aus(neu: String) -> void: js.append(neu)
+	func scanne() -> void: zeilen.append("a|gescannt|https://woanders.example/")
+	func teile(pfad: String) -> void: geteilt = pfad
+	func nimm() -> String:
+		var aus := "\n".join(zeilen)
+		zeilen.clear()
+		return aus
+	func hat(anfang: String) -> bool:
+		return Array(js).any(func(z: String) -> bool: return z.begins_with(anfang))
+
+
+func _pruefe_symbole() -> void:
+	print("Symbole")
+	_pruefe(FileAccess.get_file_as_string("res://app/symbole.json") == AppBauen.symbole(), "app/symbole.json ist aktuell, sonst tools/app_bauen.gd aufrufen")
+
+
+func _pruefe_speicher() -> void:
+	print("Zwischenspeicher")
+	const ORDNER := "user://test_teile"
+	for datei in DirAccess.get_files_at(ORDNER) if DirAccess.dir_exists_absolute(ORDNER) else PackedStringArray():
+		DirAccess.remove_absolute(ORDNER.path_join(datei))
+	var s := Speicher.new(ORDNER)
+	var eins := "eins".to_utf8_buffer()
+	var zwei := "zwei, etwas laenger".to_utf8_buffer()
+	var name_ := Lager.summe(eins)
+	_pruefe(s.fehlende({ name_: 4 }) == PackedStringArray([name_]) and s.schreibe(name_, eins) and s.fehlende({ name_: 4 }).is_empty() and s.lies(name_) == eins, "Was da ist, wird nicht noch einmal geholt")
+	_pruefe(not s.schreibe(name_, zwei) and s.lies(name_) == eins, "Inhalt, der nicht zum Namen passt, wird abgelehnt")
+	_pruefe(not s.schreibe("../../boese", eins) and s.fehlende({ "../../boese": 4 }).is_empty() and s.lies("../../boese").is_empty(), "Fremde Pfade sind kein Name")
+	s.schreibe(Lager.summe(zwei), zwei)
+	s.raeume_auf({ name_: 4 }, 5)
+	_pruefe(s.hat(name_) and not s.hat(Lager.summe(zwei)), "Wird es zu viel, bleibt das Gebrauchte")
+	s.raeume_auf({ name_: 4 }, 0)
+	_pruefe(s.hat(name_), "Gebrauchtes bleibt immer")
+	DirAccess.remove_absolute(ORDNER.path_join(name_))
+	DirAccess.remove_absolute(ORDNER)
+
+
+func _warte(auf: Callable, sekunden := 20.0) -> bool:
+	var ende := Time.get_ticks_msec() + int(sekunden * 1000)
+	while Time.get_ticks_msec() < ende:
+		if auf.call():
+			return true
+		await process_frame
+	return false
+
+
+## Einmal alles: verbinden, malen, senden, neu holen. Mit dem echten Server, aber nur auf diesem Rechner.
+func _pruefe_ablauf() -> void:
+	print("App und Godot")
+	var t := TerrainWelt.new()
+	t.name = "Karte"
+	t.monster_spawnen = false
+	t.daten = TerrainDaten.neu(64)
+	var turm := TerrainObjektTyp.new()
+	turm.name = "Turm"
+	var modell := Node3D.new()
+	var teil := MeshInstance3D.new()
+	teil.mesh = BoxMesh.new()
+	teil.mesh.size = Vector3(1, randf_range(2.0, 9.0), 1) # Jedes Mal ein neues Modell, das der Speicher noch nicht kennt.
+	modell.add_child(teil)
+	teil.owner = modell
+	var szene := PackedScene.new()
+	szene.pack(modell)
+	modell.free()
+	turm.szenen = [szene]
+	t.daten.typen = [turm]
+	t.daten.objekte = [PackedFloat32Array([0.0, 0.0, 0.0, 1.0, 1.0, 0.0])]
+	root.add_child(t)
+	var tablet := Tablet.new()
+	root.add_child(tablet)
+	tablet.server.erster_port = 8230
+	tablet.teile(t, "", "0123456789abcdef01", "127.0.0.1")
+	var app: Node = load("res://app/app.tscn").instantiate()
+	var b := Bruecke.new()
+	app.bruecke = b
+	root.add_child(app)
+	_pruefe(b.html.contains("window.APP = ") and not b.html.contains("$GODOT") and b.html.contains("data:image/svg+xml;base64,"), "Die Seite kommt ohne Engine und mit Symbolen")
+	b.scanne()
+	await process_frame
+	await process_frame
+	_pruefe(b.hat("terrainApp.fehler(\"Das ist kein Code") and app.editor == null, "Ein fremder QR-Code wird abgelehnt")
+	b.zeilen.append("a|verbinde|http://127.0.0.1:%d/#k=ffffffffffffffffff" % tablet.server.port)
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainApp.fehler(\"Dieser Code gilt nicht mehr")), "Ein alter Code auch")
+	b.zeilen.append("a|verbinde|" + tablet.adresse("127.0.0.1"))
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.bereit(")), "Mit dem richtigen startet der Editor")
+	var e: Node = app.editor
+	var da: TerrainObjektTyp = e._terrain.daten.typen[0]
+	_pruefe(is_equal_approx(Vorlage.new(da.szenen[0]).masse.size.y, teil_hoehe(szene)) and tablet._lager.inhalt.keys().all(func(k: String) -> bool: return app.verbindung.speicher.hat(k)), "Das eigene Modell ist da und bleibt auf dem Geraet")
+	_pruefe(not app.verbindung.letztes().is_empty(), "Damit geht es auch ohne Verbindung weiter")
+	b.zeilen.append_array(["e|werkzeug|hoeher", "e|groesse|8", "e|staerke|60", "z|ab|7|pen|0.5|0.5|0.8|0|0|0"])
+	for i in 15:
+		b.zeilen.append("z|zieht|7|pen|%.3f|0.5|0.8|-1|0|0" % (0.5 + i * 0.004))
+		await process_frame
+	b.zeilen.append("z|auf|7|pen|0.56|0.5|0|0|0|0")
+	_pruefe(await _warte(func() -> bool: return e._zurueck.size() == 1) and e._ungesendet, "Der Stift malt")
+	b.zeilen.append("b|senden|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and t.daten.hoehen == e._terrain.daten.hoehen and t.daten.typen[0] == turm, "Die Aenderung kommt in Godot an, mit dem Original")
+	_pruefe(await _warte(func() -> bool: return not e._ungesendet), "Danach ist nichts mehr offen")
+	t.daten.hoehen[10] = 4.0
+	b.js.clear()
+	b.zeilen.append("a|hole|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.bereit(")) and e._terrain.daten.hoehen[10] == 4.0, "Neu holen tauscht die Karte aus")
+	b.js.clear()
+	b.zeilen.append("a|neu_geladen|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.bereit(")), "Startet iOS die Oberflaeche neu, bekommt sie alles noch einmal")
+	b.zeilen.append("b|export|")
+	_pruefe(await _warte(func() -> bool: return b.geteilt != "") and FileAccess.file_exists(b.geteilt), "Exportieren gibt eine Datei zum Teilen")
+	var teile: Array = tablet._lager.inhalt.keys()
+	tablet.beende()
+	b.js.clear()
+	b.zeilen.append("a|hole|")
+	_pruefe(await _warte(func() -> bool: return b.hat("terrainApp.fehler(\"Godot ist nicht zu erreichen")), "Ohne Godot gibt es einen Hinweis")
+	for name_: String in teile:
+		DirAccess.remove_absolute(app.verbindung.speicher._pfad(name_))
+	for datei: String in ["user://letztes_paket.bin", "user://app.cfg", "user://terrain_karte.res"]:
+		DirAccess.remove_absolute(datei)
+	app.free()
+	tablet.free()
+	t.free()
+
+
+func teil_hoehe(szene: PackedScene) -> float:
+	return Vorlage.new(szene).masse.size.y

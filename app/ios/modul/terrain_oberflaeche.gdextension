@@ -1,0 +1,9 @@
+; Liegt hier, wo Godot nicht hinsieht: Am PC gibt es das Modul nicht, und der Editor meldete sonst bei jedem Start einen
+; Fehler. Der Workflow kopiert die Datei vor dem Export nach app/ios.
+[configuration]
+entry_symbol = "terrain_oberflaeche_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+ios.debug = "res://app/ios/bin/libterrain_oberflaeche.ios.template_debug.arm64.dylib"
+ios.release = "res://app/ios/bin/libterrain_oberflaeche.ios.template_release.arm64.dylib"

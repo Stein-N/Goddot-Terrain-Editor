@@ -377,6 +377,19 @@ Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem 
 - Der Server läuft nur, bis du ihn im selben Dialog beendest oder Godot schließt. Die Karte bekommt nur, wer den Code kennt. Die Verbindung ist nicht verschlüsselt, nutze sie also nur in Netzen, denen du vertraust.
 - Ins fertige Spiel kommt davon nichts.
 
+### App für iPad und iPhone
+
+Dieselbe Bedienung gibt es als native App. Sie zeichnet mit Metal statt im Browser und zeigt **eigene Modelle so, wie sie sind**, nicht als Box. Modelle und Texturen bleiben auf dem Gerät gespeichert, beim nächsten Mal lädt sie nur, was sich geändert hat. Mit *Letzte Karte ohne Verbindung öffnen* geht es auch unterwegs weiter, gesendet wird dann später.
+
+1. Auf GitHub unter **Actions → App** den neuesten Lauf öffnen und *TerrainEditor-unsigniert* herunterladen. Darin steckt `TerrainEditor.ipa`.
+2. Die Datei mit einem Werkzeug wie Sideloadly oder AltStore und deiner Apple-ID aufspielen. Mit einer kostenlosen Apple-ID gilt sie sieben Tage und muss dann erneuert werden, mit einem Entwicklerkonto ein Jahr. Auf dem Gerät muss dafür der Entwicklermodus an sein.
+3. In Godot wie oben auf **Auf dem Tablet bearbeiten** klicken und in der App **QR-Code scannen** wählen. Beim ersten Mal fragt iOS nach der Kamera und dem lokalen Netzwerk, beides braucht sie.
+
+App und Addon müssen zusammenpassen. Meldet die App verschiedene Versionen, installiere die neueste.
+
+- **Eigene Shader** an Modellen kommen mit, auch ihre eigenen `.gdshaderinc`. Skripte, Animationen und Kollisionen bleiben in Godot.
+- **Entwickeln am PC:** `godot --path . res://app/app.tscn` startet die App, die Bedienung steht dann unter `http://127.0.0.1:8075`. Nach neuen Symbolen `tools/app_bauen.gd` aufrufen. Das native Modul liegt in `app/ios/modul` und lässt sich nur auf einem Mac bauen, das erledigt `.github/workflows/app.yml`.
+
 ## Karten verbinden
 
 - **In einer Szene (offene Welt):** **Anschließen** wählen, Himmelsrichtung anklicken und **+ Neue Karte hier**. Die neue Karte liegt direkt daneben, Höhen, Wege und Flüsse laufen über die Grenze weiter.

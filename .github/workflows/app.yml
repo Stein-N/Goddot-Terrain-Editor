@@ -1,0 +1,91 @@
+# Baut die App fuer iPad und iPhone auf einem Mac von GitHub. Ergebnis ist eine unsignierte .ipa als Artefakt am Lauf.
+# Installieren: README, Abschnitt "App fuer iPad und iPhone". Zum Signieren braucht es eine Apple-ID, die hier nie auftaucht.
+name: App
+
+on:
+  push:
+    branches: [main, ios-app]
+    paths: ["app/**", "web/**", "addons/**", "export_presets.cfg", "project.godot", ".github/workflows/app.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos.arm64.zip
+  GODOT_SHA256: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
+  VORLAGEN: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+  VORLAGEN_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
+  GODOT_CPP: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679 # 10.0.1-stable, passt zu Godot 4.8
+  SCONS: 4.10.1
+
+jobs:
+  bauen:
+    name: iOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: godotengine/godot-cpp
+          ref: ${{ env.GODOT_CPP }}
+          path: app/ios/modul/godot-cpp
+
+      - name: Natives Modul bauen
+        working-directory: app/ios/modul
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet "scons==$SCONS"
+          for ziel in template_debug template_release; do
+            "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=$ziel ios_min_version=15.0
+          done
+          cp terrain_oberflaeche.gdextension ..
+          ls -la ../bin
+
+      - name: Godot und Vorlagen laden
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT"
+          echo "$GODOT_SHA256  $RUNNER_TEMP/godot.zip" | shasum -a 256 --check
+          unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
+          echo "GODOT_BIN=$(ls "$RUNNER_TEMP"/godot/*.app/Contents/MacOS/* | head -1)" >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vorlagen.tpz" "$VORLAGEN"
+          echo "$VORLAGEN_SHA256  $RUNNER_TEMP/vorlagen.tpz" | shasum -a 256 --check
+          ziel="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          mkdir -p "$ziel"
+          unzip -q -j "$RUNNER_TEMP/vorlagen.tpz" templates/ios.zip templates/version.txt -d "$ziel"
+          rm "$RUNNER_TEMP/vorlagen.tpz"
+
+      - name: Nach Xcode exportieren
+        run: |
+          "$GODOT_BIN" --headless --path . --import
+          mkdir -p release/ios
+          "$GODOT_BIN" --headless --path . --export-release iOS release/ios/terrain_app.xcodeproj
+          test -d release/ios/terrain_app.xcodeproj
+
+      - name: App bauen
+        run: |
+          cd release/ios
+          xcodebuild archive -project terrain_app.xcodeproj -scheme terrain_app -configuration Release \
+            -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/app.xcarchive" -quiet \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="" PROVISIONING_PROFILE_SPECIFIER="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          mkdir Payload
+          cp -R "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app Payload/
+          app=$(ls -d Payload/*.app)
+          # Fehlt davon etwas, startet die App, laesst sich aber nicht bedienen.
+          find "$app" -name '*terrain_oberflaeche*' | grep .
+          plutil -extract NSCameraUsageDescription raw "$app/Info.plist"
+          plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
+          zip -qry "$GITHUB_WORKSPACE/TerrainEditor.ipa" Payload
+          ls -la "$GITHUB_WORKSPACE/TerrainEditor.ipa"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TerrainEditor-unsigniert
+          path: TerrainEditor.ipa
+          if-no-files-found: error

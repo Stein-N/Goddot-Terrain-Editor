@@ -3,12 +3,14 @@ extends RefCounted
 ## Verpackt Karten fuer den Web-Editor und liest zurueck, was von dort kommt.
 ##
 ## Hin gehen bis zu vier zusammenhaengende Karten, ihr Aussehen und alle Typen. Eigene Texturen reisen als kleine Bilder
-## mit, eigene Modelle nur als Box in ihrer Groesse. Zurueck kommen nur die Karten, die sich geaendert haben. Zu welchem
+## mit, eigene Modelle nur als Box in ihrer Groesse. Die iPad-App bekommt beides vollstaendig ueber ein Lager, siehe
+## terrain_lager.gd, und merkt es sich. Zurueck kommen nur die Karten, die sich geaendert haben. Zu welchem
 ## Typ etwas gehoert, sagt ein Schluessel, meist der Dateipfad.
 ## Zurueck kommen reine Zahlen und Texte, nie Ressourcen: In denen koennten Skripte stecken, die der Editor ausfuehrt.
 
 const Vorschau := preload("terrain_vorschau.gd")
 const Import := preload("terrain_import.gd")
+const Lager := preload("terrain_lager.gd")
 const PROTOKOLL := 5 ## Erhoehen, wenn sich der Aufbau aendert. Webseite und Addon muessen dieselbe Zahl haben.
 const KENNUNG := "GTE"
 const HOECHSTENS := 4 ## So viele Karten auf einmal schafft ein Tablet noch.
@@ -30,7 +32,8 @@ const BOXFARBE := Color(0.72, 0.68, 0.62)
 
 ## Alles, was der Web-Editor braucht. "welten" sind { terrain, name, karte, ort }: "karte" ist die Kennung, unter der sie
 ## zurueckkommt, "ort" ihr Platz neben den anderen. "formen" sind eigene Pinselformen: Name -> Bild.
-static func packe(welten: Array[Dictionary], formen := {}) -> PackedByteArray:
+## Mit einem Lager stehen darin statt Bildern und Boxen nur Pruefsummen, "teile" nennt alle mit ihrer Groesse.
+static func packe(welten: Array[Dictionary], formen := {}, lager: Lager = null) -> PackedByteArray:
 	var daten: Array[TerrainDaten] = []
 	var karten := []
 	var aussehen := [] ## Meist haben alle dasselbe, das reist dann nur einmal.
@@ -45,14 +48,44 @@ static func packe(welten: Array[Dictionary], formen := {}) -> PackedByteArray:
 	var bilder := {}
 	for schluessel: String in formen:
 		bilder[schluessel] = _packe_bild(formen[schluessel], 128, true)
-	return _schreibe({
-		protokoll = PROTOKOLL, karten = karten, aussehen = aussehen.map(_packe_aussehen), formen = bilder,
-		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _boxen(t, typ.szenen), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
-		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE) }),
-		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE) }),
-		gras_typen = _packe_typen(typen[3], func(typ: TerrainGrasTyp) -> Dictionary: return { boxen = _boxen(t, typ.modelle), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
+	var inhalt := {
+		protokoll = PROTOKOLL, karten = karten, aussehen = aussehen.map(_packe_aussehen.bind(lager)), formen = bilder,
+		typen = _packe_typen(typen[0], func(typ: TerrainObjektTyp) -> Dictionary: return { boxen = _modelle(t, typ.szenen, lager), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
+		foliage_typen = _packe_typen(typen[1], func(typ: TerrainFoliageTyp) -> Dictionary: return { boxen = _modelle(t, typ.modelle, lager), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE, lager) }),
+		aufkleber_typen = _packe_typen(typen[2], func(typ: TerrainAufkleberTyp) -> Dictionary: return { bilder = _packe_bilder(typ.bilder, AUFKLEBER_KANTE, lager) }),
+		gras_typen = _packe_typen(typen[3], func(typ: TerrainGrasTyp) -> Dictionary: return { boxen = _modelle(t, typ.modelle, lager), bilder = _packe_bilder(typ.bilder, FOLIAGE_KANTE, lager), vorschau = _packe_bild(Vorschau.bild_von(typ), 72, true) }),
 		ausgeblendet = PackedStringArray(Import.ausgeblendet.keys().filter(func(s: String) -> bool: return not s.contains("://"))), # Boeden und Haenge. Typen fehlen einfach.
-	})
+	}
+	if lager:
+		inhalt.teile = {}
+		_sammle_teile(inhalt, lager, inhalt.teile)
+	return _schreibe(inhalt)
+
+
+## Alle Pruefsummen, die im Paket stehen, dazu die Bilder in den Modellen.
+static func _sammle_teile(wert: Variant, lager: Lager, teile: Dictionary) -> void:
+	if wert is String and wert.length() == 64 and lager.inhalt.has(wert) and not teile.has(wert):
+		teile[wert] = lager.inhalt[wert].size()
+		if lager.bilder_in.has(wert):
+			_sammle_teile(lager.bilder_in[wert], lager, teile)
+	elif wert is Array:
+		for w: Variant in wert:
+			_sammle_teile(w, lager, teile)
+	elif wert is Dictionary:
+		for k: Variant in wert:
+			if wert[k] is String or wert[k] is Array or wert[k] is Dictionary:
+				_sammle_teile(wert[k], lager, teile)
+
+
+## Ist das ein Paket in dieser Fassung?
+static func entpackbar(bytes: PackedByteArray) -> bool:
+	return _lies(bytes).fehler == ""
+
+
+## Welche Teile ein Paket fuer die App braucht: Pruefsumme -> Groesse.
+static func teile_in(bytes: PackedByteArray) -> Dictionary:
+	var p := _lies(bytes)
+	return p.get("teile", {}) if not p.fehler and p.get("teile", {}) is Dictionary else {}
 
 
 ## Kurze Pruefsumme der Karte. Hat sie sich nicht geaendert, wurde in Godot nicht weitergemalt.
@@ -144,31 +177,33 @@ static func _packe_typen(typen: Dictionary, mehr: Callable) -> Array:
 	return aus
 
 
-static func _packe_aussehen(quelle: TerrainAussehen) -> Dictionary:
+static func _packe_aussehen(quelle: TerrainAussehen, lager: Lager = null) -> Dictionary:
 	var a := quelle if quelle else TerrainAussehen.new()
 	var texturen := {}
 	for i in TerrainAussehen.FEST:
 		if a.lies(i, &"textur"):
-			texturen[i] = _packe_boden(a, i)
+			texturen[i] = _packe_boden(a, i, lager)
 	for ab: Array in [[TerrainAussehen.FEST, a.eigene], [TerrainAussehen.HANG, a.eigene_haenge], [TerrainAussehen.HANG_ERSATZ, a.hang_ersatz]]:
 		for i in ab[1].size():
 			if ab[1][i]:
-				texturen[ab[0] + i] = _packe_boden(a, ab[0] + i)
+				texturen[ab[0] + i] = _packe_boden(a, ab[0] + i, lager)
 	return { werte = _werte(a), boeden = texturen }
 
 
 ## Ein Boden mit eigener Textur. Das fertige Relief kommt mit, sonst muesste das Tablet es berechnen.
-static func _packe_boden(a: TerrainAussehen, nr: int) -> Dictionary:
+static func _packe_boden(a: TerrainAussehen, nr: int, lager: Lager = null) -> Dictionary:
 	var textur: Texture2D = a.lies(nr, &"textur")
-	var aus := { bild = _packe_bild(textur.get_image() if textur else null, BODEN_KANTE) }
+	var aus := { bild = lager.lege_bild(textur, BODEN_KANTE) if lager else _packe_bild(textur.get_image() if textur else null, BODEN_KANTE) }
 	if a.eigener(nr):
 		aus.werte = _werte(a.eigener(nr))
 	if a.reliefdaten.has(nr):
-		aus.relief = a.reliefdaten[nr][1]
+		aus.relief = lager.lege(a.reliefdaten[nr][1]) if lager else a.reliefdaten[nr][1]
 	return aus
 
 
-static func _packe_bilder(texturen: Array[Texture2D], kante: int) -> Array:
+static func _packe_bilder(texturen: Array[Texture2D], kante: int, lager: Lager = null) -> Array:
+	if lager:
+		return texturen.map(func(t: Texture2D) -> String: return lager.lege_bild(t, kante))
 	return texturen.map(func(t: Texture2D) -> PackedByteArray: return _packe_bild(t.get_image() if t else null, kante))
 
 
@@ -185,6 +220,20 @@ static func _packe_bild(quelle: Image, kante: int, verlustfrei := false) -> Pack
 	if faktor < 1.0:
 		bild.resize(maxi(roundi(bild.get_width() * faktor), 1), maxi(roundi(bild.get_height() * faktor), 1), Image.INTERPOLATE_LANCZOS)
 	return bild.save_webp_to_buffer(not verlustfrei, 0.88)
+
+
+## Mit Lager die Pruefsummen der Modelle, sonst ihre Boxen.
+static func _modelle(t: TerrainWelt, szenen: Array[PackedScene], lager: Lager) -> Array:
+	if lager == null:
+		return _boxen(t, szenen)
+	var aus := []
+	for szene in szenen:
+		var name_ := lager.lege_modell(szene) if szene else ""
+		if name_:
+			aus.append(name_)
+		else:
+			aus.append_array(_boxen(t, [szene] as Array[PackedScene]))
+	return aus
 
 
 ## Je Modell seine Ausdehnung und Farbe.
@@ -208,34 +257,55 @@ static func _boxen(t: TerrainWelt, szenen: Array[PackedScene]) -> Array:
 #region Im Web auspacken
 
 ## Liefert { fehler } oder dazu { karten, formen, typen, foliage_typen, aufkleber_typen, verzeichnis, ausgeblendet }. Je Karte
-## { name, karte, ort, stand, daten, aussehen }.
-static func entpacke(bytes: PackedByteArray) -> Dictionary:
+## { name, karte, ort, stand, daten, aussehen }. "teil" liefert in der App zu einer Pruefsumme ihren Inhalt.
+static func entpacke(bytes: PackedByteArray, teil := Callable()) -> Dictionary:
 	var p := _lies(bytes)
 	if p.fehler:
 		return p
+	var texturen := {} # Dasselbe Bild steckt oft in vielen Modellen.
+	var textur := func(wert: Variant) -> Texture2D:
+		if not wert is String:
+			return _textur_aus(wert)
+		if not texturen.has(wert):
+			texturen[wert] = _textur_aus(teil.call(wert)) if wert and teil.is_valid() else null
+		return texturen[wert]
+	var modelle := func(liste: Array) -> Array[PackedScene]:
+		var aus: Array[PackedScene] = []
+		for e: Variant in liste:
+			if e is String:
+				var szene := Lager.baue_modell(teil.call(e), textur) if teil.is_valid() else null
+				if szene:
+					aus.append(szene)
+			else:
+				aus.append_array(_baue_boxen([e]))
+		return aus
+	var bilder := func(liste: Array) -> Array[Texture2D]:
+		var aus: Array[Texture2D] = []
+		aus.assign(liste.map(textur))
+		return aus
 	var listen: Array[Dictionary] = [{}, {}, {}, {}]
 	for e: Dictionary in p.typen:
 		listen[0][e.schluessel] = _baue_typ(e, TerrainObjektTyp, func(typ: TerrainObjektTyp) -> void:
-			typ.szenen = _baue_boxen(e.boxen)
+			typ.szenen = modelle.call(e.boxen)
 			var bild := _bild_aus(e.vorschau)
 			if bild:
 				typ.set_meta(&"vorschaubild", bild))
 	for e: Dictionary in p.foliage_typen:
 		listen[1][e.schluessel] = _baue_typ(e, TerrainFoliageTyp, func(typ: TerrainFoliageTyp) -> void:
-			typ.modelle = _baue_boxen(e.boxen)
-			typ.bilder = _baue_bilder(e.bilder))
+			typ.modelle = modelle.call(e.boxen)
+			typ.bilder = bilder.call(e.bilder))
 	for e: Dictionary in p.aufkleber_typen:
-		listen[2][e.schluessel] = _baue_typ(e, TerrainAufkleberTyp, func(typ: TerrainAufkleberTyp) -> void: typ.bilder = _baue_bilder(e.bilder))
+		listen[2][e.schluessel] = _baue_typ(e, TerrainAufkleberTyp, func(typ: TerrainAufkleberTyp) -> void: typ.bilder = bilder.call(e.bilder))
 	for e: Dictionary in p.gras_typen:
 		listen[3][e.schluessel] = _baue_typ(e, TerrainGrasTyp, func(typ: TerrainGrasTyp) -> void:
-			typ.modelle = _baue_boxen(e.boxen)
-			typ.bilder = _baue_bilder(e.bilder)
+			typ.modelle = modelle.call(e.boxen)
+			typ.bilder = bilder.call(e.bilder)
 			var bild := _bild_aus(e.vorschau)
 			if bild:
 				typ.set_meta(&"vorschaubild", bild))
 	var aussehen := []
 	for i in p.aussehen.size():
-		aussehen.append(_baue_aussehen(p.aussehen[i], i))
+		aussehen.append(_baue_aussehen(p.aussehen[i], i, teil))
 	var karten: Array[Dictionary] = []
 	for e: Dictionary in p.karten:
 		var karte := _baue_karte(e.inhalt, listen)
@@ -288,13 +358,6 @@ static func _baue_boxen(boxen: Array) -> Array[PackedScene]:
 	return aus
 
 
-static func _baue_bilder(bilder: Array) -> Array[Texture2D]:
-	var aus: Array[Texture2D] = []
-	for bytes: PackedByteArray in bilder:
-		aus.append(_textur_aus(bytes))
-	return aus
-
-
 static func _bild_aus(bytes: PackedByteArray) -> Image:
 	var bild := Image.new()
 	return bild if bytes and bild.load_webp_from_buffer(bytes) == OK else null
@@ -308,13 +371,14 @@ static func _textur_aus(bytes: PackedByteArray) -> Texture2D:
 	return ImageTexture.create_from_image(bild)
 
 
-static func _baue_aussehen(p: Dictionary, welches: int) -> TerrainAussehen:
+static func _baue_aussehen(p: Dictionary, welches: int, teil: Callable) -> TerrainAussehen:
 	var a := TerrainAussehen.new()
 	for was: StringName in p.werte:
 		a.set(was, p.werte[was])
 	for nr: int in p.boeden:
 		var e: Dictionary = p.boeden[nr]
-		var textur := _textur_aus(e.bild)
+		# Immer eine eigene, denn an ihrem Namen haengt gleich das Relief.
+		var textur := _textur_aus((teil.call(e.bild) if e.bild and teil.is_valid() else PackedByteArray()) if e.bild is String else e.bild)
 		if e.has("werte"):
 			var typ := TerrainBodenTyp.new()
 			for was: StringName in e.werte:
@@ -332,7 +396,7 @@ static func _baue_aussehen(p: Dictionary, welches: int) -> TerrainAussehen:
 		if textur and e.has("relief"):
 			# Unter diesem Namen findet terrain_welt.gd das mitgeschickte Relief.
 			textur.take_over_path("res://paket/%d/boden_%d" % [welches, nr])
-			a.reliefdaten[nr] = [textur.resource_path + "|||", e.relief]
+			a.reliefdaten[nr] = [textur.resource_path + "|||", teil.call(e.relief) if e.relief is String else e.relief]
 	return a
 
 #endregion
@@ -462,7 +526,7 @@ static func _lies(bytes: PackedByteArray) -> Dictionary:
 	if bytes.size() < 12 or bytes.slice(0, 3).get_string_from_ascii() != KENNUNG:
 		return { fehler = "Die Daten sind keine Karte." }
 	if bytes[3] != PROTOKOLL:
-		return { fehler = "Web-Editor und Addon haben verschiedene Versionen. Lade die Seite neu und starte sie in Godot noch einmal." }
+		return { fehler = "Tablet und Addon haben verschiedene Versionen. Lade die Seite neu und starte sie in Godot noch einmal, in der App brauchst du ein Update." }
 	var laenge := bytes.decode_u32(4)
 	if laenge > MAX_ENTPACKT:
 		return { fehler = "Die Karte ist unerwartet groß." }

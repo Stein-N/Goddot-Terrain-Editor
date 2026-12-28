@@ -1,6 +1,6 @@
 @tool
 extends Node
-## Schickt eine Karte und ihre Nachbarn an den Web-Editor auf dem Tablet und nimmt die Aenderungen wieder an.
+## Schickt eine Karte und ihre Nachbarn an den Web-Editor oder die App auf dem Tablet und nimmt die Aenderungen wieder an.
 ## Der Server laeuft erst, wenn jemand den Knopf drueckt, und endet mit dem Dialog-Knopf oder mit Godot.
 
 signal zustand_geaendert
@@ -8,6 +8,7 @@ signal zustand_geaendert
 const Server := preload("terrain_server.gd")
 const Paket := preload("terrain_paket.gd")
 const Qr := preload("terrain_qr.gd")
+const Lager := preload("terrain_lager.gd")
 
 var server := Server.new()
 ## Uebernimmt Karten, je { terrain, vorher, nachher }. Das Plugin haengt hier Rueckgaengig ein.
@@ -22,6 +23,7 @@ var letzte := "" ## Was zuletzt passiert ist, fuer den Dialog.
 
 var _terrain: TerrainWelt
 var _gruppe: Array[Dictionary] = [] ## Die freigegebene Karte und ihre Nachbarn, je { terrain, ort }.
+var _lager := Lager.new() ## Eigene Modelle und Bilder fuer die App.
 var _wartet := false ## Es ist schon eine Rueckfrage offen.
 
 
@@ -44,6 +46,7 @@ func beende() -> void:
 	server.beende()
 	_terrain = null
 	_gruppe.clear()
+	_lager = Lager.new()
 	_melde("")
 
 
@@ -92,7 +95,10 @@ static func anzeigename(t: TerrainWelt) -> String:
 
 
 func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionary:
-	if weg != "/godot/karte" or not art in ["GET", "POST"]:
+	if weg == "/godot/app/teile" and art == "POST":
+		return { code = 200, inhalt = _lager.hole(inhalt.get_string_from_ascii().split("\n", false)) }
+	var fuer_app := weg == "/godot/app/karte" and art == "GET"
+	if not fuer_app and (weg != "/godot/karte" or not art in ["GET", "POST"]):
 		return { code = 404, inhalt = PackedByteArray() }
 	var alle := gruppe()
 	if alle.is_empty():
@@ -101,7 +107,7 @@ func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionar
 		var welten: Array[Dictionary] = []
 		for e in alle:
 			welten.append({ terrain = e.terrain, name = anzeigename(e.terrain), karte = kennung(e.terrain), ort = e.ort })
-		var paket := Paket.packe(welten, eigene_formen.call())
+		var paket := Paket.packe(welten, eigene_formen.call(), _lager if fuer_app else null)
 		_melde("%s: %s an das Tablet geschickt." % [_uhr(), "Karte" if alle.size() == 1 else "%d Karten" % alle.size()])
 		return { code = 200, inhalt = paket }
 	return _nimm(alle, inhalt)

@@ -106,6 +106,13 @@ dialog button, dialog a { border: 1px solid var(--linie); }
 .haupt { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--an) !important; color: #15210e; font-weight: 600; text-decoration: none; }
 #start { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: #1c2024; text-align: center; padding: 24px; z-index: 9; }
 #start progress { width: min(300px, 70vw); accent-color: var(--an); }
+#verbinden { display: flex; flex-direction: column; gap: 10px; width: min(420px, 100%); }
+#verbinden[hidden] { display: none; }
+#verbinden button { justify-content: center; min-height: 48px; border: 1px solid var(--linie); }
+#verbinden form { display: flex; gap: 8px; margin-top: 10px; }
+#verbinden input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; background: #2b3135; border: 1px solid var(--linie); border-radius: 9px; user-select: text; -webkit-user-select: text; }
+html.app, html.app body { background: transparent; }
+html.app #canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
 @media (max-width: 900px) { #stand { left: auto; right: calc(var(--r) + 288px); top: calc(var(--o) + 60px); } #stand b:empty + span { display: inline; } }
 @media (max-width: 760px) { #stand { display: none; } #gruppen button, #werkzeuge button { width: 58px; height: 52px; font-size: 10.5px; } #optionen, .menue { width: 220px; } .kacheln.bilder { grid-template-columns: repeat(4, 1fr); } }
 </style>
@@ -157,14 +164,24 @@ $GODOT_HEAD_INCLUDE
 <dialog id="d_gesendet"><h2>Gesendet</h2><p id="g_text"></p><div class="knoepfe"><button class="haupt" data-zu>Weiter</button></div></dialog>
 <dialog id="d_hinweis"><h2>Das hat nicht geklappt</h2><p id="h_text"></p><div class="knoepfe"><button data-zu>Schließen</button></div></dialog>
 
-<div id="start"><div id="start_text">Der Editor lädt …</div><progress id="start_balken"></progress></div>
+<div id="start"><div id="start_text">Der Editor lädt …</div><progress id="start_balken"></progress>
+	<div id="verbinden" hidden>
+		<button class="haupt" id="v_scannen">QR-Code scannen</button>
+		<button id="v_wieder" hidden>Wieder verbinden</button>
+		<button id="v_letzte" hidden>Letzte Karte ohne Verbindung öffnen</button>
+		<button id="v_ohne">Ohne Godot zeichnen</button>
+		<form id="v_form"><input id="v_adresse" placeholder="http://192.168.…/#k=…" aria-label="Adresse aus Godot" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"><button>Verbinden</button></form>
+	</div>
+</div>
 
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
 const canvas = $('canvas');
 const post = [];
-const sende = (...teile) => post.push(teile.join('|'));
+// In der App (app/app.gd) laeuft Godot nicht hier in der Seite, sondern darunter. Dann geht alles ueber das native Modul.
+const APP = window.APP;
+const sende = (...teile) => { const zeile = teile.join('|'); if (APP) webkit.messageHandlers.terrain.postMessage(zeile); else post.push(zeile); };
 let dateiInhalt = '';
 let exportUrl = '';
 
@@ -196,6 +213,7 @@ function zuBytes(base64) {
 // Fehler landen beim lokalen Server, denn auf dem Tablet gibt es keine Konsole.
 let gemeldet = 0;
 function melde(text) {
+	if (APP) { sende('a', 'melde', String(text).slice(0, 1500).replace(/\s+/g, ' ')); return; }
 	if (gemeldet++ < 40) fetch('meldung', { method: 'POST', headers: schluessel ? { 'X-Schluessel': schluessel } : {}, body: String(text).slice(0, 1500) }).catch(() => {});
 }
 window.addEventListener('error', (e) => melde('Fehler: ' + e.message));
@@ -252,19 +270,18 @@ window.terrainWeb = {
 	ungesendet(da) { $('senden').classList.toggle('neu', da); $('senden').disabled = !da; },
 	frage_fassung() { $('d_fassung').showModal(); },
 	async an_godot(base64) {
-		$('senden').disabled = true;
-		$('senden').textContent = 'Sende …';
+		terrainWeb.sendet(true);
 		try {
 			const a = await (await frageGodot(zuBytes(base64))).json();
 			sende('b', 'gesendet', JSON.stringify(a.staende));
-			$('g_text').textContent = a.text;
-			$('d_gesendet').showModal();
+			terrainWeb.gesendet(a.text);
 		} catch (e) {
-			$('senden').disabled = false;
+			terrainWeb.sendet(false);
 			terrainWeb.hinweis(e.message);
 		}
-		$('senden').textContent = 'An Godot senden';
 	},
+	sendet(laeuft) { $('senden').disabled = laeuft; $('senden').textContent = laeuft ? 'Sende …' : 'An Godot senden'; },
+	gesendet(text) { $('senden').textContent = 'An Godot senden'; $('g_text').textContent = text; $('d_gesendet').showModal(); },
 	hinweis(text) { $('h_text').textContent = text; $('d_hinweis').showModal(); melde('Hinweis: ' + text); },
 	geoeffnet() { const i = dateiInhalt; dateiInhalt = ''; return i; },
 	exportiert(base64) {
@@ -462,7 +479,7 @@ function druckknopf(text, an, tu, klasse) {
 }
 function bildknopf(name, bild, an, tu) {
 	const k = druckknopf('', an, tu);
-	k.append(el('img', { src: 'icons/' + bild + '.svg', alt: '' }), name);
+	k.append(el('img', { src: APP ? APP.icons[bild] : 'icons/' + bild + '.svg', alt: '' }), name);
 	return k;
 }
 const zahl = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
@@ -762,9 +779,13 @@ $('o_kopf').addEventListener('click', () => $('o_kopf').setAttribute('aria-expan
 let nachWahl = null;
 function waehleDatei(arten, tu) { nachWahl = tu; $('datei').accept = arten; $('datei').value = ''; $('datei').click(); }
 $('datei').addEventListener('change', () => { if ($('datei').files[0] && nachWahl) nachWahl($('datei').files[0]); });
+function reicheWeiter(base64, befehl) {
+	if (APP) sende('a', 'datei', base64); else dateiInhalt = base64;
+	sende('b', befehl, '');
+}
 function liesDatei(datei, befehl) {
 	const leser = new FileReader();
-	leser.onload = () => { dateiInhalt = String(leser.result).split(',')[1] || ''; sende('b', befehl, ''); };
+	leser.onload = () => { reicheWeiter(String(leser.result).split(',')[1] || '', befehl); };
 	leser.readAsDataURL(datei);
 }
 // Der Browser liest jedes Bildformat, das er kennt, und gibt es als kleines PNG weiter.
@@ -775,8 +796,7 @@ function waehleBild(befehl) {
 			const f = Math.min(1, 512 / Math.max(b.width, b.height));
 			const c = el('canvas', { width: Math.max(1, Math.round(b.width * f)), height: Math.max(1, Math.round(b.height * f)) });
 			c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
-			dateiInhalt = c.toDataURL('image/png').split(',')[1];
-			sende('b', befehl, '');
+			reicheWeiter(c.toDataURL('image/png').split(',')[1], befehl);
 		} catch (_) { terrainWeb.hinweis('Dieses Bild lässt sich nicht lesen.'); }
 	});
 }
@@ -786,6 +806,7 @@ $('senden').addEventListener('click', () => { schliesseMenues(); sende('b', 'sen
 $('holen').addEventListener('click', () => { schliesseMenues(); $('d_holen').showModal(); });
 $('ho_los').addEventListener('click', async () => {
 	$('d_holen').close();
+	if (APP) { terrainApp.fortschritt('Verbinde mit Godot …', 0, 0); sende('a', 'hole', ''); return; }
 	try { await holePaket(); sende('b', 'geholt', ''); } catch (e) { terrainWeb.hinweis(e.message); }
 });
 $('fa_alt').addEventListener('click', () => { $('d_fassung').close(); sende('b', 'alte_fassung', ''); });
@@ -804,7 +825,34 @@ window.addEventListener('keydown', (e) => {
 </script>
 <script src="$GODOT_URL"></script>
 <script>
+// Der Start in der App: erst verbinden, dann schickt sie Fortschritt und Fehler hierher.
+if (APP) {
+	document.documentElement.classList.add('app');
+	const zeige = (text) => { $('start').hidden = false; $('start_text').textContent = text; $('start_balken').hidden = true; $('verbinden').hidden = false; };
+	const BITTE = 'Klicke in Godot bei der TerrainWelt auf „Auf dem Tablet bearbeiten“ und scanne den Code.';
+	window.terrainApp = {
+		fortschritt(text, da, alles) {
+			$('start').hidden = false;
+			$('verbinden').hidden = true;
+			$('start_text').textContent = text;
+			$('start_balken').hidden = false;
+			if (alles > 0) { $('start_balken').max = alles; $('start_balken').value = da; } else $('start_balken').removeAttribute('value');
+		},
+		// Laeuft der Editor schon, geht es mit der jetzigen Karte weiter.
+		fehler(text) { if (K) { $('start').hidden = true; terrainWeb.hinweis(text); } else zeige(text); },
+	};
+	$('v_wieder').hidden = !APP.adresse;
+	$('v_letzte').hidden = !APP.letzte;
+	$('v_adresse').value = APP.adresse;
+	$('v_scannen').addEventListener('click', () => sende('a', 'scanne', ''));
+	$('v_wieder').addEventListener('click', () => sende('a', 'verbinde', APP.adresse));
+	$('v_letzte').addEventListener('click', () => sende('a', 'letzte', ''));
+	$('v_ohne').addEventListener('click', () => sende('a', 'ohne', ''));
+	$('v_form').addEventListener('submit', (e) => { e.preventDefault(); $('v_adresse').blur(); sende('a', 'verbinde', $('v_adresse').value.trim()); });
+	zeige(BITTE);
+}
 (function () {
+	if (APP) return;
 	const gl = document.createElement('canvas').getContext('webgl2');
 	melde('Gerät: ' + navigator.userAgent + ' | Dichte ' + devicePixelRatio + ' | Bild ' + innerWidth + 'x' + innerHeight + (gl ? ' | Texturen je Shader ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) + ' | Texturgröße ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) : ' | kein WebGL2'));
 	const fehler = (text) => { $('start').hidden = false; $('start_text').textContent = 'Der Editor startet hier nicht: ' + text; $('start_balken').hidden = true; melde('Start: ' + text); };

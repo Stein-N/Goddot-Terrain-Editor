@@ -47,7 +47,7 @@ func _ready() -> void:
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		l.custom_minimum_size.x = 400 * skala
 		spalte.add_child(l)
-	(spalte.get_child(-1) as Label).text = "Scanne den Code mit der Kamera des Tablets, es muss im selben WLAN sein. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke. Wer den Code kennt, kann die Karte ändern, solange der Server läuft."
+	(spalte.get_child(-1) as Label).text = "Scanne den Code mit der Kamera des Tablets oder in der App für das iPad. Das Tablet muss im selben WLAN sein. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke. Wer den Code kennt, kann die Karte ändern, solange der Server läuft."
 	(spalte.get_child(-1) as Label).modulate.a = 0.7
 	_tablet.zustand_geaendert.connect(_zeige_stand)
 

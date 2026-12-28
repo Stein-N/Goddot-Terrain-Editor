@@ -1,3 +1,7 @@
 .godot/
 release/
 *.tmp
+app/ios/bin/
+app/ios/modul/godot-cpp/
+app/ios/*.gdextension
+app/ios/*.gdextension.uid

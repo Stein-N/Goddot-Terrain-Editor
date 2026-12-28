@@ -41,7 +41,8 @@ const KEIN_REGLER := 0.5 ## Radius fuer Werkzeuge ohne Groesse, wie im Addon.
 
 @onready var _kamera: Camera3D = $Kamera
 
-var _web: JavaScriptObject
+var _web: Object ## Die Oberflaeche: im Browser "terrainWeb" aus huelle.html, in der App app/app_web.gd, sonst null.
+var _teile := Callable() ## Nur in der App: liefert eigene Modelle und Bilder zu ihrer Pruefsumme.
 var _katalog: Katalog
 var _welten: Array[Welt] = []
 var _w: Welt ## Die gewaehlte Karte. Auf ihr hat der letzte Strich begonnen, und fuer sie gilt das Menue.
@@ -141,6 +142,7 @@ func _enter_tree() -> void:
 	_welten = [_w]
 	if OS.has_feature("web"):
 		_web = JavaScriptBridge.get_interface("terrainWeb")
+	if _web:
 		var paket := String(_web.paket())
 		if paket:
 			_ankunft = _nimm_paket(Marshalls.base64_to_raw(paket))
@@ -156,8 +158,8 @@ func _ready() -> void:
 			_terrain.daten = alt
 	_ebene = CanvasLayer.new()
 	add_child(_ebene)
-	if OS.has_feature("web"):
-		var dichte := float(JavaScriptBridge.eval("window.devicePixelRatio || 1", true))
+	if _web:
+		var dichte := float(JavaScriptBridge.eval("window.devicePixelRatio || 1", true)) if OS.has_feature("web") else DisplayServer.screen_get_scale()
 		_skala = dichte
 		# Hochaufgeloeste Tablets muessten sonst bis zu viermal so viele Bildpunkte rechnen.
 		get_viewport().scaling_3d_scale = clampf(1.4 / dichte, 0.5, 1.0)
@@ -1621,7 +1623,7 @@ func _exportiere() -> void:
 ## Uebernimmt Typen und Texturen aus Godot und liefert die Karten. "mit_altem" holt dabei zurueck, was hier noch nicht
 ## gesendet ist. Leer heisst, dass das Paket nicht lesbar war.
 func _nimm_paket(bytes: PackedByteArray, mit_altem := true) -> Array[Dictionary]:
-	var paket := Paket.entpacke(bytes)
+	var paket := Paket.entpacke(bytes, _teile)
 	if paket.fehler:
 		_hinweis(paket.fehler)
 		return []
