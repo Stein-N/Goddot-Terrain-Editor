@@ -11,6 +11,7 @@ const VERPASST := 20.0 ## Ab so vielen Millisekunden hat ein Bild den Takt von 6
 const FENSTER := 1000000 ## Mikrosekunden, ueber die zusammengefasst wird.
 const SENDEN := 2.0 ## Sekunden zwischen zwei Paketen.
 const GEDULD := 15.0 ## So lange wartet es, wenn Godot nicht zu erreichen war.
+const JEDES := 5 ## Nur in jedem fuenften Fenster misst auch der Grafikchip. Das greift ins Zeichnen ein und soll nicht alles verfaelschen.
 const HOECHSTENS := 300 ## Zeilen, die ohne Verbindung liegen bleiben. Aeltere fallen weg.
 
 var app: Node
@@ -30,12 +31,14 @@ var _senden_in := SENDEN
 var _sendet := false
 var _gemeldet := false
 var _bild: RID
+var _nr := 0
+var _mit_grafik := false
+var _seit_grafik := 0 ## Bilder seit dem Umschalten. Die Zeiten kommen erst ein paar Bilder spaeter an.
 
 
 func _ready() -> void:
 	process_priority = -1000 # Vor dem Editor, damit seine Rechenzeit ganz hineinfaellt.
 	_bild = get_viewport().get_viewport_rid()
-	RenderingServer.viewport_set_measure_render_time(_bild, true)
 	RenderingServer.frame_pre_draw.connect(_beginne_zeichnen)
 	RenderingServer.frame_post_draw.connect(_beende_bild)
 	TerrainWelt.stoppuhr = _stoppe
@@ -96,11 +99,16 @@ func _beende_bild() -> void:
 		_schliesse_fenster()
 		_zustand = zustand
 		_fenster_um = jetzt
+		_nr += 1
+		_mit_grafik = _nr % JEDES == 0
+		_seit_grafik = 0
+		RenderingServer.viewport_set_measure_render_time(_bild, _mit_grafik)
+	_seit_grafik += 1
 	if _letztes:
 		_bilder.append({
 			bild = (jetzt - _letztes) / 1000.0, skript = (_gerechnet - _anfang) / 1000.0, zeichnen = (jetzt - _gerechnet) / 1000.0,
-			server = RenderingServer.viewport_get_measured_render_time_cpu(_bild) + RenderingServer.get_frame_setup_time_cpu(),
-			grafik = RenderingServer.viewport_get_measured_render_time_gpu(_bild), teile = _teile,
+			server = RenderingServer.viewport_get_measured_render_time_cpu(_bild) + RenderingServer.get_frame_setup_time_cpu() if _mit_grafik and _seit_grafik > 4 else 0.0,
+			grafik = RenderingServer.viewport_get_measured_render_time_gpu(_bild) if _mit_grafik and _seit_grafik > 4 else 0.0, teile = _teile,
 		})
 	_letztes = jetzt
 	_teile = {}
@@ -112,6 +120,10 @@ func _schliesse_fenster() -> void:
 	var z := { art = "fenster", um = Time.get_ticks_msec(), zustand = _zustand, bilder = _bilder.size() }
 	for was: String in ["bild", "skript", "zeichnen", "server", "grafik"]:
 		var werte := _bilder.map(func(b: Dictionary) -> float: return b[was])
+		if was in ["server", "grafik"]:
+			werte = werte.filter(func(w: float) -> bool: return w > 0.0)
+			if werte.is_empty(): # Hier nicht gemessen.
+				continue
 		werte.sort()
 		z[was] = [_rund(werte.reduce(func(s: float, w: float) -> float: return s + w, 0.0) / werte.size()), _rund(werte[int((werte.size() - 1) * 0.95)]), _rund(werte[-1])]
 	z.verpasst = _bilder.filter(func(b: Dictionary) -> bool: return b.bild > VERPASST).size()

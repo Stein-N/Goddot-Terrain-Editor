@@ -36,7 +36,9 @@ static func bericht(text: String) -> String:
 		var g: Dictionary = gruppen.get_or_add(z.zustand, { bilder = 0, verpasst = 0.0, laengst = 0.0, p95 = 0.0, teile = {}, schaerfe = 9.0, aufrufe = 0.0, dreiecke = 0.0, speicher = 0.0, schlimm = {} })
 		var n: float = z.bilder
 		for was: String in ["bild", "skript", "zeichnen", "server", "grafik"]:
-			g[was] = g.get(was, 0.0) + z[was][0] * n
+			if z.has(was): # Server und Grafikchip messen nur in manchen Fenstern.
+				g[was] = g.get(was, 0.0) + z[was][0] * n
+				g[was + "_n"] = g.get(was + "_n", 0.0) + n
 		for was: String in z.teile:
 			var t: Array = g.teile.get_or_add(was, [0.0, 0.0])
 			t[0] += z.teile[was][0] * n
@@ -50,13 +52,13 @@ static func bericht(text: String) -> String:
 		if z.laengstes.bild > g.laengst:
 			g.laengst = z.laengstes.bild
 			g.schlimm = z.laengstes
-	aus.append("\nMillisekunden je Bild. Zeichnen ist, was Godot danach braucht, samt Warten auf den Grafikchip. Grafik 0 heisst: nicht messbar.")
+	aus.append("\nMillisekunden je Bild. Zeichnen ist, was Godot danach braucht, samt Warten auf den Grafikchip. Grafik 0 heisst: hier nicht gemessen.")
 	aus.append("%-18s %6s %6s %8s %6s %7s %7s %8s %7s %7s %8s %8s %6s  %s" % ["Zustand", "Bilder", "Bild/s", "verpasst", "Mittel", "p95", "laengst", "Skript", "Zeichn.", "Grafik", "Schaerfe", "Aufrufe", "MB", "haengt an"])
 	for name_: String in gruppen:
 		var g: Dictionary = gruppen[name_]
 		var m := {}
 		for was: String in ["bild", "skript", "zeichnen", "server", "grafik"]:
-			m[was] = g[was] / g.bilder
+			m[was] = g.get(was, 0.0) / maxf(g.get(was + "_n", 0.0), 1.0)
 		aus.append("%-18s %6d %6.1f %7.0f%% %6.1f %7.1f %7.1f %8.1f %7.1f %7.1f %8.2f %8d %6d  %s" % [name_, g.bilder, 1000.0 / m.bild, 100.0 * g.verpasst / g.bilder, m.bild, g.p95, g.laengst, m.skript, m.zeichnen, m.grafik, g.schaerfe, g.aufrufe, g.speicher, woran(m, g.verpasst / g.bilder)])
 	aus.append("\nTeile der Rechenzeit, Mittel je Bild und laengstes:")
 	for name_: String in gruppen:
@@ -73,6 +75,8 @@ static func woran(m: Dictionary, verpasst := 0.0) -> String:
 	if m.bild < 18.5 and verpasst < 0.05:
 		return "nichts"
 	# Wer den Takt des Bildschirms knapp verfehlt, wartet auf den naechsten. Darum zaehlt der groesste Posten, nicht sein Anteil.
+	if m.server <= 0.0 and m.grafik <= 0.0: # Dann steckt beides im Zeichnen.
+		return "Rechenzeit" if m.skript >= m.zeichnen else "Zeichnen"
 	var posten := { "Rechenzeit" = m.skript, "Zeichenaufrufe" = m.server, "Grafikchip" = m.grafik if m.grafik > 0.0 else m.zeichnen - m.server }
 	var groesster: String = posten.keys().reduce(func(a: String, b: String) -> String: return a if posten[a] >= posten[b] else b)
 	return groesster if posten[groesster] > 2.0 else "unklar, nichts davon braucht lange"

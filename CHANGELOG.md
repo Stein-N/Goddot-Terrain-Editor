@@ -10,6 +10,7 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 - Tablet: Das Werkzeug heißt jetzt *Bewegen* und zeigt Ort und Drehung in der Statuszeile
 - App und Addon müssen beide Version 2.0.0 haben
 - Tablet: Nach Strichen am Wasser hängt der Editor kaum noch. Das Meer wird nur neu gemessen, wenn es die Änderung etwas angeht, und in der App im Hintergrund
+- Tablet: Hängt der Editor kurz, folgt der Strich danach trotzdem dem ganzen Weg des Stifts. Vorher wurde daraus eine gerade Strecke zwischen Anfang und Ende
 - Tablet: App und Browser zeichnen höchstens 60 Bilder je Sekunde, nach 15 Sekunden ohne Eingabe 30 und nach 60 Sekunden 10. Die nächste Berührung weckt sie sofort. Das spart Akku und hält das Gerät kühler
 - Seen und Meer: Das Loslassen geht deutlich schneller, auch in Godot, und Rückgängig braucht weniger Speicher
 - Behoben: *Ufer bleibt begehbar* flachte auch fremde Ufer in bis zu 50 m Entfernung ab. Jetzt ändert ein Strich nur noch sein eigenes Gewässer

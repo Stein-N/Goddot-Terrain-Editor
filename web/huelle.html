@@ -187,7 +187,11 @@ const canvas = $('canvas');
 const post = [];
 // In der App (app/app.gd) laeuft Godot nicht hier in der Seite, sondern darunter. Dann geht alles ueber das native Modul.
 const APP = window.APP;
-const sende = (...teile) => { const zeile = teile.join('|'); if (APP) webkit.messageHandlers.terrain.postMessage(zeile); else post.push(zeile); };
+// Jede Nachricht an die App unterbricht dort den Hauptthread. Was in einem Zug entsteht, geht darum zusammen hinaus.
+const sende = (...teile) => {
+	if (APP && !post.length) queueMicrotask(() => webkit.messageHandlers.terrain.postMessage(post.splice(0).join('\n')));
+	post.push(teile.join('|'));
+};
 let dateiInhalt = '';
 let exportUrl = '';
 

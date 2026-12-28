@@ -15,13 +15,18 @@ static func nimm(inhalt: PackedByteArray) -> Dictionary:
 	var liste: Variant = json.data if inhalt.size() <= MAX_INHALT and json.parse(inhalt.get_string_from_utf8()) == OK else null
 	if not liste is Array or not liste.all(func(z: Variant) -> bool: return z is Dictionary and z.get("art") in ["geraet", "fenster"]):
 		return { code = 400, inhalt = PackedByteArray() }
+	# Im Editor oeffnet Windows Dateien zum Schreiben nur einmal zugleich. Darum bleibt sie fuer das ganze Paket offen.
+	var f: FileAccess = null
 	for z: Dictionary in liste:
 		if z.art == "geraet" or datei.is_empty() or not FileAccess.file_exists(datei):
+			f = null
 			_beginne()
-		var f := FileAccess.open(datei, FileAccess.READ_WRITE)
 		if f == null:
-			return { code = 500, inhalt = PackedByteArray() }
-		f.seek_end()
+			f = FileAccess.open(datei, FileAccess.READ_WRITE)
+			if f == null:
+				push_error("Terrain Editor: %s laesst sich nicht schreiben (%s)." % [datei, error_string(FileAccess.get_open_error())])
+				return { code = 500, inhalt = PackedByteArray() }
+			f.seek_end()
 		f.store_line(JSON.stringify(z))
 	return { code = 200, inhalt = PackedByteArray() }
 

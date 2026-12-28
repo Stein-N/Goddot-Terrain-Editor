@@ -38,6 +38,7 @@ const SICHERUNG := "user://sicherung.res" ## Liegt im Speicher des Browsers und 
 const UNGESENDET := "user://ungesendet.bin" ## Dasselbe, wenn die Karte aus Godot kommt: der Stand, der dort noch fehlt.
 const BILDER := 60 ## Mehr Bilder je Sekunde zeichnet der Editor nicht, das spart Akku und haelt das Tablet kuehl.
 const RUHE: Array[Vector2i] = [Vector2i(60, 10), Vector2i(15, 30)] ## Nach so vielen Sekunden ohne Eingabe nur noch so viele. Die laengste zuerst.
+const PINSELWEG := 6.0 ## Naeher beieinander liegende Stiftpunkte fallen beim Malen weg, in Punkten auf dem Bildschirm.
 const SCHRITTE := 60 ## So viele Striche lassen sich zuruecknehmen.
 const RAND_WEITE := 12.0 ## So weit reicht ein Strich hoechstens ueber den Pinsel hinaus, etwa mit Ufern und Boeschungen.
 const KEIN_REGLER := 0.5 ## Radius fuer Werkzeuge ohne Groesse, wie im Addon.
@@ -89,6 +90,8 @@ var _zeiger := {} ## Nummer des Zeigers -> { art, ort, taste, ruht }. "ort" geht
 var _maler := -1 ## Dieser Zeiger malt gerade.
 var _tut := Tut.MALT
 var _ort := Vector2.INF ## Wie alle Orte hier in gemeinsamen Koordinaten, siehe web_welt.gd.
+var _strecke := PackedVector2Array() ## Wo der Stift seit _zuletzt war. Haengt der Editor, sind das viele Punkte auf einmal.
+var _stift := Vector2.INF ## Wo im Bild er zuletzt gezaehlt hat.
 var _zuletzt := Vector2.INF
 var _ansatz := Vector2.ZERO ## Dort hat der Strich begonnen.
 var _druck := 1.0
@@ -322,13 +325,19 @@ func _miss_tempo() -> void:
 
 #region Nachrichten aus dem Browser
 
-## Ein Stift meldet sich bis zu viermal je Bild. Nur gezogene Linien und Aufkleber brauchen jeden Punkt, sonst zaehlt der letzte.
+## Ein Stift meldet sich bis zu viermal je Bild, und nach einem Haenger kommt alles auf einmal. Gezogene Linien und Aufkleber
+## brauchen jeden Punkt, Pinsel jeden, der ein Stueck weiter ist. Sonst wuerde aus einem Bogen eine Gerade. Bei allem anderen
+## zaehlt der letzte.
 func _ist_ueberholt(i: int) -> bool:
 	if i + 1 >= _rueckstand.size() or not _rueckstand[i].begins_with("z|zieht|"):
 		return false
 	var nr := _rueckstand[i].get_slice("|", 2)
 	if nr.to_int() == _maler and _tut in [Tut.ZIEHT_LINIE, Tut.KLEBT]:
 		return false
+	if nr.to_int() == _maler and _tut == Tut.MALT and _stift != Vector2.INF:
+		var t := _rueckstand[i].split("|")
+		if _punkt(Vector2(t[4].to_float(), t[5].to_float())).distance_to(_punkt(_stift)) >= PINSELWEG * _skala:
+			return false
 	return _rueckstand[i + 1].begins_with("z|zieht|%s|" % nr)
 
 
@@ -594,6 +603,8 @@ func _beginne(nr: int, bild: Vector2, druck: float, umkehren: bool, umschalt: bo
 		return true
 	_beginne_auf(_w)
 	_zuletzt = _ort
+	_strecke.clear()
+	_stift = bild
 	_naechste_vorschau = 0
 	if Pinsel.ist_linie(_pinsel.werkzeug):
 		_tut = Tut.ZIEHT_LINIE
@@ -634,6 +645,9 @@ func _ziehe(bild: Vector2) -> void:
 			_band_neu = true # Damit wandert auch der Pinselkreis, einmal je Bild.
 		_:
 			_finde_ort(bild)
+			if _tut == Tut.MALT and _maler >= 0:
+				_stift = bild
+				_strecke.append(_ort)
 			_zeige_pinsel()
 
 
@@ -892,10 +906,26 @@ func _melde_tiefe() -> void:
 
 func _male_weiter(dt: float) -> void:
 	var orte := PackedVector2Array()
-	var weg := _ort - _zuletzt
-	var schritte := ceili(weg.length() / maxf(_pinsel.radius * 0.35, 0.25))
-	for i in schritte:
-		orte.append(_zuletzt + weg * (i + 1.0) / schritte)
+	if _strecke.is_empty() or _strecke[-1] != _ort:
+		_strecke.append(_ort)
+	var lang := 0.0
+	var von := _zuletzt
+	for p in _strecke:
+		lang += von.distance_to(p)
+		von = p
+	# In gleichen Schritten den ganzen Weg entlang, nicht geradewegs ans Ende.
+	var schritte := ceili(lang / maxf(_pinsel.radius * 0.35, 0.25))
+	var da := 0.0
+	von = _zuletzt
+	for p in _strecke:
+		var stueck := von.distance_to(p)
+		while orte.size() < schritte - 1 and lang * (orte.size() + 1.0) / schritte <= da + stueck:
+			orte.append(von.lerp(p, (lang * (orte.size() + 1.0) / schritte - da) / stueck))
+		da += stueck
+		von = p
+	if schritte:
+		orte.append(_ort)
+	_strecke.clear()
 	if orte.is_empty() and Pinsel.wirkt_dauernd(_pinsel.werkzeug, _pinsel.hang):
 		orte.append(_ort)
 	_zuletzt = _ort
@@ -1095,7 +1125,7 @@ func _beende_strich() -> void:
 			_maler = -1
 			_fuelle()
 		Tut.MALT:
-			if _zuletzt != _ort:
+			if _zuletzt != _ort or _strecke:
 				_male_weiter(0.016)
 	_maler = -1
 	var teile: Array[Dictionary] = []

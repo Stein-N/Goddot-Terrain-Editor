@@ -240,6 +240,31 @@ func _pruefe_messung() -> void:
 	_pruefe(Zeigen.woran(takt, 0.9) == "Rechenzeit" and Zeigen.woran(takt.merged({ skript = 3.0, grafik = 21.0 }, true), 0.9) == "Grafikchip" and Zeigen.woran(takt.merged({ skript = 3.0, zeichnen = 25.0, grafik = 0.0 }, true), 0.9) == "Grafikchip" and Zeigen.woran(takt.merged({ bild = 16.7 }, true)) == "nichts", "Der Bericht nennt, woran es haengt")
 
 
+## Haengt die App, kommen alle Stiftpunkte auf einmal. Der Strich muss trotzdem dem Bogen folgen, nicht der Geraden ans Ende.
+func _pruefe_bogen(b: Bruecke, e: Node) -> void:
+	var gross: Vector2 = e.get_viewport().get_visible_rect().size
+	var d: TerrainDaten = e._terrain.daten
+	var orte := range(41).map(func(i: int) -> Vector2: return Vector2.from_angle(PI + PI * i / 40.0) * 12.0)
+	var zeile := func(vorgang: String, p: Vector2) -> String:
+		var s: Vector2 = e._kamera.unproject_position(Vector3(p.x, e._hoehe_bei(p), p.y)) / gross
+		return "z|%s|7|pen|%.5f|%.5f|0.8|-1|0|0" % [vorgang, s.x, s.y]
+	b.zeilen.append_array(["e|werkzeug|boden", "e|groesse|3", "e|staerke|100", "e|boden|2", zeile.call("ab", orte[0])])
+	await process_frame
+	await process_frame
+	var vorher := d.boden_a.duplicate()
+	for p: Vector2 in orte.slice(1):
+		b.zeilen.append(zeile.call("zieht", p))
+	b.zeilen.append(zeile.call("auf", orte[-1]))
+	for i in 3:
+		await process_frame
+	var anders := func(p: Vector2) -> bool:
+		var i := d._naechster_punkt(p) * 4
+		return d.boden_a.slice(i, i + 4) != vorher.slice(i, i + 4)
+	_pruefe(orte.slice(4).all(anders) and not anders.call(Vector2(0, 0)), "Auch nach einem Haenger folgt der Strich dem Stift")
+	b.zeilen.append("b|zurueck|")
+	await process_frame
+
+
 ## Beim Malen von vorhin sind Messwerte entstanden, die jetzt in Godot ankommen.
 func _pruefe_messwerte(app: Node) -> void:
 	var m: Node = app.get_children().filter(func(n: Node) -> bool: return n.get_script() == Messung)[0]
@@ -356,6 +381,7 @@ func _pruefe_ablauf() -> void:
 	b.zeilen.append("z|auf|7|pen|0.56|0.5|0|0|0|0")
 	_pruefe(await _warte(func() -> bool: return e._zurueck.size() == 1) and e._ungesendet, "Der Stift malt")
 	await _pruefe_messwerte(app)
+	await _pruefe_bogen(b, e)
 	b.zeilen.append("b|senden|")
 	_pruefe(await _warte(func() -> bool: return b.hat("terrainWeb.gesendet(")) and t.daten.hoehen == e._terrain.daten.hoehen and t.daten.typen[0] == turm, "Die Aenderung kommt in Godot an, mit dem Original")
 	_pruefe(await _warte(func() -> bool: return not e._ungesendet), "Danach ist nichts mehr offen")
