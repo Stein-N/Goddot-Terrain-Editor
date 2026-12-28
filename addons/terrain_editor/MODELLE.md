@@ -4,15 +4,15 @@ Was ein Modell oder eine Textur erfüllen muss, damit sie mit den Pinseln funkti
 
 ## Kurzfassung
 
-| | Hecke, Zaun, Mauer (Kette) | Baum, Busch, Laterne (Einzeln) | Steg, Brücke | Straße, Weg, Boden (Textur) |
-| --- | --- | --- | --- | --- |
-| **Datei** | `.glb`, `.gltf`, `.tscn`, `.scn` | wie links | wie links | `.png`, `.jpg`, `.webp`, `.tga` |
-| **Größe** | 1 bis 3 m lang, ideal 2 m | echte Größe in Metern | 1 m lang, ab 1,5 m breit | 1024 × 1024 Pixel |
-| **Ursprung** | unten in der Mitte | unten in der Mitte des Stamms | Mitte, auf Höhe der Lauffläche | – |
-| **Ausrichtung** | längere Seite auf X oder Z | egal | Laufrichtung auf X oder Z | ohne Laufrichtung |
-| **Dreiecke** | bis 5.000 je Teil | bis 10.000 | bis 1.000 | – |
-| **Kollision** | optional, sonst automatisch | optional, sonst automatisch | **Muss** | – |
-| **Vorschaubild** | **Muss** | **Muss** | **Muss** | – |
+| | Hecke, Zaun, Mauer (Kette) | Baum, Busch, Laterne (Einzeln) | Steg, Brücke | Grasbüschel | Straße, Weg, Boden (Textur) |
+| --- | --- | --- | --- | --- | --- |
+| **Datei** | `.glb`, `.gltf`, `.tscn`, `.scn` | wie links | wie links | wie links | `.png`, `.jpg`, `.webp`, `.tga` |
+| **Größe** | 1 bis 3 m lang, ideal 2 m | echte Größe in Metern | 1 m lang, ab 1,5 m breit | echte Größe, 0,05 bis 3 m hoch | 1024 × 1024 Pixel |
+| **Ursprung** | unten in der Mitte | unten in der Mitte des Stamms | Mitte, auf Höhe der Lauffläche | unten in der Mitte | – |
+| **Ausrichtung** | längere Seite auf X oder Z | egal | Laufrichtung auf X oder Z | egal | ohne Laufrichtung |
+| **Dreiecke** | bis 5.000 je Teil | bis 10.000 | bis 1.000 | bis 200 | – |
+| **Kollision** | optional, sonst automatisch | optional, sonst automatisch | **Muss** | keine | – |
+| **Vorschaubild** | **Muss** | **Muss** | **Muss** | empfohlen | – |
 
 ## Eigene Typen einbauen
 
@@ -33,6 +33,8 @@ Gespeichert wird er als `res://terrain_objekte/<Modellname>.tres`. Diesen Ordner
 | Büsche | *Busch* | Einzeln, lange Modelle werden zur Hecke | rundum ansehnlich |
 | Blumen | *Pflanze* | Einzeln, ohne Kollision, 60 m Sichtweite | bis 300 Dreiecke |
 | Objekte | *Sonstiges* | Einzeln, lange Modelle werden zur Kette | beliebig |
+
+Gras, Foliage und Aufkleber haben eigene Typen und eigene Knöpfe bei ihrem Werkzeug, siehe unten.
 
 Von Hand geht es auch: im Dateisystem eine neue Ressource **TerrainObjektTyp** in `res://terrain_objekte/` anlegen und *Kategorie*, *Szenen* und die Spalte *Voreinstellung* selbst eintragen. Mehrere Modelle in *Szenen* werden gemischt.
 
@@ -124,6 +126,17 @@ Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt. In Kurven
 - **Höchstens 40.000 Ecken und keine Knochen.** Sonst wird das Teil nicht gebogen und bleibt in Kurven gerade.
 
 Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht angepasst. Tauschst du ein Modell aus, füllt das neue die vorhandenen Plätze. Kürzere Teile werden wiederholt, deutlich längere gestaucht. Ist das neue Modell länger als etwa 3 m, die Reihe besser neu ziehen. Eigene Eck- oder Endstücke gibt es nicht.
+
+**An Kreuzungen** treffen sich Reihen genau in einem Punkt, ihre Teile stecken dort ineinander. Sauber sieht das aus, wenn Mauern überall gleich dick und gleich hoch sind. Ein Pfosten oder Turm darüber ist ein einzelnes Objekt und wird von Hand gesetzt.
+
+## Häuser und Tore zum Anschließen
+
+Gebäude sind normale Szenen und kommen nicht über den Editor auf die Karte. Straßen und Mauern können trotzdem daran andocken, mit dem Node **TerrainVerbinder** als Kind in der Szene des Gebäudes:
+
+- **Ort:** dort, wo die Straße oder Mauer ansetzen soll, also vor der Türschwelle oder mittig am Ende der Tormauer.
+- **Richtung:** Der gelbe Pfeil zeigt nach −Z und vom Gebäude weg.
+- **Höhe:** die der Türschwelle. Straßen, die den Boden ebnen, kommen genau dort an.
+- **Tore:** zwei Verbinder für die Mauer, links und rechts, und zwei für die Straße, davor und dahinter. Unter *Verbindet* jeweils nur das Passende anhaken.
 
 ## Einzelne Objekte: Bäume, Büsche, Laternen
 
@@ -310,5 +323,7 @@ Der Zaun ist ein gutes Vorbild. Die Hecke darf für lange Reihen gern sparsamer 
 - [ ] Höchstens zwei Materialien, Dreiecke im Rahmen
 - [ ] Vorschaubild liegt daneben und heißt wie das Modell
 - [ ] Steg, Brücke: 1 m lang, Lauffläche auf Höhe 0, eigene Kollision
+- [ ] Gras: ein ganzes Büschel, höchstens 200 Dreiecke, ein Material
+- [ ] Haus, Tor: TerrainVerbinder an jeder Stelle, an der etwas ansetzen soll, Pfeil nach außen
 - [ ] Kollision vorhanden oder automatische gewünscht
 - [ ] Textur: quadratisch, nahtlos, ohne Richtung und Schatten
