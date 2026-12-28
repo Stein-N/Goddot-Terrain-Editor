@@ -7,6 +7,9 @@
 [ext_resource type="Resource" uid="uid://cwo60p60keoh1" path="res://terrain_objekte/aussehen.tres" id="4_pjm1f"]
 [ext_resource type="Resource" uid="uid://c84rydm4qn6ts" path="res://beispiel/beispiel_karte_3.res" id="5_furcf"]
 [ext_resource type="Script" uid="uid://b4iv7eggjm2el" path="res://beispiel/uebersicht.gd" id="5_sicht"]
+[ext_resource type="PackedScene" uid="uid://hnquij1py4xr" path="res://assets/cafe/cafe_beach.glb" id="9_kjaq6"]
+[ext_resource type="PackedScene" uid="uid://byyvbi08s60lo" path="res://assets/base_house/base_house_blue_roof.glb" id="10_xo2ka"]
+[ext_resource type="PackedScene" uid="uid://rvsbwf2x5rqf" path="res://assets/lighthouse/lighthouse.glb" id="11_atrxd"]
 [ext_resource type="Script" uid="uid://bq6374k7byrk8" path="res://beispiel/sonne.gd" id="sonne_gl"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_7au83"]
@@ -156,3 +159,15 @@ theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
 theme_override_font_sizes/font_size = 34
 horizontal_alignment = 1
+
+[node name="cafe_beach2" parent="." unique_id=958791486 instance=ExtResource("9_kjaq6")]
+transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, 100.65005, 0.9338331, 40.85919)
+
+[node name="base_house_blue_roof2" parent="." unique_id=1746062659 instance=ExtResource("10_xo2ka")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 89.5802, 0.6397985, 27.472473)
+
+[node name="base_house_blue_roof3" parent="." unique_id=631400313 instance=ExtResource("10_xo2ka")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 96.52183, 0.58677626, 6.8873854)
+
+[node name="lighthouse2" parent="." unique_id=110950849 instance=ExtResource("11_atrxd")]
+transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 113.23202, 0.6740649, 23.876808)
