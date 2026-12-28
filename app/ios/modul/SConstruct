@@ -1,6 +1,6 @@
 # Baut das native Modul der App. Braucht macOS mit Xcode und godot-cpp in diesem Ordner, siehe .github/workflows/app.yml.
 # Aufruf: scons platform=ios arch=arm64 target=template_release ios_min_version=15.0 build_profile=klassen.json
-# klassen.json nennt die Klassen aus Godot, die das Modul benutzt. Mit allen dauert der Bau zehnmal so lang.
+# klassen.json nennt die Klassen aus Godot, die das Modul und godot-cpp selbst benutzen. Mit allen dauert der Bau zehnmal so lang.
 
 env = SConscript("godot-cpp/SConstruct", {"api_version": "4.8"})
 env = env.Clone()
