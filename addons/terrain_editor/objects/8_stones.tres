@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_vrtmo"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/stone_1.tscn" id="2_jbkya"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/stone_2.tscn" id="3_xxpe7"]
+
+[resource]
+script = ExtResource("1_vrtmo")
+name = "Stones"
+category = 7
+scenes = Array[PackedScene]([ExtResource("2_jbkya"), ExtResource("3_xxpe7")])
+view_distance = 120.0
+scale_min = 0.6
+scale_max = 1.4

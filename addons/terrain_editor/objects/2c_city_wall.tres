@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_0eosb"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/wall_town.tscn" id="2_alwfr"]
+
+[resource]
+script = ExtResource("1_0eosb")
+name = "City wall"
+category = 3
+kind = 0
+scenes = Array[PackedScene]([ExtResource("2_alwfr")])
+long_axis = 1
+vertical = true

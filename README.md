@@ -1,556 +1,587 @@
 # Goddot Terrain Editor
 
-Leichtgewichtiges Godot-Addon zum Malen von Spielwelten für 3D-Rollenspiele: Gelände, Straßen, Flüsse, Seen, Meer, Hecken, Zäune, Bäume, Blumenwiesen, Gras, Stege, Brücken, Städte und Routen mit eigener Musik und Spawn-Zonen für sichtbare Monster. Reines GDScript, getestet mit Godot 4.8.
+A lightweight Godot add-on for painting game worlds for 3D role-playing games: terrain, roads, rivers, lakes, sea, hedges, fences, trees, flower meadows, grass, jetties, bridges, towns and routes with their own music, and spawn zones for visible monsters. Pure GDScript, tested with Godot 4.8.
 
-## Ausprobieren
+## Try it out
 
-Dieses Projekt in Godot öffnen und F5 drücken. Zum Malen `beispiel/beispiel.tscn` öffnen und den Node `TerrainWelt` anklicken. `beispiel/kueste.tscn` zeigt Meer, Strand und Flussmündung. `beispiel/schau.tscn` zeigt alle Werkzeuge auf zwei verbundenen Karten, dort mit F6 starten.
+Open this project in Godot and press F5. To paint, open `example/example.tscn` and click the `TerrainWorld` node. `example/coast.tscn` shows sea, beach and a river mouth. `example/showcase.tscn` shows all tools on two connected maps; start that one with F6.
 
-## Installieren
+## Installing
 
-1. Auf der [Release-Seite](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest) die Datei `godot_terrain_editor.zip` herunterladen.
-2. Das ZIP in den Projektordner entpacken, in dem deine `project.godot` liegt. Danach gibt es dort `addons/terrain_editor/`.
-3. Das Projekt in Godot öffnen und unter *Projekt → Projekteinstellungen → Plugins* den **Goddot Terrain Editor** aktivieren.
-4. In einer 3D-Szene den Node **TerrainWelt** hinzufügen. Links erscheint die Werkzeugleiste.
+1. Download the file `godot_terrain_editor.zip` from the [release page](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest).
+2. Unpack the ZIP into the project folder that contains your `project.godot`. You will then have `addons/terrain_editor/` there.
+3. Open the project in Godot and enable the **Goddot Terrain Editor** under *Project → Project Settings → Plugins*.
+4. Add the **TerrainWorld** node to a 3D scene. The toolbar appears on the left.
 
-## Aktualisieren
+## Updating
 
-Ganz unten in der Werkzeugleiste steht **Version … · Update suchen**. Erst ein Klick darauf fragt bei GitHub nach, von selbst geht das Addon nie ins Netz. Ins Internet geht es sonst nur einmal je Version, wenn du [das Tablet](#auf-dem-tablet-zeichnen) benutzt.
+At the very bottom of the toolbar you find **Version … · Check for updates**. GitHub is only asked when you click it; the add-on never goes online by itself. The only other time it uses the internet is once per version, if you use [the tablet](#drawing-on-the-tablet).
 
-Gibt es eine neue Version, siehst du zuerst, was sich geändert hat, und entscheidest dann. Das Paket wird vollständig geprüft, bevor etwas geschrieben wird. Danach werden offene Szenen gespeichert und Godot startet neu.
+If there is a new version, you first see what has changed and then decide. The package is checked completely before anything is written. After that, open scenes are saved and Godot restarts.
 
-- Ersetzt wird nur `addons/terrain_editor/`. Eigene Änderungen in diesem Ordner gehen dabei verloren.
-- Deine Karten und alles in `terrain_objekte/` bleiben unberührt.
-- Klappt das Schreiben nicht, stellt das Addon die alte Version wieder her. Die letzte Sicherung liegt in `.godot/terrain_editor_update/sicherung/`.
+- Only `addons/terrain_editor/` is replaced. Your own changes in that folder are lost.
+- The update itself does not touch your maps or anything in `terrain_objects/`.
+- Versions up to 2.1.0 used German names for files, classes, functions and properties. After updating from one of them, the add-on offers to convert your project once Godot has restarted. It renames `terrain_objekte/` and the `…_karte.res` files, adjusts scenes, types, maps, your scripts and `terrain_assets.cfg` to the new names, and first saves a copy of every file it touches in `.godot/terrain_editor_update/before_english/`. Until then, the old maps and scenes cannot be opened. If your own scripts use the same names as the add-on did, it leaves those places alone and lists them for you.
+- If writing fails, the add-on restores the old version. The latest backup is in `.godot/terrain_editor_update/backup/`.
 
-Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` löschen und das neue ZIP entpacken.
+You can also update by hand: close Godot, delete the folder `addons/terrain_editor/` and unpack the new ZIP.
 
-## Werkzeuge
+## Tools
 
-| Werkzeug | Was es macht | Mit Umschalt |
+| Tool | What it does | With Shift |
 | --- | --- | --- |
-| Höher / Tiefer | Boden anheben oder absenken, solange du drückst. Mit einer Form auch ganze Berge per Klick | umgekehrt |
-| Glätten | Hügel und Kanten weicher machen. Geht auch mit **Strg** bei den anderen Höhenpinseln | |
-| Ebnen | Alles auf die Höhe des ersten Klicks oder auf eine feste Höhe bringen | |
-| Plateau | Genau eine Stufe hinauf, mit steiler Kante. Beim Loslassen wird sie geglättet | eine Stufe hinab |
-| Rampe | Von unten nach oben ziehen | |
-| Abhang | Vorsprünge einzeichnen, Hänge ausbeulen, steiler machen oder zerklüften | Nische, eindrücken, weicher |
-| Bemalen | Wiese, Erde, Sand, Fels, Waldboden, Pflaster, Asphalt, Kies, auch auf Abhängen | zurück zu Wiese, am Abhang zu Fels |
-| Hangtextur | Einen Abhang wählen und ihm als Ganzes eine Textur geben | |
-| Straße | Weg ziehen, der Boden darunter wird geebnet. **Ungenau** lässt den Rand schwanken wie bei einem ausgetretenen Weg | |
-| Mauern | Mauern und Zäune als Linie oder Kurve | |
-| See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See. Als **Teich** mit steilen Felswänden und dunklem Grund | zuschütten |
-| Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
-| Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
-| Ufer glätten | Harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer runden, zum Beispiel an einer Mündung. Geht auch mit **Strg** bei See und Meer | |
-| Stege | Vom Ufer aufs Wasser ziehen. Der Steg liegt knapp über dem Wasser, an Land auf dem Boden | |
-| Brücken | Von einem Ufer zum anderen ziehen. Die Brücke spannt sich zwischen beiden Enden | |
-| Bäume | Setzt einzelne Bäume genau an die Maus, mit Vorschau, Größe und Drehung | den nächsten Baum entfernen |
-| Büsche / Blumen | Ein Klick setzt eines, Ziehen eine Reihe. Hecken stehen bei den Büschen | |
-| Streuen | Einzelne größere Dinge wie Steine und Büsche locker verteilen, mehrere auswählen mischt sie. Eigene Typen für Abhänge | gewählte entfernen |
-| Foliage | Dichter Bewuchs: Blumenwiese, kurzes Gras, Farn, Seegras | gewählte entfernen |
-| Gras | Gras vom kurzen Rasen bis zur hohen Wiese, mit einstellbarer Dichte, Höhe und Halmbreite. Es wiegt sich im Wind und weicht der Figur aus | entfernen |
-| Aufkleber | Moos, Risse, Laub, Pfützen, Spuren und eigene Bilder auf Boden, Felsen, Mauern und Modelle kleben | entfernen |
-| Tönung | Boden heller, dunkler oder bunt färben | zurück zur normalen Farbe |
-| Objekte | Steine und alles, was sonst nirgends hineinpasst, zum Beispiel Laternen | |
-| Gebiet | Städte, Routen und Ereignisse markieren, zum Beispiel für Musik | gewähltes entfernen |
-| Spawn-Zone | Malen, wo Monster sichtbar umherlaufen | entfernen |
-| Anschließen | Zwei Karten nahtlos verbinden | |
-| Linie ändern | Flüsse, Straßen, Mauern, Hecken, Stege und Brücken nachträglich verschieben, umstellen, verbinden oder löschen | |
-| Radierer | Entfernt Pflanzen, Zäune und Gras, auf Wunsch auch Straßen | |
-
-- **Strg + Mausrad** ändert die Pinselgröße, **Strg + Umschalt + Mausrad** dreht die Pinselform.
-- Unten in der 3D-Ansicht stehen Höhe und Neigung unter der Maus, beim Malen auch der Unterschied zur Stelle, an der du angesetzt hast.
-- **Höhenlinien** ganz unten in der Leiste zeichnet Linien gleicher Höhe auf den Boden, jede fünfte kräftiger. Im Spiel sind sie nicht zu sehen.
-- Neben jedem Regler steht sein Wert. Hineinklicken, eintippen, **Enter**. **Esc** bricht ab.
-- **Strg** bei Höher, Tiefer, Ebnen, Plateau und Abhang: glätten, solange du malst. Es zählt die Größe des gewählten Werkzeugs und die Stärke von *Glätten*. Strg vor dem Klick drücken, der Kreis wird dann blau.
-- **Strg** beim Ziehen von Linien: gerade Linie. **Strg + Umschalt**: in 45°-Schritten.
-- **Strg + Z** macht jeden Strich rückgängig.
-- Mit **Auswählen** klickst du wieder normal in der Szene.
-- Fels an Hängen heißt: ab 45° zu steil. Das passt zur Voreinstellung von `CharacterBody3D`.
+| Raise / Lower | Raise or lower the ground for as long as you hold the mouse button. With a shape, also entire mountains with one click | the other way round |
+| Smooth | Soften hills and edges. Also works with **Ctrl** in the other height brushes | |
+| Flatten | Bring everything to the height of the first click or to a fixed height | |
+| Plateau | Exactly one step up, with a steep edge. It is smoothed when you release | one step down |
+| Ramp | Drag from bottom to top | |
+| Slope | Draw ledges into slopes, bulge, steepen or fissure them | niche, push in, soften |
+| Paint | Meadow, dirt, sand, rock, forest floor, paving, asphalt, gravel, on slopes too | back to meadow, on slopes to rock |
+| Slope texture | Choose a slope and give all of it one texture | |
+| Road | Drag a path; the ground below is flattened. **Irregular** makes the edge vary like a well-trodden path | |
+| Walls | Walls and fences as a line or curve | |
+| Lake | Paint water; the basin forms by itself. Start inside the water to enlarge the lake. As a **Pond** with steep rock walls and a dark bed | fill in |
+| River | Drag its course; the water flows to the lower end and runs into lakes. Steep drops turn into a waterfall | |
+| Sea | Like Lake, with a wide sandy beach. All parts of a map have the same water level | fill in |
+| Smooth shore | Round hard corners, spikes and notches on the shores of rivers, lakes and the sea, for example at a mouth. Also works with **Ctrl** in Lake and Sea | |
+| Jetties | Drag from the shore onto the water. The jetty sits just above the water, and on the ground on land | |
+| Bridges | Drag from one bank to the other. The bridge spans between both ends | |
+| Trees | Places single trees exactly at the mouse, with preview, size and rotation | remove the nearest tree |
+| Bushes / Flowers | A click places one, dragging a row. Hedges are listed with the bushes | |
+| Scatter | Spread individual larger things such as stones and bushes loosely; selecting several mixes them. Separate types for slopes | remove the selected ones |
+| Foliage | Dense growth: flower meadow, short grass, ferns, seagrass | remove the selected ones |
+| Grass | Grass from short lawn to tall meadow, with adjustable density, height and blade width. It sways in the wind and bends away from the character | remove |
+| Decals | Stick moss, cracks, leaves, puddles, tracks and your own images onto ground, rocks, walls and models | remove |
+| Tint | Make the ground lighter, darker or colorful | back to the normal color |
+| Objects | Stones and anything that doesn't fit elsewhere, such as lanterns | |
+| Area | Mark towns, routes and events, for example for music | remove the selected one |
+| Spawn zone | Paint where monsters visibly roam | remove |
+| Connect maps | Join two maps seamlessly | |
+| Edit line | Move, change, connect or delete rivers, roads, walls, hedges, jetties and bridges afterwards | |
+| Eraser | Removes plants, fences and grass, and roads too if you like | |
+
+- **Ctrl + mouse wheel** changes the brush size, **Ctrl + Shift + mouse wheel** rotates the brush shape.
+- The bottom of the 3D view shows the height and steepness under the mouse and, while you paint, the difference from the spot where you started.
+- **Contour lines** at the very bottom of the toolbar draws lines of equal height on the ground, every fifth one stronger. They are not visible in the game.
+- Each slider shows its value next to it. Click it, type a number and press **Enter**. **Esc** cancels.
+- **Ctrl** with Raise, Lower, Flatten, Plateau and Slope: smooth for as long as you paint. The size of the selected tool and the strength of *Smooth* apply. Press Ctrl before you click; the circle then turns blue.
+- **Ctrl** while dragging lines: straight line. **Ctrl + Shift**: in 45° steps.
+- **Ctrl + Z** undoes any stroke.
+- With **Select** you click in the scene as usual again.
+- Rock on a slope means: too steep, from 45°. This matches the default of `CharacterBody3D`.
+
+## Brush or area
+
+Most tools have **Tool: Brush / Area** in their options, with **Shape: Round / Square** below it.
 
-## Pinsel oder Fläche
+- **Brush** paints for as long as you hold the mouse button.
+- **Area** is dragged from one corner to the other with the mouse button held down. When you release, it is done all at once. *Round* gives a circle or an ellipse, *Square* a rectangle. **Ctrl** while dragging makes the sides equally long, **Esc** cancels. The bottom of the view shows its current size.
+- **Shift** when you start reverses the tool, just like with the brush.
+- For *Raise* and *Lower* you set by how many meters the area changes. *Edge* determines how widely it fades out at the outside; 0 gives a hard edge.
 
-Bei den meisten Werkzeugen steht in den Optionen **Werkzeug: Pinsel / Fläche** und darunter **Form: Rund / Eckig**.
+This works with Raise, Lower, Smooth, Flatten, Plateau, Paint, Tint, Grass, Foliage, Scatter, Eraser, Lake, Sea, Area and Spawn zone. Areas are always parallel to the edge of the map.
 
-- **Pinsel** malt, solange du drückst.
-- **Fläche** ziehst du mit gedrückter Maustaste von einer Ecke zur anderen auf. Beim Loslassen ist sie auf einmal fertig. *Rund* ergibt einen Kreis oder eine Ellipse, *Eckig* ein Rechteck. **Strg** beim Ziehen macht die Seiten gleich lang, **Esc** bricht ab. Unten steht, wie groß sie gerade ist.
-- **Umschalt** beim Ansetzen kehrt das Werkzeug um wie beim Pinsel.
-- Bei *Höher* und *Tiefer* stellst du ein, um wie viel Meter sich die Fläche ändert. *Rand* bestimmt, wie breit sie außen ausläuft, 0 gibt eine harte Kante.
+## Roads with a hard edge
 
-Das geht mit Höher, Tiefer, Glätten, Ebnen, Plateau, Bemalen, Tönung, Gras, Foliage, Streuen, Radierer, See, Meer, Gebiet und Spawn-Zone. Flächen liegen immer parallel zum Kartenrand.
+Normally a road and the ground beside it blend into each other: grass grows into the joints, and single stones lie in the grass. With **Hard edge** in the options of *Road* it ends exactly at its edge or curb instead. Existing roads get it with [**Edit line**](#editing-lines-afterwards).
 
-## Berge und Hügel stempeln
+Such a road is also protected, so that it does not get dents:
 
-Bei *Höher* und *Tiefer* gibt es 16 fertige Formen: Hügel, Berge, Gipfel, Grate, ein Ringwall und ganze Bergmassive.
+- Other grounds, tall grass and foliage stop at its edge, with *Brush* and *Area*. The eraser leaves it alone as well.
+- Raise, Lower, Smooth, Flatten, Plateau, Slope and Ramp do not change its height. The ground beside it runs out over about one meter.
+- Lakes and the sea end at the road. A river drawn later continues on the other side, the road crosses it like a dam.
+- Other roads that cross it disappear underneath. Joined at a [junction](#junctions-and-merging-lines), two roads with the same surface become one, without an edge in between.
+- *Tint* and *Decals* still work on it, for dirt and tracks.
 
-- **Als Stempel** setzt ein Klick die Form genau einmal, in der eingestellten Höhe und bis 100 m breit. Beim Anheben siehst du vorher als Vorschau, was entsteht. Ohne den Haken wächst die Form, solange du drückst.
-- **Drehung** und **Jedes Mal anders drehen** sorgen dafür, dass sich Berge nicht gleichen.
-- **+ Eigenes Bild …** nimmt ein Graustufenbild: Weiß hebt am stärksten, Schwarz gar nicht. Zum Rand hin blendet es von selbst aus, von breiten Bildern zählt die Mitte. Am feinsten sind Bilder im Format EXR, PNG kennt nur 256 Höhenstufen. Eigene Bilder bleiben in der Auswahl, bis du den Editor schließt.
-- Das Gelände hat alle 50 cm einen Höhenpunkt. Feine Grate kommen deshalb erst ab etwa 20 m Größe gut heraus.
+To move, change or delete it, use **Edit line**. Maps without such roads are drawn exactly as fast as before.
 
-## Senken füllen und auf Höhe bringen
+## Rings and rectangles that stay empty inside
 
-- **Nur Senken füllen** bei *Höher* hebt nur an, was tiefer liegt als die Stelle, an der du ansetzt. Gräben und Löcher füllen sich bis zu dieser Höhe, der Rest bleibt stehen.
-- **Nur Kuppen abtragen** bei *Tiefer* ist das Gegenstück. **Umschalt** wechselt zwischen beiden.
-- **Feste Höhe** bei *Ebnen* bringt getrennte Flächen auf genau dieselbe Höhe. Wert einstellen oder **Höhe aufnehmen** anklicken und danach eine Stelle im Gelände.
+River, Road, Walls, Jetties, Bushes, Flowers and Objects have **Draw: Line / Outline** in their options. *Outline* drags out a closed shape whose inside stays as it is, for example a hedge around a garden or a river around a castle.
 
-## Abhänge formen und bepflanzen
+- Hold the mouse button, drag from one corner to the opposite one and release. *Round* gives a circle or an ellipse, *Square* a rectangle. **Ctrl** makes the sides equally long, **Esc** cancels. Each side has to be at least 2 m long.
+- Hedges, walls and fences close without a gap, and in a rectangle a piece starts exactly at each corner.
+- On level ground the water of a river circles. On a slope it starts at the highest place and flows down on both sides, with waterfalls where it is steep. Other rivers can flow into the ring or out of it.
+- Rivers and hedges drawn by hand that end where they started close as well.
 
-**Abhang** hat vier Formen:
+With [**Edit line**](#editing-lines-afterwards) the shape can later be moved and made larger or smaller. Single bushes, flowers and objects are the exception, they do not form a line.
 
-- **Vorsprung** zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt, auch wenn die Maus beim Ziehen wandert. Mit **Umschalt** gräbst du stattdessen eine Nische hinein. Ringsum läuft sie weich in den Hang aus, *Übergang* stellt ein, wie breit. An hohen Wänden wird er von selbst bis zu doppelt so breit. *Unruhig* macht den Rand unregelmäßig wie gewachsenen Fels.
-- **Ausbeulen** schiebt den Hang nach außen, solange du drückst, mit **Umschalt** nach innen. Fuß und Oberkante bleiben gleich hoch. Ein Strich schiebt höchstens um gut die Hälfte des Pinselradius, für mehr noch einmal ansetzen.
-- **Steiler** macht aus einem sanften Hang eine Wand. Setz dafür in seiner Mitte an, der Pinsel sollte von oben bis unten reichen.
-- **Zerklüften** gibt glatten Wänden Rippen und Rinnen.
+## Stamping mountains and hills
 
-Auf ebenem Boden ändern die vier Formen nichts. Echte Überhänge, unter denen man hindurchgehen kann, sind mit diesem Terrain nicht möglich, siehe *Grenzen*.
+*Raise* and *Lower* come with 16 ready-made shapes: hills, mountains, peaks, ridges, a ring wall and entire mountain massifs.
 
-**Texturen für Abhänge** gibst du mit **Hangtextur** unter *Boden*. Jeder Abhang besteht ganz aus einer Textur:
+- **As stamp** places the shape exactly once per click, at the height you set and up to 100 m wide. When raising, a preview shows you the result beforehand. Without the check mark, the shape grows for as long as you hold the mouse button.
+- **Rotation** and **Rotate differently each time** keep mountains from looking alike.
+- **+ Custom image …** takes a grayscale image: white raises the most, black not at all. It fades out toward the edge by itself; of wide images only the center counts. EXR images give the finest results, PNG only has 256 height levels. Your own images stay in the selection until you close the editor.
+- The terrain has one height point every 50 cm. Fine ridges therefore only show well from a size of about 20 m.
 
-1. Den Abhang im Gelände anklicken oder in der Liste wählen. Dort steht der größte zuerst, mit Himmelsrichtung und Höhe. Der gewählte ist umrandet.
-2. Die Textur anklicken. Der ganze Abhang ändert sich auf einmal. Bergwand, Schichtfels, Schiefer, Moosfels, Kalkfels, Erdhang, Eiswand und Bruchstein sind dabei.
+## Filling hollows and leveling
 
-- **Was ein Abhang ist:** zusammenhängender Boden, der als Fels zu sehen ist, weil er steil ist oder du mit **Bemalen** *Fels* darauf gemalt hast. Baust du ihn später aus, bekommt der neue Teil dieselbe Textur.
-- **Feinheiten:** Mit **Bemalen** malst du Erde, Waldboden, Wiese oder jeden anderen Boden direkt auf den Fels, mit **Tönung** färbst du ihn. Eine kleinere *Stärke* deckt nur halb. **Umschalt** legt den Fels wieder frei.
-- **Für alle Abhänge:** Textur wählen und **Als Standard für alle Abhänge** anklicken. Das gilt für jeden ohne eigene Textur, auf allen Karten mit demselben Aussehen.
-- **Eigene:** **+ Eigene Textur …** macht aus einer kachelbaren Textur eine Felswand, mit Name, Kachelgröße und Relief. 24 sind möglich.
-- **Austauschen:** Auch jede mitgelieferte lässt sich unter **Textur** ersetzen, der Papierkorb daneben holt das Original zurück.
-- **Relief:** Der Regler stellt bei jeder Textur Normal Map und Parallax ein, 0 ist glatt.
+- **Only fill hollows** under *Raise* only raises what is lower than the spot where you start. Ditches and holes fill up to that height, everything else stays as it is.
+- **Only wear down bumps** under *Lower* is the counterpart. **Shift** switches between the two.
+- **Fixed height** under *Flatten* brings separate areas to exactly the same height. Set a value, or click **Pick height** and then a spot in the terrain.
 
-Hatte ein Abhang in einer älteren Karte mehrere Texturen, steht *gemischt* dabei. Er bleibt so, bis du ihm eine neue gibst. Im Spiel liefert `terrain.fels_bei(ort)` den Namen, zum Beispiel für Schrittgeräusche. Die Bergwand ist zugleich der Boden *Fels*: Was du an einem von beiden änderst, gilt auch für den anderen.
+## Shaping and planting slopes
 
-**Pflanzen für Abhänge** stehen bei **Streuen** unter *Für Abhänge*: Hangkiefer, krummer Laubbaum, Hangbusch, Hangfarn, Efeu und Polsterblumen. Sie wachsen ab etwa 37° Neigung aus der Wand heraus, alle anderen Typen nur auf flacherem Boden. Wählst du beides, bepflanzt ein Strich Wand und Wiese zugleich. Formst du den Hang später um, gehen sie mit. Einzelne setzt du mit einem Klick bei **Bäume**, **Büsche** oder **Blumen**.
+**Slope** has four forms:
 
-**+ Eigener Typ für Abhänge …** nimmt deine Modelle. Wie sie ausgerichtet sein müssen, steht im [Spec-Sheet](addons/terrain_editor/MODELLE.md).
+- **Ledge** draws a level ledge into the slope that you can stand on. It stays at the height where you start, even if the mouse wanders while you drag. With **Shift** you dig a niche into the slope instead. All around, it runs out softly into the slope; *Transition* sets how widely. On high walls it automatically becomes up to twice as wide. *Uneven* makes the edge irregular like natural rock.
+- **Bulge** pushes the slope outward for as long as you hold the mouse button, or inward with **Shift**. Its foot and top edge stay at the same height. One stroke pushes by a little over half the brush radius at most; start again for more.
+- **Steepen** turns a gentle slope into a wall. Start in the middle of the slope; the brush should reach from top to bottom.
+- **Fissure** gives smooth walls ribs and gullies.
 
-## Linien nachträglich ändern
+On level ground the four forms change nothing. Real overhangs that you can walk under are not possible with this terrain, see *Limitations*.
 
-Mit **Linie ändern** zeigt die 3D-Ansicht alle Flüsse, Straßen, Mauern, Zäune, Hecken, Stege und Brücken als farbige Linien:
+You apply **textures for slopes** with **Slope texture** under *Ground*. Each slope consists entirely of one texture:
 
-- **Anklicken** markiert eine Linie. Links stehen dann ihre Einstellungen, zum Beispiel Breite, Tiefe oder Belag.
-- **Punkt ziehen** verschiebt sie. **Auf der Linie ziehen** setzt einen neuen Punkt.
-- **Punkt anklicken** zeigt drei Achsen für genaues Verschieben. **X** (rot) und **Z** (blau) schieben ihn nur in diese Richtung, **Y** (grün) hebt oder senkt ihn. Neben dem Punkt steht, wo er gerade liegt. Mit **Strg** rastet er in Schritten von 0,5 m ein.
-- **Entf** löscht den markierten Punkt, ohne markierten Punkt die ganze Linie. **Esc** hebt die Markierung auf.
-- **Mit anderem Fluss verbinden …**, **Mit anderer Mauer verbinden …** und so weiter macht aus zwei Linien derselben Art eine. Danach die zweite Linie anklicken, grün siehst du vorab, was entsteht. Verbunden werden die beiden Enden, die sich am nächsten sind, eine Lücke dazwischen wird gefüllt. Breite, Tiefe, Belag und Modell gibt die zuerst markierte vor.
-- **Kreuzungen:** Zieh einen Punkt auf eine andere Linie derselben Art, er rastet dort ein. Näheres unter [Kreuzungen und Einmündungen](#kreuzungen-und-einmündungen).
-- **Ungenau** stellt bei Straßen ein, wie stark Rand und Breite schwanken. **Anderer Rand** würfelt sie neu.
-- **An Gelände anpassen** zieht einen Fluss oder eine Straße auf demselben Weg noch einmal, zum Beispiel nachdem du dort einen Berg gestempelt hast. Flüsse aus älteren Versionen bekommen so die neuen Wasserfälle.
+1. Click the slope in the terrain or choose it from the list. The list shows the largest first, with compass direction and height. The selected one is outlined.
+2. Click the texture. The entire slope changes at once. Rock face, Layered rock, Slate, Mossy rock, Limestone, Earth bank, Ice wall and Rubble stone are included.
 
-**Mauern, Zäune, Hecken, Stege und Brücken** haben zwei Dinge mehr:
+- **What counts as a slope:** connected ground that shows as rock because it is steep or because you painted *Rock* on it with **Paint**. If you extend it later, the new part gets the same texture.
+- **Fine details:** With **Paint** you paint dirt, forest floor, meadow or any other ground directly onto the rock, and with **Tint** you color it. A lower *Strength* only covers partly. **Shift** exposes the rock again.
+- **For all slopes:** Choose a texture and click **Use as default for all slopes**. It applies to every slope without its own texture, on all maps with the same look.
+- **Your own:** **+ Custom texture …** turns a tileable texture into a rock face, with name, tile size and relief. 24 are possible.
+- **Replacing:** Each included texture can also be replaced under **Texture**; the trash can next to it brings the original back.
+- **Relief:** The slider sets normal map and parallax for each texture; 0 is smooth.
 
-- **Austauschen:** Links stehen alle Modelle derselben Kategorie. Ein Klick macht zum Beispiel aus der Steinmauer eine Stadtmauer.
-- **Punkt ist eine Ecke:** Dort knickt die Reihe scharf ab, statt rund weiterzulaufen. Verbindest du zwei Mauern im Winkel, entsteht die Ecke von selbst.
+If a slope in an older map had several textures, it is marked *mixed*. It stays that way until you give it a new one. In the game, `terrain.rock_at(pos)` returns the name, for example `"Rock face"`, which is useful for footstep sounds. The rock face is also the ground *Rock*: whatever you change on one of them applies to the other as well.
 
-Auch Reihen aus älteren Karten lassen sich so ändern, das Addon erkennt sie an ihren Teilen. Hat der Radierer eine Mauer zerteilt, wird aus jedem Rest eine eigene Linie. Eine Y-Achse haben Reihen nicht, sie folgen dem Boden, Brücken ihren beiden Enden. Zieht man ein Ende nah an eine andere Reihe desselben Modells, rastet es dort ein.
+**Plants for slopes** are in **Scatter** under *For slopes*: Slope pine, Crooked broadleaf tree, Slope bush, Slope fern, Ivy and Cushion flowers. They grow out of the wall from a steepness of about 37°, while all other types only grow on flatter ground. If you select both, one stroke plants wall and meadow at the same time. If you reshape the slope later, they move along. You place single ones with a click using **Trees**, **Bushes** or **Flowers**.
 
-Die Höhe eines Punkts zählt ab dem Boden unter ihm, dazwischen läuft die Linie weich von einem zum nächsten. Jeder Punkt bewegt sich für sich, die anderen bleiben, wo sie sind. Straßen bekommen so einen Damm oder Einschnitt, Flüsse liegen höher oder tiefer. Bergauf fließt ein Fluss dabei nie: Von einem gehobenen Punkt läuft das Wasser nach beiden Seiten hinunter, in einen gesenkten von beiden Seiten hinein. Liegt ein Punkt in einem See oder einem anderen Fluss, gibt dessen Wasser die Höhe vor. Straßen, die den Boden nicht ebnen, haben keine Y-Achse.
+**+ Custom type for slopes …** takes your own models. The [spec sheet](addons/terrain_editor/MODELS.md) explains how they must be oriented.
 
-Wo die Linie lag, kommt der alte Boden zurück. Was du seitdem mit anderen Pinseln gemacht hast, bleibt erhalten. Andere Linien, die sie kreuzen, werden passend neu gezeichnet. Mit *Ufer glätten* gerundete Stellen verschwinden mit dem alten Lauf, am neuen fährst du bei Bedarf noch einmal darüber. Flüsse und Straßen aus sehr alten Karten kennt das Addon nur als fertigen Boden, sie lassen sich nicht mehr ändern.
+## Editing lines afterwards
 
-## Bäume setzen
+With **Edit line** the 3D view shows all rivers, roads, walls, fences, hedges, jetties and bridges as colored lines:
 
-**Bäume** zeigt den nächsten Baum durchsichtig an der Maus. Loslassen setzt genau diesen. Mit gedrückter Maustaste lässt er sich vorher noch verschieben, **Esc** bricht ab.
+- **Clicking** selects a line. Its settings then appear on the left, for example width, depth or surface.
+- **Dragging a point** moves it. **Dragging on the line** adds a new point.
+- **Clicking a point** shows three axes for precise movement. **X** (red) and **Z** (blue) only move it in that direction, **Y** (green) raises or lowers it. Its current position is shown next to the point. With **Ctrl** it snaps in steps of 0.5 m.
+- **Delete** removes the selected point, or the whole line if no point is selected. **Esc** clears the selection.
+- **Connect to another river …**, **Connect to another wall …** and so on turn two lines of the same kind into one. Then click the second line; a green preview shows the result beforehand. The two ends closest to each other are joined, and a gap between them is filled. The line you selected first determines width, depth, surface and model.
+- **Junctions:** Drag a point onto another line of the same kind and it snaps in place there. For more, see [Junctions and merging lines](#junctions-and-merging-lines).
+- **Rings, rectangles and other closed lines** get a frame with white squares. Its corners make the shape larger or smaller in proportion, its sides change only the width or the depth, and the cross in the middle moves it. The shape itself stays intact, also one drawn by hand. The width of the river or road stays the same, and hedges and walls get more pieces instead of longer ones. **Ctrl** snaps in steps of 0.5 m.
+- **Hard edge** switches a road between a sharp and a blended edge, see [Roads with a hard edge](#roads-with-a-hard-edge).
+- **Irregular** sets how much the edge and width of roads vary. **Different edge** rolls a new one.
+- **Fit to terrain** draws a river or road along the same path again, for example after you stamped a mountain there. This is also how rivers from older versions get the new waterfalls.
 
-- **Größe** und **Drehung** stellst du links ein, schneller mit **Strg + Mausrad** und **Strg + Umschalt + Mausrad**.
-- **Jeden etwas anders** dreht jeden Baum zufällig, ändert leicht seine Größe und wechselt die Modelle. Ohne den Haken werden alle genau wie eingestellt, und du wählst das Modell selbst.
-- **Umschalt** umkreist den nächsten Baum rot, ein Klick entfernt ihn.
-- Einen ganzen Wald malst du weiter mit **Streuen**.
+**Walls, fences, hedges, jetties and bridges** offer two more things:
 
-## Gras
+- **Swapping:** All models of the same category are listed on the left. One click turns a stone wall into a city wall, for example.
+- **Point is a corner:** The row bends sharply there instead of curving on. If you connect two walls at an angle, the corner is created by itself.
 
-**Gras** malt gezeichnete *Halme* oder fertige Modelle: Horstgras, Wiesengras, Weizen, Schilf, Pampasgras und Trockengras. **+ Eigenes Grasmodell …** fügt eigene hinzu. Bei Modellen stellst du **Dichte** in Büscheln je Quadratmeter, **Höhe** und **Breite** ein, jede Stelle merkt sich Modell und Werte. Auch sie wiegen sich im Wind, weichen der Spielfigur aus und zählen ab 0,5 m Höhe als hohes Gras. Darübermalen tauscht das Modell. Bis 255 verschiedene passen auf eine Karte.
+Rows from older maps can be edited like this too; the add-on recognizes them by their pieces. If the eraser has split a wall, each remainder becomes its own line. Rows have no Y axis: they follow the ground, and bridges follow their two ends. If you drag an end close to another row of the same model, it snaps in place there.
 
-Die *Halme* haben vier Regler: **Dichte** sagt, wie viele Halme jedes Büschel hat, 1 bis 60. Dazu kommen **Höhe** in Metern, **Breite** der Halme in Zentimetern und **Büschel** je Quadratmeter. **Rasen**, **Wiese** und **Hoch** stellen sie passend ein. Jede Stelle der Karte merkt sich ihre Werte, kurzer Rasen und hohes Gras passen also nebeneinander. Nochmal darübermalen ändert vorhandenes.
+The height of a point is measured from the ground below it; in between, the line runs smoothly from one point to the next. Each point moves on its own, the others stay where they are. This gives roads an embankment or a cutting, and rivers lie higher or lower. A river never flows uphill, though: from a raised point the water runs down both sides, and into a lowered one from both sides. If a point lies in a lake or another river, that water determines the height. Roads that do not flatten the ground have no Y axis.
 
-Im Spiel gilt Gras ab 0,5 m als hohes Gras. Nur dann liefert `terrain.ist_hohes_gras(ort)` wahr, und nur dann kommen die Signale `hohes_gras_betreten`, `hohes_gras_verlassen` und `hohes_gras_schritt`. Die genaue Höhe nennt `terrain.grashoehe_bei(ort)`, 0 heißt kein Gras. Gras aus älteren Karten bleibt, wie es war, 0,75 m hoch.
+Where the line used to be, the old ground comes back. Whatever you have done there with other brushes since then is kept. Other lines that cross it are redrawn to match. Spots rounded with *Smooth shore* disappear together with the old course; go over the new one again if needed. The add-on only knows rivers and roads from very old maps as finished ground, so they can no longer be edited.
 
-## Eigene Modelle
+## Placing trees
 
-Mitgeliefert sind Steg, zwei Brücken, Zaun, drei Mauern, Hecke, Bäume, Büsche, Blumen, Steine und Pflanzen für Abhänge. Jedes Werkzeug zeigt seine Typen mit Vorschaubild. Nach dem Anklicken stehen darunter die Modelle:
+**Trees** shows the next tree transparently at the mouse. Releasing places exactly that one. While you hold the mouse button you can still move it, and **Esc** cancels.
 
-- **Auf ein Modell klicken** ersetzt es. Schon gesetzte Hecken und Bäume ändern sich mit.
-- **+ Modell hinzufügen …** mischt weitere Varianten dazu.
-- **Original wiederherstellen** holt das mitgelieferte Modell zurück.
-- **Weitere Einstellungen …** öffnet Name, Kategorie, Zufall und Kollision im Inspektor.
+- You set **Size** and **Rotation** on the left, or faster with **Ctrl + mouse wheel** and **Ctrl + Shift + mouse wheel**.
+- **Vary each one** rotates each tree randomly, changes its size slightly and switches between the models. Without the check mark, all are placed exactly as set, and you choose the model yourself.
+- **Shift** circles the nearest tree in red; a click removes it.
+- To paint an entire forest, keep using **Scatter**.
 
-**Eigene Stege, Brücken, Mauern, Bäume, Büsche, Pflanzen und Objekte** legst du bei ihrem Werkzeug an, zum Beispiel mit **+ Eigene Brücke …**. Erst wählst du die Modelle, dann ein **Vorschaubild**. Es gehört zu jedem Typ dazu, das Format ist egal. Liegt neben `meine_bruecke.glb` ein Bild `meine_bruecke.png`, wird es von selbst genommen. Die Einstellungen, die eine Brücke oder Mauer braucht, setzt das Addon gleich mit.
+## Grass
 
-Eigene Typen aus älteren Versionen bleiben erhalten: Ketten stehen bei den Mauern, schwimmende bei den Stegen, alles andere bei *Objekte*. Unter *Kategorie* im Inspektor ziehst du sie um, unter **Vorschau** bekommen sie ihr Bild.
+**Grass** paints drawn *Blades* or finished models: Tussock grass, Meadow grass, Wheat, Reeds, Pampas grass and Dry grass. **+ Custom grass model …** adds your own. For models you set **Density** in tufts per square meter, **Height** and **Width**; every spot remembers its model and values. They sway in the wind too, bend away from the character and count as tall grass from a height of 0.5 m. Painting over them swaps the model. Up to 255 different ones fit on one map.
 
-## Gebäude
+The *Blades* have four sliders: **Density** says how many blades each tuft has, from 1 to 60. Then there are **Height** in meters, **Width** of the blades in centimeters and **Tufts** per square meter. **Lawn**, **Meadow** and **Tall** set them to match. Every spot on the map remembers its values, so short lawn and tall grass fit side by side. Paint over existing grass to change it.
 
-Gebäude setzt du als normale Szenen in Godot, so behalten sie Türen, Skripte und Licht. Danach das Gebäude markieren und über der 3D-Ansicht auf **Boden anpassen** klicken:
+In the game, grass counts as tall grass from 0.5 m. Only then does `terrain.is_tall_grass(pos)` return true, and only then are the signals `tall_grass_entered`, `tall_grass_exited` and `tall_grass_step` emitted. `terrain.grass_height_at(pos)` gives the exact height; 0 means no grass. Grass from older maps stays as it was, 0.75 m high.
 
-- Der Boden wird unter der Grundfläche eben und läuft ringsum weich aus. Das Gebäude bleibt, wo es ist.
-- Gras, Blumen, Bäume und Büsche auf dem Platz verschwinden. Hecken, Zäune und Mauern bleiben stehen.
-- Als Höhe zählt der Ursprung des Gebäudes, wenn er nahe der Unterkante liegt, sonst die Unterkante. Ein Fundament darf also in den Boden reichen.
-- Mehrere markierte Gebäude gehen auf einmal. **Strg + Z** nimmt alles zurück.
+## Your own models
 
-## Kreuzungen und Einmündungen
+Included are a jetty, two bridges, a fence, three walls, a hedge, trees, bushes, flowers, stones and plants for slopes. Each tool shows its types with a preview image. After you click one, its models appear below:
 
-Beginnt oder endet eine Linie auf einer anderen derselben Art, hängen beide dort zusammen. Ein grüner Kreis zeigt vorher, wo sie einrastet. Das geht an den Enden der anderen und überall dazwischen, beim Ziehen und mit **Linie ändern**, und von einem Punkt können beliebig viele abgehen.
+- **Clicking a model** replaces it. Hedges and trees already placed change too.
+- **+ Add model …** mixes in more variants.
+- **Restore original** brings the included model back.
+- **More settings …** opens name, category, randomness and collision in the inspector.
 
-- **Verschieben:** Ziehst du an der Kreuzung, gehen alle Linien daran mit. Ihre übrigen Punkte bleiben. Ein Strg + Z nimmt alles zurück.
-- **Lösen:** Den Punkt anklicken und **Von der Kreuzung lösen**, danach lässt sich diese Linie allein wegziehen.
-- **Straßen** bekommen runde Ecken. Die zuerst gebaute behält Belag und Höhe, die andere läuft auf sie zu.
-- **Mauern, Zäune, Hecken, Stege und Brücken** treffen sich genau im Punkt. Verbinden lassen sich Reihen derselben Art, zum Beispiel Zaun und Ziegelmauer.
-- **Flüsse** vereinen oder teilen sich. Sie setzen nur mit ihren Enden an, den Wasserstand gibt der Fluss vor, auf den du sie ziehst.
+You create **your own jetties, bridges, walls, trees, bushes, plants and objects** in the matching tool, for example with **+ Custom bridge …**. First you choose the models, then a **preview image**. Every type needs one, in any format. If there is an image `my_bridge.png` next to `my_bridge.glb`, it is used automatically. The add-on also applies the settings that a bridge or wall needs.
 
-Kreuzungen gelten auf einer Karte, nicht über ihren Rand hinweg.
+Your own types from older versions are kept: chains are listed under the walls, floating ones under the jetties, everything else under *Objects*. You move them with *Category* in the inspector, and give them their image under **Preview**.
 
-## Straßen und Mauern an Objekte anschließen
+## Buildings
 
-Der Node **TerrainVerbinder** ist ein Anschluss für Linien, zum Beispiel vor einer Haustür oder an einem Stadttor:
+You place buildings as normal scenes in Godot, so they keep their doors, scripts and lights. Then select the building and click **Fit ground** above the 3D view:
 
-1. Dem Haus einen **TerrainVerbinder** als Kind geben, am besten gleich in seiner Szene. Dann bringt jedes Haus dieser Art seine Anschlüsse mit.
-2. Ihn dorthin schieben, wo die Linie ansetzen soll. Der gelbe Pfeil (-Z) zeigt, wohin sie weggeht.
-3. Unter **Verbindet** anhaken, was andocken darf: Straße, Mauer und Zaun, Hecke, Steg, Brücke oder sonstige Reihen. **Reichweite** sagt, wie nah das Ende einer Linie kommen muss.
+- The ground becomes level under the building's footprint and runs out softly all around. The building stays where it is.
+- Grass, flowers, trees and bushes on the site disappear. Hedges, fences and walls remain.
+- The height is taken from the building's origin if that is close to its bottom edge, otherwise from the bottom edge. A foundation may therefore reach into the ground.
+- Several selected buildings can be done at once. **Ctrl + Z** undoes everything.
 
-Beginnt oder endet eine passende Linie in seiner Nähe, wird der Pfeil grün, und sie rastet genau dort ein. Das gilt beim Ziehen und mit **Linie ändern**. Frei gezogene Linien laufen in Pfeilrichtung los, mit Strg gezogene bleiben gerade. Straßen, die den Boden ebnen, kommen auf der Höhe des Verbinders an, bis zu 4 m über oder unter dem Boden.
+## Junctions and merging lines
 
-Verschiebst oder drehst du das Haus, ziehen die Linien nach dem Loslassen nach, das andere Ende bleibt, wo es ist. Ein Strg + Z nimmt beides zurück. Umbenennen stört nicht. Zum Lösen den Punkt mit **Linie ändern** wegziehen. Löschst du das Haus, bleiben die Linien liegen.
+If a line starts or ends on another one of the same kind, the two are joined there. A green circle shows beforehand where it will snap in place. This works at the ends of the other line and anywhere in between, both while dragging and with **Edit line**, and any number of lines can leave from one point.
 
-Das geschieht nur im Editor. Im Spiel sind Straßen und Mauern feste Teile der Karte. Auf dem Tablet sind deine Objekte nur Boxen, dort rastet nichts ein. Bestehende Verbindungen bleiben erhalten, solange du das Ende nicht verschiebst.
+- **Moving:** If you drag the junction, all lines attached to it move along. Their other points stay. One Ctrl + Z undoes everything.
+- **Detaching:** Click the point and then **Detach from junction**; after that, this line can be dragged away on its own.
+- **Roads** get rounded corners. The one built first keeps its surface and height, the other one runs up to it.
+- **Walls, fences, hedges, jetties and bridges** meet exactly at the point. Rows of the same kind can be joined, for example a fence and a brick wall.
+- **Rivers** merge or split. They only attach with their ends, and the river you drag them onto determines the water level.
 
-## Eigene Assets automatisch übernehmen
+Junctions work within one map, not across its edge.
 
-Modelle und Bilder in `res://assets/terrain_editor` legen, dann oben in der Leiste auf **… neue Dateien eintragen** klicken. Das Addon schreibt für jedes Asset einen Eintrag in `terrain_assets.cfg` und legt daraus Mauern, Bäume, Böden, Foliage oder Aufkleber an. In der cfg änderst du Art, Name und Einstellungen. Ersetzt du ein Modell, erscheint das neue auch auf fertigen Karten. Die mitgelieferten Assets lassen sich dort mit `[mitgeliefert]` ganz oder teilweise [ausblenden](addons/terrain_editor/MODELLE.md#mitgelieferte-assets-ausblenden). Alle Arten und Werte stehen in [MODELLE.md](addons/terrain_editor/MODELLE.md#viele-assets-auf-einmal-terrain_assetscfg).
+## Connecting roads and walls to objects
 
-## Eigene Straßen, Wege und Böden
+The **TerrainConnector** node is a connector for lines, for example in front of a front door or at a town gate:
 
-Bei **Straße** oder **Bemalen** einen Boden anklicken und unter **Textur** austauschen. **+ Eigener Typ …** legt aus einer Textur einen neuen Belag an, zum Beispiel Holzweg oder Schotter, mit Name, Kachelgröße, Rand und Randstein. 16 eigene Typen sind möglich, Straßen und Böden zusammen. Eine Karte lädt nur, was darauf gemalt ist. Mehr als vier eigene auf derselben Karte kosten spürbar Grafikleistung.
+1. Give the house a **TerrainConnector** as a child, ideally right in its own scene. Then every house of this kind brings its connectors along.
+2. Move it to where the line should attach. The yellow arrow (-Z) shows which way the line leaves.
+3. Under **Connects**, check what may dock: Road, Wall and fence, Hedge, Jetty, Bridge or Other rows. **Reach** says how close the end of a line has to come.
 
-**Relief:** Alle Böden haben eine Normal Map und in der Nähe einen Parallax-Effekt, der Steine und Fugen räumlich wirken lässt. Der Regler **Relief** stellt die Stärke je Boden ein, 0 ist glatt.
+If a matching line starts or ends nearby, the arrow turns green and the line snaps in place exactly there. This applies while dragging and with **Edit line**. Freely drawn lines start off in the direction of the arrow; those drawn with Ctrl stay straight. Roads that flatten the ground arrive at the height of the connector, up to 4 m above or below the ground.
 
-- Wählst du `stein_color.jpg`, nimmt das Addon `stein_normal.jpg` und `stein_height.jpg` aus demselben Ordner automatisch dazu.
-- Fehlen sie, berechnet es das Relief aus der Helligkeit der Textur: hell ist oben, dunkel ist unten. Passt das nicht, lassen sich **Normal** und **Höhe** einzeln wählen.
-- Im Inspektor des Terrains lassen sich *Relief* und *Parallax* unter **Leistung** abschalten, *Parallax Weite* bestimmt, wie weit der Effekt reicht.
+If you move or rotate the house, the lines follow once you release it, and their other end stays where it is. One Ctrl + Z undoes both. Renaming does no harm. To detach a line, drag its point away with **Edit line**. If you delete the house, the lines stay.
 
-Alles Eigene liegt in `res://terrain_objekte/` und bleibt bei einem Update des Addons erhalten. Das Aussehen gilt für alle Karten, die `terrain_objekte/aussehen.tres` benutzen. Neue Karten tun das automatisch, bei älteren weist du es im Inspektor unter **Aussehen** zu.
+This only happens in the editor. In the game, roads and walls are fixed parts of the map. On the tablet your objects are only boxes, so nothing snaps to them there. Existing connections are kept as long as you do not move the end.
 
-Was Modelle und Texturen erfüllen müssen, steht im **[Spec-Sheet](addons/terrain_editor/MODELLE.md)**.
+## Adding your own assets automatically
 
-## Foliage: Blumenwiesen und dichter Bewuchs
+Put models and images into `res://assets/terrain_editor`, then click **Add … new files** at the top of the toolbar. The add-on writes an entry for each asset into `terrain_assets.cfg` and creates walls, trees, grounds, foliage or decals from it. In the cfg you change kind, name and settings. If you replace a model, the new one also appears on finished maps. With `[included]` you can [hide](addons/terrain_editor/MODELS.md#hiding-included-assets) all or some of the included assets there. All kinds and values are listed in [MODELS.md](addons/terrain_editor/MODELS.md#many-assets-at-once-terrain_assetscfg).
 
-Einen oder mehrere Typen anklicken und malen, gewählte werden gemischt. **Dichte** stellt den Pinsel ein, **Je m²** den Typ. Bis 100 Pflanzen je Quadratmeter gehen am Regler, eintippen lässt sich auch mehr. Straßen, Sand, Klippen und Wasser bleiben von selbst frei. Malst du später eine Straße durch die Wiese, weicht der Bewuchs, ohne sie kommt er wieder.
+## Your own roads, paths and grounds
 
-- **+ Bild …** macht aus einem Bild mit durchsichtigem Hintergrund eine Pflanze, **+ Modell …** nimmt kleine 3D-Modelle. Mehrere auf einmal werden gemischt.
-- Darunter ersetzt, ergänzt oder entfernt man Bilder und Modelle eines Typs. Schon Gemaltes ändert sich mit.
-- **Weitere Einstellungen …** öffnet Größe, Farbe, Wind, Sichtweite, Schatten und Standort. Mit *Wo: Unter Wasser* wächst ein Typ nur am Grund.
+Click a ground in **Road** or **Paint** and replace it under **Texture**. **+ Custom type …** creates a new surface from a texture, for example boardwalk or crushed stone, with name, tile size, edge and curb. 16 custom types are possible, roads and grounds together. A map only loads what is painted on it. More than four custom ones on the same map noticeably cost graphics performance.
 
-**Sehr dichter Bewuchs** kostet Grafikleistung. Je Pflanze zählt die Sichtweite im Quadrat: Halb so weit braucht nur ein Viertel der Pflanzen. Für Handys lieber dicht und nah als dicht und weit. Die Leiste warnt ab 100.000 Pflanzen in Sichtweite.
+**Relief:** All grounds have a normal map and, up close, a parallax effect that gives stones and joints depth. The **Relief** slider sets the strength for each ground; 0 is smooth.
 
-Eigene Typen liegen in `res://terrain_objekte/foliage/`. Foliage hält nichts auf und zählt nicht als hohes Gras. Für Dinge mit Kollision ist **Streuen** da.
+- If you choose `stone_color.jpg`, the add-on automatically adds `stone_normal.jpg` and `stone_height.jpg` from the same folder.
+- If they are missing, it calculates the relief from the brightness of the texture: bright is up, dark is down. If that doesn't fit, you can choose **Normal** and **Height** individually.
+- In the terrain's inspector, *Relief* and *Parallax* can be switched off under **Performance**, and *Parallax Range* determines how far the effect reaches.
 
-## Details: Aufkleber und Tönung
+Everything of your own is stored in `res://terrain_objects/` and is kept when the add-on is updated. The look applies to all maps that use `terrain_objects/appearance.tres`. New maps do so automatically; for older ones you assign it in the inspector under **Appearance**.
 
-**Aufkleber** haften auf jeder Oberfläche. Unter der Maus siehst du vorab, was geklebt wird. Klicken setzt einen, Ziehen eine Spur. Mit **Streuung** verteilen sie sich zufällig um die Maus.
+What models and textures must meet is described in the **[spec sheet](addons/terrain_editor/MODELS.md)**.
 
-- **+ Eigene Bilder …** macht aus Bildern mit durchsichtigem Hintergrund einen neuen Typ. Bei jedem Typ lassen sich Bilder ersetzen, ergänzen und entfernen, schon Geklebtes ändert sich mit.
-- **Weitere Einstellungen …** öffnet Farbe, Drehung, nassen Glanz und Sichtweite. *Folgt Strich* dreht die Bilder in Zugrichtung wie bei den Fußspuren.
-- Auf eigene Modelle der Szene, etwa Häuser, klebt es nur, wenn sie eine Kollision haben. Dort kann ein Aufkleber auch auf vorbeilaufenden Figuren erscheinen, auf Gelände, Mauern und Bäumen nicht.
-- Aufkleber auf dem Boden gehen mit, wenn du das Gelände änderst. An Mauern und Bäumen bleiben sie, wo sie sind.
+## Foliage: flower meadows and dense growth
 
-**Tönung** färbt nur den Boden, sein Muster bleibt sichtbar. Sechs Töne sind vorbereitet, jede andere Farbe geht auch. Unter **Form** gibt ein eigenes Bild die Pinselform vor: Helle Stellen färben, dunkle nicht. Gespeichert wird ein Farbwert alle 50 cm, für feine Zeichnungen sind Aufkleber da. Gras und Blumen färbt die Tönung nicht mit.
+Click one or more types and paint; the selected ones are mixed. **Density** sets the brush, **Per m²** the type. The slider goes up to 100 plants per square meter, and you can type in more. Roads, sand, cliffs and water are left clear automatically. If you later paint a road through the meadow, the growth gives way, and it comes back when the road is gone.
 
-**Nur bestimmte Neigung** bei *Bemalen* und *Tönung* malt nur dort, wo der Boden so steil ist wie eingestellt, zum Beispiel Schnee auf flachen Stellen oder Erde an Hängen. Im Pinselkreis leuchtet, was getroffen wird.
+- **+ Image …** turns an image with a transparent background into a plant, **+ Model …** takes small 3D models. Several at once are mixed.
+- Below that you replace, add or remove a type's images and models. What is already painted changes too.
+- **More settings …** opens size, color, wind, view distance, shadow and location. With *Wo: Unter Wasser* (where: under water) a type only grows on the bed.
 
-Eigene Aufkleber liegen in `res://terrain_objekte/aufkleber/`.
+**Very dense growth** costs graphics performance. For each plant, the view distance counts squared: half as far needs only a quarter of the plants. For phones, dense and near is better than dense and far. The toolbar warns you from 100,000 plants within view distance.
 
-## Wassertiefe
+Your own types are stored in `res://terrain_objects/foliage/`. Foliage does not block anything and does not count as tall grass. For things with collision there is **Scatter**.
 
-| Gewässer | Tiefe |
+## Details: decals and tint
+
+**Decals** stick to any surface. You see a preview under the mouse of what will be placed. A click places one, dragging leaves a trail. With **Scattering** they spread randomly around the mouse.
+
+- **+ Custom images …** creates a new type from images with a transparent background. In every type, images can be replaced, added and removed; decals already placed change too.
+- **More settings …** opens color, rotation, wet gloss and view distance. *Follows Stroke* turns the images in the drag direction, as with the footprints.
+- Decals only stick to your own models in the scene, such as houses, if these have a collision. There, a decal can also show up on characters walking past; on terrain, walls and trees it does not.
+- Decals on the ground move along when you change the terrain. On walls and trees they stay where they are.
+
+**Tint** only colors the ground; its pattern stays visible. Six tones are ready to use, and any other color works too. Under **Shape** you can use your own image as the brush shape: bright spots add color, dark ones do not. One color value is stored every 50 cm; for fine drawings, use decals. Tint does not color grass and flowers.
+
+**Only certain steepness** in *Paint* and *Tint* only paints where the ground is as steep as you set, for example snow on flat spots or dirt on slopes. Whatever is affected lights up inside the brush circle.
+
+Your own decals are stored in `res://terrain_objects/decals/`.
+
+## Water depth
+
+| Water | Depth |
 | --- | --- |
-| Fluss | 1 bis 5 m |
-| See | 1 bis 15 m |
-| Meer | 1 bis 30 m |
+| River | 1 to 5 m |
+| Lake | 1 to 15 m |
+| Sea | 1 to 30 m |
 
-- **Fester Wert:** überall gleich tief.
-- **Variabel (von – bis):** wechselt weiträumig zwischen flachen und tiefen Stellen.
-- **Natürliche Schwankung:** unebener Grund, der um ±10 bis 50 % vom eingestellten Wert abweicht. Die Grenzen der Tabelle gelten trotzdem.
+- **Fixed value:** equally deep everywhere.
+- **Variable (from – to):** alternates widely between shallow and deep spots.
+- **Natural variation:** uneven bed that deviates by ±10 to 50% from the value you set. The limits in the table still apply.
 
-Zum Ufer hin wird es immer flacher. Damit die volle Tiefe erreicht wird, muss das Wasser breit genug sein, die Werkzeugleiste nennt die nötige Breite. Ohne **Ufer bleibt begehbar** wird das Ufer steiler und auch schmales Wasser sehr tief, dann kommt man zu Fuß aber nicht mehr heraus. Mit anderer Tiefe übermalen ändert ein vorhandenes Gewässer.
+Water always gets shallower toward the shore. To reach the full depth, it has to be wide enough; the toolbar tells you the required width. Without **Shore stays walkable** the shore becomes steeper and even narrow water very deep, but then you can no longer get out on foot. Paint over existing water with a different depth to change it.
 
-Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See`, `Meer` oder `Teich`, `terrain.wassertiefe_bei(ort)` die Tiefe in Metern.
+In the game: `terrain.water_kind_at(pos)` returns `River`, `Lake`, `Sea` or `Pond`, `terrain.water_depth_at(pos)` the depth in meters.
 
-## Wasser und Brücken
+## Water and bridges
 
-**Teich:** Beim Werkzeug **See** unter *Art* wählen, in Godot, in der App und im Browser. Seine Wände sind steil und bekommen von selbst die Textur deiner Abhänge, mit **Hangtextur** gibst du ihnen eine andere. Drei Vorlagen stellen alles auf einmal ein: *Blau* mit blauem Wasser fast auf Höhe der Wiese, *Wald* mit klarem Wasser über Waldboden und *Schlamm* mit fast schwarzem Grund. *Grund*, *Klares Wasser*, *Felsrand* und Tiefe lassen sich auch einzeln ändern. Setzt du in einem Teich an, gelten sein Wasserspiegel und sein Felsrand weiter. Zu Fuß kommt man über die Wände nicht heraus, das zählt nur mit `terrain.wasser_sperrt = false`.
+**Pond:** Choose it under *Kind* in the **Lake** tool, in Godot, in the app and in the browser. Its walls are steep and automatically get the texture of your slopes; with **Slope texture** you give them a different one. Three presets set everything at once: *Blue* with blue water almost up to the meadow, *Forest* with clear water over forest floor and *Mud* with an almost black bed. *Bed*, *Clear water*, *Rock rim* and depth can also be changed individually. If you start inside a pond, its water level and rock rim still apply. You cannot get out over the walls on foot, but that only matters with `terrain.water_blocks = false`.
 
-Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, zum Steilen hin wird er zur Stromschnelle. Ab etwa 27° und 0,7 m Höhe stürzt er als Wasserfall. An langen Berghängen gräbt er sich ein und fällt in mehreren Stufen mit Becken dazwischen: je steiler, desto weniger und höher. Dort ist das Ufer aus Fels statt aus Sand. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. An Kante, Seiten und Fuß liegen von selbst **Felsen**, die Lücken zur Klippe verdecken. Jeder Wasserfall würfelt sie selbst, nach dem Laden liegen sie wieder genauso. Im Inspektor unter **Wasserfall** lassen sie sich abschalten, vergrößern oder mit *Felsen Zufall* neu würfeln. Unter *Eigene Felsen* kannst du deine eigenen Modelle eintragen. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß breiter Flüsse spült der Fall das Bett tiefer aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
+A river follows the terrain from top to bottom. It flows down gentle slopes and turns into rapids as they get steeper. From about 27° and a height of 0.7 m it plunges down as a waterfall. On long mountain slopes it cuts into the ground and falls in several steps with pools in between: the steeper, the fewer and higher. There the bank is made of rock instead of sand. The water visibly speeds up before the edge, falls in strands and runs out as foam in the pool. How thick it falls depends on the depth and current of the river; *Waterfall Thickness* in the inspector makes it thinner or more massive. Stones, characters and floating things in the waterfall automatically get a rim of foam. At its edge, sides and foot there are automatically **rocks** that hide gaps to the cliff. Each waterfall rolls its own, and they are in the same place again after loading. In the inspector under **Waterfall** you can switch them off, enlarge them or roll new ones with *Rocks Randomness*. Under *Custom Rocks* you can enter your own models. The color steps and foam edges are inspired by the [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) by BluePhoenix1 (CC0). At the foot of wide rivers the fall washes out a deeper bed, along with spray and, in the game, a rushing sound. Volume, your own sound and mist are in the inspector under **Waterfall**. Filling in (Lake with Shift) also removes the waterfall.
 
-Die Spielfigur wird am Ufer aufgehalten, aus dem Wasser kommt sie immer heraus. Zum Surfen im Spiel `terrain.wasser_sperrt = false` setzen. Für einen Übergang **Brücken** wählen und von Ufer zu Ufer ziehen. Sie läuft gerade von einem Ende zum anderen, *Wölbung* hebt die Mitte an. Hebst du ein Ufer später an, geht sie mit. Ein **Steg** folgt dagegen dem Wasser und dem Boden. Eigene Brücken als normale Szene funktionieren auch: Die Sperre öffnet sich unter allem, was Kollision hat. Kommt eine Brücke erst im laufenden Spiel dazu, danach `terrain.aktualisiere_sperren()` aufrufen.
+The character is stopped at the shore, but can always get out of the water. For surfing in the game, set `terrain.water_blocks = false`. For a crossing, choose **Bridges** and drag from bank to bank. The bridge runs straight from one end to the other, and *Arch* raises the middle. If you raise a bank later, it moves along. A **jetty**, on the other hand, follows the water and the ground. Your own bridges as normal scenes work too: the barrier opens under anything that has collision. If a bridge is only added while the game is running, call `terrain.refresh_blockers()` afterwards.
 
-## Strömung, Auftrieb und Wellen
+## Current, buoyancy and waves
 
-- **Strömung:** Ein Fluss merkt sich beim Ziehen, wohin er fließt. Der Regler **Strömung** stellt das Tempo ein, an Hängen und vor Wasserfällen fließt er von selbst schneller, in Seen läuft die Strömung aus. Auf ebenem Boden zählt die Richtung, in der du ziehst. Verbundene Flüsse stimmen sich beim Ziehen ab: Das Wasser läuft von Wasserfällen und Flussanfängen zum nächsten Wasserfall, See oder Flussende, auch wenn du einen Arm rückwärts ziehst. Flüsse aus älteren Karten einmal nachziehen, dann strömen sie auch.
-- **Spielfigur:** Steht sie tiefer als bis zu den Knien im Wasser, nimmt der Fluss sie mit. Das klappt mit jedem `CharacterBody3D` und lässt sich im Inspektor unter **Wasser** mit *Strömung schiebt* abschalten. Ins tiefe Wasser kommt sie nur mit `terrain.wasser_sperrt = false`. Wie eine Figur schwimmt, zeigt `beispiel/spieler.gd`.
-- **Treibende Dinge:** Einem `RigidBody3D` einen **TerrainSchwimmer** als Kind geben. Dann schwimmt es, treibt mit und stürzt Wasserfälle hinab. *Eintauchen* bestimmt, wie tief es im Wasser liegt. Beispiel: `beispiel/treibgut.gd`.
-- **Meer:** Wellen heben sich, laufen auf den Strand zu, brechen kurz davor und ziehen sich wieder zurück. Der Sand bleibt nass und trocknet, bis die nächste kommt. Treibende Dinge gehen mit. Im Inspektor unter **Meer** stehen **Wellenhoehe** (0 lässt es still liegen), **Wellenabstand** und **Tempo**. Karten, die aneinandergrenzen, brauchen dieselben Werte.
-- **Ringe:** Spielfigur, Monster und treibende Dinge ziehen Ringe und Kielwasser. Eigene Wellen, etwa für einen Angelhaken: `terrain.mache_welle(ort, 0.8)`.
+- **Current:** A river remembers which way it flows when you drag it. The **Current** slider sets the speed; on slopes and before waterfalls it flows faster by itself, and in lakes the current fades out. On level ground, the direction you drag in counts. Connected rivers adjust to each other as you drag: the water runs from waterfalls and river sources to the next waterfall, lake or river end, even if you drag an arm backwards. Drag along rivers from older maps once more and they will have a current too.
+- **Character:** If it stands in water more than knee-deep, the river carries it along. This works with any `CharacterBody3D` and can be switched off in the inspector under **Water** with *Current Pushes*. It only gets into deep water with `terrain.water_blocks = false`. `example/player.gd` shows how a character swims.
+- **Floating things:** Give a `RigidBody3D` a **TerrainFloater** as a child. It then floats, drifts along and plunges down waterfalls. *Immersion* determines how deep it lies in the water. Example: `example/flotsam.gd`.
+- **Sea:** Waves rise, run toward the beach, break just before it and draw back again. The sand stays wet and dries until the next one comes. Floating things move along. In the inspector under **Sea** you find **Wave Height**, **Wave Spacing** and **Tempo**. Maps next to each other need the same values.
+- **Rings:** The character, monsters and floating things leave rings and a wake. Your own waves, for example for a fishing hook: `terrain.make_wave(pos, 0.8)`.
 
 ```gdscript
-# Eigene Monster oder Boote mitnehmen lassen
+# Let the current carry your own monsters or boats along
 func _physics_process(delta: float) -> void:
-	move_and_collide(terrain.stroemung_bei(global_position) * delta)
-	terrain.mache_spur(self) # Wellen, bei Monstern aus Spawn-Zonen nicht noetig.
+	move_and_collide(terrain.current_at(global_position) * delta)
+	terrain.make_trace(self) # Waves, not needed for monsters from spawn zones.
 ```
 
-Je flacher der Strand, desto weiter läuft das Wasser hinauf, höchstens 6 m. An Steilküsten hebt und senkt es sich nur an der Wand, zu Flussmündungen hin laufen die Wellen aus. Seen und Flüsse bleiben ruhig. `wasserhoehe_bei(ort)` geht mit den Wellen mit, `wasserhoehe_bei(ort, false)` und `wassertiefe_bei(ort)` bleiben beim ruhigen Spiegel. Ebenso zählen `ist_wasser()`, die Laufsperre am Ufer und die Signale nur das gemalte Meer, nicht die Welle auf dem Strand. Den nassen Sand zeichnet nur der volle Boden-Shader mit Forward+ oder Mobile, nicht der schnelle für Handys und nicht der Tablet-Editor.
+The flatter the beach, the further the water runs up, 6 m at most. On steep coasts it only rises and falls against the wall, and toward river mouths the waves fade out. Lakes and rivers stay calm. `water_height_at(pos)` moves with the waves, while `water_height_at(pos, false)` and `water_depth_at(pos)` stay with the calm water level. Likewise, `is_water()`, the barrier at the shore and the signals only count the painted sea, not the wave on the beach. The wet sand is only drawn by the full ground shader with Forward+ or Mobile, not by the fast one for phones and not by the tablet editor.
 
-Das Wasser selbst bleibt dabei, wo du es gemalt hast. Es staut sich nicht und läuft nicht aus. Höchstens 64 Ringe sind gleichzeitig zu sehen, ältere verschwinden zuerst.
+The water itself stays where you painted it. It does not back up and does not run out. At most 64 rings are visible at the same time; older ones disappear first.
 
-## Gebiete: Städte, Routen, Musik und Ereignisse
+## Areas: towns, routes, music and events
 
-1. **Gebiet** wählen und auf **+ Stadt**, **+ Route** oder **+ Ereignis** klicken.
-2. Die Fläche auf die Karte malen. Im Spiel ist sie unsichtbar.
-3. Links Name, Farbe, Musik und Ereignis einstellen.
+1. Choose **Area** and click **+ Town**, **+ Route** or **+ Event**.
+2. Paint the area onto the map. It is invisible in the game.
+3. Set name, color, music and event on the left.
 
-Gebiete dürfen sich überlappen, ein Ereignis kann also mitten in einer Stadt liegen. Radieren und **Umschalt** entfernen nur das gewählte Gebiet. Auf eine Karte passen 31, benutzen kannst du dasselbe Gebiet auf mehreren Karten. Die Dateien liegen in `res://terrain_objekte/gebiete/`.
+Areas may overlap, so an event can lie in the middle of a town. Erasing and **Shift** only remove the selected area. 31 fit on one map, and you can use the same area on several maps. The files are in `res://terrain_objects/areas/`.
 
-**Musik** wechselt von selbst mit weicher Blende, sobald die Figur ein Gebiet betritt. Liegen mehrere übereinander, zählt der höchste *Rang*, bei Gleichstand das zuletzt betretene. Hat keines Musik, läuft die *Grundmusik* aus dem Inspektor (Gruppe **Gebiete**). Hat die nächste Szene dieselbe Musik, läuft sie beim Szenenwechsel weiter. Für Kämpfe blendet `terrain.gebiete_musik = false` sie aus.
+**Music** changes by itself with a soft fade as soon as the character enters an area. If several overlap, the highest *Rank* counts; if they are equal, the one entered last. If none has music, the *Base Music* from the inspector plays (group **Areas**). If the next scene has the same music, it keeps playing through the scene change. For battles, `terrain.area_music = false` fades it out.
 
-**Im Spiel** meldet das Terrain, was passiert. Als Spieler gilt derselbe Node wie bei den Spawn-Zonen:
+**In the game** the terrain reports what happens. The player is the same node as for the spawn zones:
 
 ```gdscript
 func _ready() -> void:
-	terrain.gebiet_betreten.connect(_betreten)
-	terrain.gebiet_ereignis.connect(_ereignis)
+	terrain.area_entered.connect(_on_entered)
+	terrain.area_event.connect(_on_event)
 
-func _betreten(gebiet: TerrainGebiet) -> void:
-	if gebiet.art == TerrainGebiet.Art.STADT:
-		$Ortsname.text = gebiet.name
+func _on_entered(area: TerrainArea) -> void:
+	if area.kind == TerrainArea.Kind.TOWN:
+		$PlaceName.text = area.name
 
-func _ereignis(ereignis: StringName, _gebiet: TerrainGebiet) -> void:
-	if ereignis == &"wache_spricht":
-		$Dialog.starte("wache")
+func _on_event(event: StringName, _area: TerrainArea) -> void:
+	if event == &"guard_speaks":
+		$Dialog.start("guard")
 ```
 
-- **Mehrere Karten in einer Szene:** Verbinde die Signale jeder Karte. Eine Route über die Grenze hinweg wird trotzdem nur einmal gemeldet.
-- **Nur beim ersten Mal:** Was schon ausgelöst hat, steht in `TerrainWelt.erledigte_ereignisse`. Speichere die Liste mit dem Spielstand, setze sie beim Laden wieder und leere sie bei einem neuen Spiel.
-- **Weitere Angaben** wie Wetter oder Stufe trägst du im Inspektor unter *Eigenschaften* ein und liest sie mit `gebiet.eigenschaften`.
-- Es zählt nur der Ort auf der Karte, nicht die Höhe. Auf einer Brücke über dem Gebiet ist man also auch darin.
+- **Several maps in one scene:** Connect the signals of every map. A route that crosses the border is still reported only once.
+- **Only the first time:** What has already been triggered is stored in `TerrainWorld.finished_events`. Save this list with your save game, set it again when loading and clear it for a new game.
+- **Further details** such as weather or level go under *Properties* in the inspector, and you read them with `area.properties`.
+- Only the position on the map counts, not the height. So on a bridge above the area, you are inside it too.
 
-## Spawn-Zonen: sichtbare Monster in der offenen Welt
+## Spawn zones: visible monsters in the open world
 
-1. **Spawn-Zone** wählen, **+ Neue Zone …** anklicken und die Szenen deiner Monster auswählen.
-2. Die Zone auf die Karte malen. Im Spiel ist sie unsichtbar.
-3. Mit **Radieren** oder gedrückter Umschalttaste wieder wegnehmen, was zu viel ist.
-4. Je Monster die Häufigkeit einstellen und mit dem Symbol daneben zwischen Land und Wasser wechseln.
+1. Choose **Spawn zone**, click **+ New zone …** and select the scenes of your monsters.
+2. Paint the zone onto the map. It is invisible in the game.
+3. Use **Erase** or hold Shift to take away what is too much.
+4. Set the frequency for each monster and use the icon next to it to switch between land and water.
 
-Die Mülltonne neben dem Namen löscht eine Zone samt allem, was in der offenen Szene damit gemalt ist. **Strg + Z** holt sie zurück. Benutzt eine andere Karte sie noch, bleibt sie in der Liste, und ein Hinweis nennt die Datei.
+The trash can next to the name deletes a zone together with everything painted with it in the open scene. **Ctrl + Z** brings it back. If another map still uses it, it stays in the list, and a message names the file.
 
-Im Spiel erscheinen die Monster rund um die Figur, außerhalb des Blickfelds oder in einiger Entfernung. Läuft sie weit weg, verschwinden sie wieder. Für besiegte oder vom Spiel entfernte kommt nach einer Weile Nachschub.
+In the game, the monsters appear around the character, outside the field of view or at some distance. If the character walks far away, they disappear again. Those that were defeated or removed by the game are replaced after a while.
 
-Mit **Von Anfang an gefüllt** steht beim Spielstart schon die volle Anzahl über die ganze Zone verteilt da, auch direkt vor der Figur. Diese Monster bleiben, egal wie weit die Figur weg ist. Die Anzahl gilt dann für die ganze Zone.
+With **Filled from the start**, the full number is already spread over the entire zone when the game starts, even right in front of the character. These monsters stay, no matter how far away the character is. The count then applies to the whole zone.
 
-**Anzahl** und **Nachschub** stehen in der Werkzeugleiste, Entfernungen, Gruppen und Platzbedarf unter **Weitere Einstellungen …**.
+**Count** and **Respawn** are in the toolbar; distances, groups and required space are under **More settings …**.
 
-Die Zone setzt nur die Szenen, ihr Verhalten bringen die Monster selbst mit. Ihr Ort steht schon vor `_ready()` fest, sie können ihn also als Mitte ihres Reviers nehmen. Als Spieler gilt der im Inspektor zugewiesene Node, sonst der erste in der Gruppe `spieler`.
+The zone only places the scenes; the monsters bring their own behavior. Their position is already set before `_ready()`, so they can use it as the center of their territory. The player is the node assigned in the inspector, otherwise the first one in the group `player`.
 
 ```gdscript
 func _ready() -> void:
-	terrain.monster_erschienen.connect(_neues_monster)
+	terrain.monster_appeared.connect(_on_new_monster)
 
-func _neues_monster(monster: Node3D, zone: TerrainSpawnZone) -> void:
+func _on_new_monster(monster: Node3D, zone: TerrainSpawnZone) -> void:
 	print(monster.name, " in ", zone.name)
 
-func _nach_dem_kampf(monster: Node3D) -> void:
-	monster.queue_free() # Die Zone sorgt spaeter fuer Nachschub.
+func _after_battle(monster: Node3D) -> void:
+	monster.queue_free() # The zone takes care of a replacement later.
 ```
 
-Für Kämpfe oder Zwischensequenzen: `terrain.monster_spawnen = false` hält alles an, `terrain.entferne_monster()` räumt auf.
+For battles or cutscenes: `terrain.spawn_monsters = false` pauses everything, `terrain.remove_monster()` clears it all away.
 
-## Auf dem Tablet zeichnen
+## Drawing on the tablet
 
-Die Karte lässt sich im Browser eines Tablets bearbeiten, zum Beispiel mit dem Stift auf dem iPad. Der Stift malt, Finger drehen und verschieben die Ansicht.
+The map can be edited in the browser of a tablet, for example with the pencil on an iPad. The pencil paints, fingers rotate and move the view.
 
-1. Szene speichern, **TerrainWelt** markieren und über der 3D-Ansicht auf **Auf dem Tablet bearbeiten** klicken. Beim ersten Mal lädt das Addon die Seite dafür von GitHub, etwa 13 MB.
-2. Den QR-Code mit der Kamera des Tablets scannen. Tablet und Computer müssen im selben WLAN sein. Fragt Windows nach dem Netzwerkzugriff, erlaube ihn für private Netzwerke.
-3. Zeichnen und oben auf **An Godot senden** tippen. Die Änderungen stehen sofort in der Szene, **Strg + Z** nimmt sie zurück. Gespeichert wird wie immer mit der Szene.
+1. Save the scene, select **TerrainWorld** and click **Edit on tablet** above the 3D view. The first time, the add-on downloads the page for this from GitHub, about 13 MB.
+2. Scan the QR code with the tablet's camera. Tablet and computer must be on the same Wi-Fi. If Windows asks about network access, allow it for private networks.
+3. Draw, then tap **Send to Godot** at the top. The changes appear in the scene right away, and **Ctrl + Z** undoes them. As always, they are saved with the scene.
 
-- **Mehrere Karten:** Liegen in der Szene Karten aneinander, kommen die markierte und bis zu drei Nachbarn mit. Striche laufen über die Grenze weiter. Unter **Karten** springst du zu einer Karte oder blendest sie mit dem Auge aus. Ausgeblendete bleiben unverändert. Gedrehte oder skalierte Karten fehlen, ebenso eine, die dieselbe Datei wie eine andere benutzt.
-- **Grenzen angleichen:** Ebenfalls unter **Karten**. **Jetzt angleichen** schließt alle sichtbaren Grenzen in der Mitte zwischen beiden Karten. **Automatisch angleichen** tut das beim Einschalten und danach nach jedem Strich am Rand, dann richtet sich die Karte daneben nach der bemalten.
-- **Eigene Texturen** für Böden, Straßen, Hänge, Aufkleber, Foliage und Pinselformen kommen mit. Eigene Modelle erscheinen im Browser als Box in ihrer Größe, mit *Alle Modelle laden* so, wie sie sind. In Godot ändert sich an ihnen nichts.
-- **Objekte aus der Szene:** Was du in Godot selbst neben oder auf die Karten gestellt hast, etwa Figuren und Häuser, erscheint als graue Box, auf Wunsch auch als echtes Modell. Im Browser schaltest du das unter **Karte → Neu aus Godot holen** ein, in der App schon auf dem Startbildschirm. Unter **Ändern → Bewegen** wählst du es an oder springst aus der Liste hin. Am Objekt gezogen gleitet es über den Boden, an den farbigen Achsen verschiebst du es genau, auch nach oben und unten. Mit **Drehen** erscheinen dafür drei Ringe. *Einrasten* geht in Schritten von 50 cm und 15°. Nach dem Senden steht es auch in Godot so, **Strg + Z** nimmt es dort zurück. Stören die Namen über den Objekten, schalte **Namen zeigen** aus. Das Gerät merkt sich die Wahl. Lampen, Kameras und Unsichtbares fehlen.
-- **Gebiete und Spawn-Zonen** fehlen auf dem Tablet und bleiben in Godot unverändert.
-- Hat sich die Karte in Godot geändert, seit das Tablet sie geladen hat, fragt Godot nach, bevor es etwas ersetzt. *Karte → Neu aus Godot holen* bringt den neuesten Stand auf das Tablet.
-- Nicht gesendete Änderungen merkt sich der Browser. Nach dem Neuladen geht es damit weiter.
-- Der Server läuft nur, bis du ihn im selben Dialog beendest oder Godot schließt. Die Karte bekommt nur, wer den Code kennt. Die Verbindung ist nicht verschlüsselt, nutze sie also nur in Netzen, denen du vertraust.
-- Ins fertige Spiel kommt davon nichts.
+- **Several maps:** If maps lie next to each other in the scene, the selected one and up to three neighbors come along. Strokes continue across the border. Under **Maps** you jump to a map or hide it with the eye. Hidden maps stay unchanged. Rotated or scaled maps are left out, as is one that uses the same file as another.
+- **Matching borders:** Also under **Maps**. **Match now** closes all visible borders, meeting in the middle between both maps. **Match automatically** does this when you switch it on and then after every stroke at the edge; in that case the map next to it follows the painted one.
+- **Your own textures** for grounds, roads, slopes, decals, foliage and brush shapes come along. Your own models appear in the browser as a box of their size, or as they really look with *Load all models*. Nothing about them changes in Godot.
+- **Objects from the scene:** Whatever you have placed next to or on the maps yourself in Godot, such as characters and houses, appears as a gray box or, if you like, as the real model. In the browser you switch this on under **Map → Get again from Godot**, in the app already on the start screen. Under **Edit → Move** you select an object or jump to it from the list. Drag the object itself to slide it over the ground, or use the colored axes to move it precisely, up and down as well. With **Rotate**, three rings appear for turning it. *Snap* works in steps of 50 cm and 15°. After sending, it is in the same place in Godot too, and **Ctrl + Z** undoes it there. If the names above the objects bother you, switch off **Show names**. The device remembers your choice. Lights, cameras and invisible things are left out.
+- **Areas and spawn zones** are not shown on the tablet and stay unchanged in Godot.
+- If the map has changed in Godot since the tablet loaded it, Godot asks before it replaces anything. *Map → Get again from Godot* brings the latest version to the tablet.
+- The browser remembers changes that have not been sent. After reloading, you continue with them.
+- The server only runs until you stop it in the same dialog or close Godot. Only someone who knows the code can get the map. The connection is not encrypted, so only use it in networks you trust.
+- None of this ends up in the finished game.
 
-### App für iPad und iPhone
+### App for iPad and iPhone
 
-Dieselbe Bedienung gibt es als native App. Sie zeichnet mit Metal statt im Browser und zeigt **eigene Modelle so, wie sie sind**, nicht als Box. Modelle und Texturen bleiben auf dem Gerät gespeichert, beim nächsten Mal lädt sie nur, was sich geändert hat. Mit *Letzte Karte ohne Verbindung öffnen* geht es auch unterwegs weiter, gesendet wird dann später.
+The same controls are available as a native app. It draws with Metal instead of in the browser and shows **your own models as they are**, not as boxes. Models and textures stay stored on the device, so the next time it only loads what has changed. With *Open last map without connection* you can continue on the go and send later.
 
-1. `TerrainEditor.ipa` vom [neuesten Release](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest) herunterladen. Sie erscheint dort ein paar Minuten nach dem Addon.
-2. Die Datei mit einem Werkzeug wie Sideloadly oder AltStore und deiner Apple-ID aufspielen. Mit einer kostenlosen Apple-ID gilt sie sieben Tage und muss dann erneuert werden, mit einem Entwicklerkonto ein Jahr. Auf dem Gerät muss dafür der Entwicklermodus an sein.
-3. In Godot wie oben auf **Auf dem Tablet bearbeiten** klicken und in der App **QR-Code scannen** wählen. Beim ersten Mal fragt iOS nach der Kamera und dem lokalen Netzwerk, beides braucht sie.
+1. Download `TerrainEditor.ipa` from the [latest release](https://github.com/Stein-N/Goddot-Terrain-Editor/releases/latest). It appears there a few minutes after the add-on.
+2. Install the file with a tool such as Sideloadly or AltStore and your Apple ID. With a free Apple ID it is valid for seven days and must then be renewed, with a developer account for a year. Developer mode must be on for this on the device.
+3. In Godot, click **Edit on tablet** as above and choose **Scan QR code** in the app. The first time, iOS asks for the camera and the local network; the app needs both.
 
-App und Addon müssen zusammenpassen. Meldet die App verschiedene Versionen, installiere die neueste.
+App and add-on must match. If the app reports different versions, install the latest one.
 
-- **Alle Modelle laden** auf dem Startbildschirm holt auch die Modelle von allem, was in deiner Szene steht. Das dauert beim ersten Mal länger und braucht mehr Speicher. Figuren stehen in der Haltung da, die sie in Godot gerade haben.
-- **Beim Verbinden** zeigt sie, wie viele Assets schon geladen sind, und bereitet danach alle Texturen, Modelle und Shader vor. Das dauert beim ersten Mal am längsten, dafür hängt später beim Malen nichts mehr.
-- **Eigene Shader** an Modellen kommen mit, auch ihre eigenen `.gdshaderinc`. Skripte, Animationen und Kollisionen bleiben in Godot.
-- **Entwickeln am PC:** `godot --path . res://app/app.tscn` startet die App, die Bedienung steht dann unter `http://127.0.0.1:8075`. Nach neuen Symbolen `tools/app_bauen.gd` aufrufen. Das native Modul liegt in `app/ios/modul` und lässt sich nur auf einem Mac bauen, das erledigt `.github/workflows/app.yml`.
+- **Load all models** on the start screen also fetches the models of everything in your scene. This takes longer the first time and needs more memory. Characters stand in the pose they currently have in Godot.
+- **When connecting**, it shows how many assets are already loaded and then prepares all textures, models and shaders. This takes longest the first time, but nothing stutters later while you paint.
+- **Custom shaders** on models come along, including your own `.gdshaderinc` files. Scripts, animations and collisions stay in Godot.
+- **Developing on a PC:** `godot --path . res://app/app.tscn` starts the app; the controls are then available at `http://127.0.0.1:8075`. After adding new icons, run `tools/build_app.gd`. The native module is in `app/ios/modul` and can only be built on a Mac; `.github/workflows/app.yml` takes care of that.
 
-## Karten verbinden
+## Connecting maps
 
-- **In einer Szene (offene Welt):** **Anschließen** wählen, Himmelsrichtung anklicken und **+ Neue Karte hier**. Die neue Karte liegt direkt daneben, Höhen, Wege und Flüsse laufen über die Grenze weiter.
-- **Getrennte Szenen (Stadt und Umland):** **An andere Szene angleichen …** und die `_karte.res` des Nachbarn wählen.
+- **In one scene (open world):** Choose **Connect maps**, click a compass direction and then **+ New map here**. The new map lies right next to it, and heights, paths and rivers continue across the border.
+- **Separate scenes (town and surroundings):** Click **Match to another scene …** and choose the neighbor's `_map.res`.
 
-Das ändert nur den Rand der gerade gewählten Karte. Für alle zusammenhängenden Karten einer Szene gibt es dort außerdem:
+This only changes the edge of the currently selected map. For all connected maps in a scene there are also:
 
-- **Alle Grenzen angleichen** passt sie in der Mitte aneinander an, und nur dort, wo sie sich unterscheiden.
-- **Automatisch angleichen** lässt nach jedem Strich am Rand die Karte daneben nachziehen. **Strg + Z** nimmt beides zusammen zurück.
+- **Match all borders** matches them to each other, meeting in the middle, and only where they differ.
+- **Match automatically** makes the map next to it follow after every stroke at the edge. **Ctrl + Z** undoes both together.
 
-Bäume, Hecken, Gebiete und Zonen wandern nicht mit über die Grenze. Alle Karten einer Szene sind gleichzeitig geladen.
+Trees, hedges, areas and zones do not carry over across the border. All maps in a scene are loaded at the same time.
 
-## LOD: weniger Details in der Ferne
+## LOD: less detail in the distance
 
-Bäume, Büsche, Hecken, Zäune, Mauern, Stege, Blumen, Steine und die Felsen am Wasserfall werden mit der Entfernung stufenweise einfacher, auch in gebogenen Reihen. Die Stufen gehen weich ineinander über, statt umzuspringen.
+Trees, bushes, hedges, fences, walls, jetties, flowers, stones and the rocks at waterfalls become simpler step by step with distance, in curved rows too. The levels blend softly into each other instead of popping.
 
-- **Modell Details** im Inspektor unter **Leistung** verschiebt das für alle Modelle. 0,5 vereinfacht schon auf halber Entfernung, 2 erst auf doppelter.
-- **Weicher Übergang** daneben stellt ein, über welche Strecke sich ein Wechsel zieht. 0,3 heißt: über die letzten 30 % der Entfernung. 0 schaltet hart um und spart etwas Leistung.
-- Weich geht es bei Modellen mit `StandardMaterial3D`, wie sie auch aus `.glb`-Dateien kommen. Bei eigenen Shadern, Glas oder Sondereffekten wie Rim schaltet Godot hart um.
-- Eigene Modelle ohne LOD-Stufen bekommen beim Laden automatisch welche. Stufen, die dem Modell nicht mehr ähnlich sehen, lässt das Addon weg.
+- **Model Details** in the inspector under **Performance** shifts this for all models. 0.5 already simplifies at half the distance, 2 only at twice the distance.
+- **Soft Transition** next to it sets the distance over which a change takes place. 0.3 means: over the last 30% of the distance. 0 switches abruptly and saves a little performance.
+- Soft transitions work for models with `StandardMaterial3D`, which is also what `.glb` files bring. With custom shaders, glass or special effects such as rim, Godot switches abruptly.
+- Your own models without LOD levels automatically get some when loading. The add-on leaves out levels that no longer resemble the model.
 
-Der Boden hat eine gröbere Stufe ab 70 m, ab 42 m verformt er sich stufenlos dorthin. Hohes Gras und Foliage schrumpfen vor ihrer Sichtweite weich weg, Aufkleber blenden aus.
+The ground has a coarser level from 70 m; from 42 m it morphs into it continuously. Tall grass and foliage shrink away softly before their view distance ends, and decals fade out.
 
-## Nur sichtbare Raster zeichnen
+## Drawing only visible grid cells
 
-Das Gelände besteht aus Rastern von 32 × 32 m. Mit **Raster** ganz unten in der Werkzeugleiste stellst du 8, 16 oder 32 m ein, im Inspektor heißt es *Raster Groesse*. Kleinere Raster lassen sich genauer ausblenden, brauchen aber mehr Zeichenaufrufe. Die gemalte Karte bleibt dabei unverändert.
+The terrain consists of grid cells of 32 × 32 m. With **Grid** at the very bottom of the toolbar you set 8, 16 or 32 m; in the inspector it is called *Grid Size*. Smaller cells can be hidden more precisely but need more draw calls. The painted map does not change.
 
-Mit **Nur Sichtbares** im Inspektor unter **Leistung** blendet das Spiel jedes Raster aus, das die Spielkamera nicht sieht, samt Gras, Bäumen, Wasser, Aufklebern und Wasserfällen. Kollision, Ton und Monster laufen dort weiter.
+With **Only Visible** in the inspector under **Performance**, the game hides every cell that the game camera does not see, including grass, trees, water, decals and waterfalls. Collision, sound and monsters keep running there.
 
-- **Sicht Rand** lässt rund um das Blickfeld etwas stehen, damit Schatten von Bäumen und Hügeln daneben nicht verschwinden.
-- **Sicht Kamera** legt fest, welche Kamera entscheidet. Leer gilt die gerade aktive.
-- Raster hinter einem Hügel zählen hier als sichtbar, wenn sie im Blickfeld liegen. Dafür gibt es *Huegel Verdecken*, siehe unten.
-- Bei geteiltem Bildschirm oder einer Minikarte besser aus lassen, sonst fehlen dort Raster.
+- **Visibility Edge** keeps some of the surroundings of the field of view, so that shadows of trees and hills next to it do not disappear.
+- **Visibility Camera** sets which camera decides. If empty, it is the currently active one.
+- Cells behind a hill count as visible here if they are in the field of view. *Hills Occlude* takes care of that, see below.
+- With split screen or a minimap, better leave it off, otherwise cells are missing there.
 
-Ist nur eine Kamera im Spiel, bringt das kaum Tempo: Godot zeichnet Raster außerhalb des Bildes ohnehin nicht. Es lohnt sich, wenn eine weitere Kamera dasselbe Gelände zeigt und dort nur der Ausschnitt der Spielfigur zu sehen sein soll.
+If there is only one camera in the game, this hardly gains any speed: Godot does not draw cells outside the picture anyway. It is worth it if another camera shows the same terrain and should only show the part around the character.
 
-In den Beispielszenen ist es an. **K** wechselt zur Übersichtskamera (`beispiel/uebersicht.gd`), die von oben zeigt, was gerade gezeichnet wird, **N** schaltet das Ausblenden aus und an. Im Code: `terrain.nur_sichtbares = true`, `terrain.sichtbare_raster()` liefert die Zahl der eingeblendeten und aller Raster.
+It is on in the example scenes. **K** switches to the overview camera (`example/overview.gd`), which shows from above what is currently being drawn, and **N** toggles the hiding. In code: `terrain.only_visible = true`; `terrain.visible_grids()` returns the number of cells shown and of all cells.
 
-## Spiele für Handys
+## Games for phones
 
-Auf Android und iOS und beim [Zeichnen auf dem Tablet](#auf-dem-tablet-zeichnen) entsteht der Boden von selbst mit einem schnelleren Shader. Er mischt höchstens zwei Böden je Bildpunkt, lässt Parallax weg und zeigt das Relief nur bei Pflaster, Kies, Fels und Ähnlichem in der Nähe. Mit **Shader** ganz unten in der Werkzeugleiste legst du ihn für alle Karten der Szene fest: *Automatisch*, *Voll* oder *Schnell (Handy)*. Das gilt im Editor und im Spiel, du siehst also schon beim Malen, wie es auf dem Handy aussieht. Für eine einzelne Karte steht dasselbe im Inspektor unter **Leistung** als *Boden Shader*, im Code: `terrain.boden_shader = 2`. In den Beispielszenen schaltet **H** um. *Voll* gilt auch auf dem Handy und ist dort viel zu langsam, zum Exportieren also *Automatisch* oder *Schnell* wählen.
+On Android and iOS and when [drawing on the tablet](#drawing-on-the-tablet), the ground is automatically drawn with a faster shader. It blends at most two grounds per pixel, leaves out parallax and only shows the relief on paving, gravel, rock and similar grounds up close. With **Shader** at the very bottom of the toolbar you set it for all maps in the scene: *Automatic*, *Full* or *Fast (mobile)*. This applies in the editor and in the game, so you see while painting how it will look on a phone. For a single map, the same setting is in the inspector under **Performance** as *Ground Shader*, in code: `terrain.ground_shader = 2`. In the example scenes, **H** switches it. *Full* also applies on phones and is far too slow there, so choose *Automatic* or *Fast* for exporting.
 
-Im Spiel spart die schnelle Fassung noch an weiteren Stellen, ohne dass man es sieht:
+In the game, the fast version saves in further places without you noticing:
 
-- Aufkleber auf dem Boden werden zu dünnen Flächen, die dem Gelände folgen. Echte Decals bremsen Handys stark, und mehr als acht je Raster zeigen sie gar nicht. Aufkleber an Mauern und Modellen bleiben Decals, davon also sparsam setzen.
-- Das Licht des Himmels rechnet der Boden nur einmal aus. Ändert sich der Himmel, etwa im Lauf eines Tages, rechnet er so lange wieder genau. Abschalten lässt sich das unter **Leistung** mit *Himmelslicht Fest*.
-- Das gröbere Bodengitter beginnt schon bei 35 statt 70 m.
+- Decals on the ground become thin surfaces that follow the terrain. Real decals slow phones down a lot, and more than eight per grid cell are not shown at all. Decals on walls and models remain real decals, so use those sparingly.
+- The ground calculates the light of the sky only once. If the sky changes, for example over the course of a day, it goes back to calculating it exactly for that time. You can switch this off under **Performance** with *Sky Light Fixed*.
+- The coarser ground mesh already starts at 35 m instead of 70 m.
 
-Ältere Handys ohne brauchbares Vulkan, etwa ein Galaxy S8, zeichnet Godot von selbst mit OpenGL (*Compatibility*). Eine Sonne mit Schatten ist dort viel heller als sonst. In den Beispielszenen gleicht das `beispiel/sonne.gd` an der Sonne aus und stellt auf Handys außerdem die Schatten sparsamer ein. Für dein Spiel kannst du das Skript an deine Sonne hängen, bei anderem Licht passt du die Werte oben im Skript an.
+Older phones without usable Vulkan, such as a Galaxy S8, are automatically drawn by Godot with OpenGL (*Compatibility*). A sun with shadows is much brighter there than usual. In the example scenes, `example/sun.gd` on the sun compensates for this and also uses more economical shadow settings on phones. For your game you can attach the script to your sun; with different lighting, adjust the values at the top of the script.
 
-Diese Projekteinstellungen helfen am meisten, das Beispielprojekt nutzt sie schon:
+These project settings help the most, and the example project already uses them:
 
-- `rendering/scaling_3d/scale.mobile` auf 0.65: Das 3D-Bild wird kleiner gerechnet, Texte und Knöpfe bleiben scharf.
-- `rendering/anti_aliasing/quality/msaa_3d.mobile` auf 0: keine Kantenglättung.
-- `display/window/frame_pacing/android/enable_frame_pacing` aus: Sonst hielt Godot das Testgerät auf 20 Bildern je Sekunde fest, auch wenn es mehr schaffte.
-- `rendering/rendering_device/pipeline_cache/save_chunk_size_mb` auf 0.001: Godot hebt sonst auf Android die übersetzten Shader nicht auf, und das Spiel hakt nach jedem Start wieder an denselben Stellen.
+- `rendering/scaling_3d/scale.mobile` to 0.65: the 3D image is rendered smaller, while text and buttons stay sharp.
+- `rendering/anti_aliasing/quality/msaa_3d.mobile` to 0: no anti-aliasing.
+- `display/window/frame_pacing/android/enable_frame_pacing` off: otherwise Godot held the test device at 20 frames per second even when it could do more.
+- `rendering/rendering_device/pipeline_cache/save_chunk_size_mb` to 0.001: otherwise Godot does not keep the compiled shaders on Android, and the game stutters at the same spots again after every start.
 
-Und das bremst eigene Szenen am häufigsten:
+And these are the most common things that slow down your own scenes:
 
-- Schatten der Sonne: Mit zwei Stufen (*Directional Shadow Mode: PSSM 2 Splits*) und 50 m Reichweite kosten sie deutlich weniger als mit vier Stufen und 90 m. Jede Stufe zeichnet die Umgebung noch einmal.
-- Godots Standardformen: Eine `SphereMesh` hat ab Werk über 4000 Dreiecke. Für kleine Figuren reichen *Radial Segments* 24 und *Rings* 12, für Augen die Hälfte.
+- Shadows of the sun: with two splits (*Directional Shadow Mode: PSSM 2 Splits*) and a range of 50 m they cost much less than with four splits and 90 m. Each split draws the surroundings once more.
+- Godot's standard shapes: a `SphereMesh` has over 4000 triangles by default. For small characters, *Radial Segments* 24 and *Rings* 12 are enough, for eyes half of that.
 
-## Verdecktes hinter Hügeln weglassen
+## Leaving out what hills hide
 
-Mit **Huegel Verdecken** im Inspektor unter **Leistung** zeichnet das Spiel nicht, was komplett hinter Hügeln und Klippen liegt: Gelände, Bäume, Wasser, aber auch Figuren und Gebäude (Occlusion Culling). Das Addon schaltet alles Nötige selbst ein, die Projekteinstellung brauchst du nicht.
+With **Hills Occlude** in the inspector under **Performance**, the game does not draw what lies completely behind hills and cliffs: terrain, trees, water, but also characters and buildings (occlusion culling). The add-on switches on everything it needs by itself; you do not need the project setting.
 
-- Es lohnt sich in bergigen Karten, am meisten mit kleinen Rastern. Auf flachen Karten bringt es nichts und kostet nur etwas CPU, deshalb ist es ab Werk aus.
-- Für Höhlen und Keller unter dem Terrain aus lassen, der Boden würde sie verdecken.
-- Mauern und Häuser verdecken von selbst nichts. Für große Gebäude einen `OccluderInstance3D` mit einer Box hineinsetzen, etwas kleiner als das Haus.
-- Gräbt dein Spiel den Boden um, wird das Hindernis mit angepasst.
+- It is worth it on mountainous maps, most of all with small grid cells. On flat maps it brings nothing and only costs some CPU, which is why it is off by default.
+- Leave it off for caves and cellars below the terrain, as the ground would hide them.
+- Walls and houses do not hide anything by themselves. For large buildings, place an `OccluderInstance3D` with a box inside, slightly smaller than the house.
+- If your game digs up the ground, the occluder is adjusted too.
 
-## Farben
+## Colors
 
-Im Inspektor unter **Aussehen** lassen sich auch Farben von Boden, Gras und Wasser ändern. Die mitgelieferten Bodentexturen werden dabei umgefärbt. Dort steht auch der Winkel, ab dem Hänge zu Fels werden.
+In the inspector under **Appearance** you can also change the colors of ground, grass and water. The included ground textures are recolored in the process. This is also where you find the angle from which slopes turn into rock.
 
-## Karten und Dateien
+## Maps and files
 
-Beim Speichern der Szene legt das Addon die Karte daneben als `<szene>_karte.res` ab. War die Szene noch nie gespeichert, landet sie im Projektordner und heißt nach dem obersten Node. Kopierst du eine Szene, benutzen beide zunächst dieselbe Karte. Das Terrain zeigt dann eine Warnung, und **Eigene Kopie anlegen** trennt sie.
+When you save the scene, the add-on stores the map next to it as `<scene>_map.res`. If the scene has never been saved, the map ends up in the project folder and is named after the topmost node. If you copy a scene, both use the same map at first. The terrain then shows a warning, and **Create own copy** separates them.
 
-## Im Spiel abfragen
+## Querying in the game
 
 ```gdscript
-@onready var terrain: TerrainWelt = $TerrainWelt
+@onready var terrain: TerrainWorld = $TerrainWorld
 
 func _ready() -> void:
-	terrain.spieler = $Spieler # Oder die Figur in die Gruppe "spieler" legen.
+	terrain.player = $Player # Or put the character into the group "player".
 
-func _schrittgeraeusch(ort: Vector3) -> void:
-	print(terrain.boden_bei(ort)) # z. B. "Pflaster"
+func _footstep_sound(pos: Vector3) -> void:
+	print(terrain.ground_at(pos)) # e.g. "Paving"
 
-func _versteckt(ort: Vector3) -> bool:
-	return terrain.ist_hohes_gras(ort) # Zum Anschleichen
+func _is_hidden(pos: Vector3) -> bool:
+	return terrain.is_tall_grass(pos) # For sneaking up
 ```
 
-Außerdem: `hoehe_bei(ort)`, `fels_bei(ort)`, `ist_hohes_gras(ort)`, `grashoehe_bei(ort)`, `ist_wasser(ort)`, `wasserhoehe_bei(ort)`, `meereswelle_bei(ort)`, `wassertiefe_bei(ort)`, `wasserart_bei(ort)`, `stroemung_bei(ort)`, `mache_welle(ort, staerke)`, `mache_spur(node)`, `gebiet_bei(ort)`, `gebiete_bei(ort)`, `gebiete_hier()`, `spawn_zone_bei(ort)`, `monster()`, `ist_auf_karte(ort)` sowie die Signale `gebiet_betreten`, `gebiet_verlassen`, `gebiet_ereignis`, `monster_erschienen`, `monster_verschwunden`, `hohes_gras_betreten`, `hohes_gras_verlassen`, `hohes_gras_schritt`, `wasser_betreten` und `wasser_verlassen`.
+There are also: `height_at(pos)`, `rock_at(pos)`, `is_tall_grass(pos)`, `grass_height_at(pos)`, `is_water(pos)`, `water_height_at(pos)`, `sea_wave_at(pos)`, `water_depth_at(pos)`, `water_kind_at(pos)`, `current_at(pos)`, `make_wave(pos, strength)`, `make_trace(node)`, `area_at(pos)`, `areas_at(pos)`, `areas_here()`, `spawn_zone_at(pos)`, `monster()`, `is_on_map(pos)` as well as the signals `area_entered`, `area_exited`, `area_event`, `monster_appeared`, `monster_vanished`, `tall_grass_entered`, `tall_grass_exited`, `tall_grass_step`, `water_entered` and `water_exited`.
 
-## Grenzen
+## Limitations
 
-- Keine Höhlen und Überhänge, auch ein *Vorsprung* reicht immer bis zum Boden hinab. Dafür eigene Modelle verwenden.
-- Eine Karte ist höchstens 256 × 256 m groß. Größere Welten bestehen aus mehreren angeschlossenen Karten.
-- Karten werden nicht automatisch nachgeladen, wenn der Spieler sich nähert.
-- Aufkleber zeigt nur Forward+ und Mobile, nicht der Compatibility-Renderer. Forward+ stellt ab Werk höchstens 512 Lichter und Aufkleber gleichzeitig dar. Mobile zeigt höchstens acht je Mesh, bei vielen fehlen dort einzelne.
-- Der Compatibility-Renderer zeigt alle Farben heller als Forward+, Foliage wirkt dort dunkler als der Boden.
+- No caves or overhangs; even a *Ledge* always reaches down to the ground. Use your own models for those.
+- A map is at most 256 × 256 m in size. Larger worlds consist of several connected maps.
+- Maps are not streamed in automatically when the player approaches.
+- Decals are only shown by Forward+ and Mobile, not by the Compatibility renderer. By default, Forward+ displays at most 512 lights and decals at the same time. Mobile shows at most eight per mesh, so with many of them some are missing there.
+- The Compatibility renderer shows all colors brighter than Forward+, and foliage looks darker than the ground there.
 
-## Für Entwickler
+## For developers
 
 ```
-godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   # Prüfungen
-godot --headless --fixed-fps 60 --path . --script res://tests/test_wasser.gd    # Wasser und Stege
-godot --headless --fixed-fps 60 --path . --script res://tests/test_austausch.gd # Eigene Modelle und Texturen
-godot --headless --fixed-fps 60 --path . --script res://tests/test_stroemung.gd # Strömung, Auftrieb, Wellen
-godot --headless --fixed-fps 60 --path . --script res://tests/test_welt.gd      # Streuen, Spawn-Zonen, Anschluss, Wasserfall
-godot --headless --path . --script res://tests/test_bauplatz.gd                  # Boden unter Gebäuden anpassen
-godot --headless --path . --script res://tests/test_hang.gd                      # Abhang-Pinsel
-godot --headless --path . --script res://tests/test_formen.gd                    # Pinselformen, Stempel, Neigungsfilter
-godot --headless --path . --script res://tests/test_bergfluss.gd                 # Flüsse und Wasserfälle an gestempelten Bergen
-godot --headless --path . --script res://tests/test_hangtexturen.gd              # Abhänge finden, umtexturieren, bemalen
-godot --headless --path . --script res://tests/test_flaechen.gd                  # Flächenwerkzeug
-godot --headless --fixed-fps 60 --path . --script res://tests/test_typen.gd      # Kategorien, Vorschaubilder, Brücken
-godot --headless --path . --script res://tests/test_verbinden.gd                 # Zwei Linien verbinden
-godot --headless --path . --script res://tests/test_reihen.gd                    # Mauern und Brücken als Linien, Bäume, Gras
-godot --headless --path . --script res://tests/test_verbinder.gd                 # Linien an Objekten, ungenaue Straßen
-godot --headless --path . --script res://tests/test_import.gd                   # Eigene Assets über terrain_assets.cfg
-godot --headless --path . --script res://tests/test_grasmodelle.gd              # Fertige Modelle für den Gras-Pinsel
-godot --headless --path . --script res://tests/test_kreuzungen.gd                # Kreuzungen von Straßen, Mauern und Flüssen
-godot --headless --path . --script res://tests/test_viele_texturen.gd            # Ersetzte Hangtexturen, eigene Straßen und Böden ab dem neunten
-godot --headless --path . --script res://tests/test_hangpflanzen.gd              # Bäume und Pflanzen an Abhängen
-godot --headless --fixed-fps 60 --path . --script res://tests/test_gebiete.gd    # Städte, Routen, Ereignisse, Musik
-godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
-godot --headless --path . --script res://tests/test_ufer.gd                      # Ufer glätten
-godot --headless --path . --script res://tests/test_teich.gd                     # Teiche
-godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
-godot --headless --fixed-fps 60 --path . --script res://tests/test_meer.gd      # Meereswellen, Strand, Schwimmer
-godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax
-godot --headless --path . --script res://tests/test_aktualisierung.gd                # Update-Knopf mit lokalem Testserver
-godot --headless --fixed-fps 60 --path . --script res://tests/test_tablet.gd    # Austausch mit dem Tablet: Paket, QR-Code, Server
-godot --headless --path . --script res://tools/web_bauen.gd        # release/godot_terrain_editor_web.zip erzeugen, die Seite für das Tablet
-godot --headless --path . --script res://tools/release_bauen.gd    # release/godot_terrain_editor.zip erzeugen
-godot --headless --path . --script res://tools/modelle_bauen.gd    # mitgelieferte Modelle neu erzeugen, mit "-- hang" nur die für Abhänge, mit "-- bruecken" nur die Brücken
-godot --path . --script res://tools/vorschau_bauen.gd              # Vorschaubilder der Typen zeichnen, ohne --headless
-godot --headless --path . --script res://tools/boeden_bauen.gd     # Bodentexturen und Reliefkarten neu zeichnen
-godot --headless --path . --script res://tools/haenge_bauen.gd     # Bergwand und andere Hangtexturen, nach boeden_bauen.gd starten
-godot --headless --path . --script res://tools/aufkleber_bauen.gd  # mitgelieferte Aufkleber neu zeichnen
-godot --headless --path . --script res://tools/pinsel_bauen.gd -- <Ordner brushes aus Terrain3D>  # Pinselformen neu umrechnen
-godot --headless --path . --script res://tools/schau_bauen.gd      # Schau-Szene neu erzeugen (überschreibt sie)
-godot --headless --path . --script res://tools/beispiel_bauen.gd   # Beispielkarte neu erzeugen (überschreibt beide)
+godot --headless --fixed-fps 60 --path . --script res://tests/test_terrain.gd   # Checks
+godot --headless --fixed-fps 60 --path . --script res://tests/test_water.gd    # Water and jetties
+godot --headless --fixed-fps 60 --path . --script res://tests/test_exchange.gd # Custom models and textures
+godot --headless --fixed-fps 60 --path . --script res://tests/test_current.gd # Current, buoyancy, waves
+godot --headless --fixed-fps 60 --path . --script res://tests/test_world.gd      # Scattering, spawn zones, connecting maps, waterfall
+godot --headless --path . --script res://tests/test_building_site.gd                  # Fitting the ground under buildings
+godot --headless --path . --script res://tests/test_slope.gd                      # Slope brush
+godot --headless --path . --script res://tests/test_shapes.gd                    # Brush shapes, stamps, steepness filter
+godot --headless --path . --script res://tests/test_mountain_river.gd                 # Rivers and waterfalls on stamped mountains
+godot --headless --path . --script res://tests/test_slope_textures.gd              # Finding, retexturing and painting slopes
+godot --headless --path . --script res://tests/test_patches.gd                  # Area tool
+godot --headless --fixed-fps 60 --path . --script res://tests/test_types.gd      # Categories, preview images, bridges
+godot --headless --path . --script res://tests/test_connecting.gd                 # Connecting two lines
+godot --headless --path . --script res://tests/test_rows.gd                    # Walls and bridges as lines, trees, grass
+godot --headless --path . --script res://tests/test_connector.gd                 # Lines attached to objects, irregular roads
+godot --headless --path . --script res://tests/test_import.gd                   # Custom assets via terrain_assets.cfg
+godot --headless --path . --script res://tests/test_grass_models.gd              # Finished models for the grass brush
+godot --headless --path . --script res://tests/test_migration.gd                # Converting projects with German file names
+godot --headless --path . --script res://tests/test_junctions.gd                # Junctions of roads, walls and rivers
+godot --headless --path . --script res://tests/test_many_textures.gd            # Replaced slope textures, custom roads and grounds from the ninth on
+godot --headless --path . --script res://tests/test_slope_plants.gd              # Trees and plants on slopes
+godot --headless --fixed-fps 60 --path . --script res://tests/test_areas.gd    # Towns, routes, events, music
+godot --headless --path . --script res://tests/test_lines.gd                    # Editing lines afterwards
+godot --headless --path . --script res://tests/test_outlines.gd                 # Rings and rectangles that stay empty inside
+godot --headless --path . --script res://tests/test_hard_edges.gd               # Roads with a hard edge, protection from brushes
+godot --headless --path . --script res://tests/test_shore.gd                      # Smoothing shores
+godot --headless --path . --script res://tests/test_pond.gd                     # Ponds
+godot --headless --fixed-fps 60 --path . --script res://tests/test_nature.gd     # Water depths, sea, foliage
+godot --headless --fixed-fps 60 --path . --script res://tests/test_sea.gd      # Sea waves, beach, floating things
+godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Decals, tint, normal maps and parallax
+godot --headless --path . --script res://tests/test_updater.gd                # Update button with a local test server
+godot --headless --fixed-fps 60 --path . --script res://tests/test_tablet.gd    # Exchange with the tablet: package, QR code, server
+godot --headless --path . --script res://tools/build_web.gd        # create release/godot_terrain_editor_web.zip, the page for the tablet
+godot --headless --path . --script res://tools/build_release.gd    # create release/godot_terrain_editor.zip
+godot --headless --path . --script res://tools/build_models.gd    # recreate the included models, with "-- hang" only those for slopes, with "-- bridges" only the bridges
+godot --path . --script res://tools/build_previews.gd              # draw the preview images of the types, without --headless
+godot --headless --path . --script res://tools/build_grounds.gd     # redraw ground textures and relief maps
+godot --headless --path . --script res://tools/build_slopes.gd     # rock face and other slope textures, run after build_grounds.gd
+godot --headless --path . --script res://tools/build_decals.gd  # redraw the included decals
+godot --headless --path . --script res://tools/build_brushes.gd -- <brushes folder from Terrain3D>  # convert the brush shapes again
+godot --headless --path . --script res://tools/build_showcase.gd      # recreate the showcase scene (overwrites it)
+godot --headless --path . --script res://tools/build_example.gd   # recreate the example map (overwrites both)
 ```
 
-Neue Version veröffentlichen: `version` in `addons/terrain_editor/plugin.cfg` erhöhen, `release_bauen.gd` ausführen, committen und auf GitHub ein Release mit dem passenden Tag (z. B. `v1.0.0`) anlegen. Die Dateien `release/godot_terrain_editor.zip` und `release/godot_terrain_editor_web.zip` müssen unter genau diesen Namen angehängt sein.
+To publish a new version: increase `version` in `addons/terrain_editor/plugin.cfg`, run `build_release.gd`, commit, and create a release on GitHub with the matching tag (e.g. `v1.0.0`). The files `release/godot_terrain_editor.zip` and `release/godot_terrain_editor_web.zip` must be attached under exactly these names.
 
-Die Seite für das Tablet steht in `web/`. Ihr Export braucht `web_nothreads_release.zip` aus Godots Exportvorlagen in `release/web_vorlage/`. Ändert sich der Aufbau der Pakete in `terrain_paket.gd`, muss dort `PROTOKOLL` steigen.
+The page for the tablet is in `web/`. Exporting it requires `web_nothreads_release.zip` from Godot's export templates in `release/web_vorlage/`. If the structure of the packages in `terrain_package.gd` changes, `PROTOCOL` there must be increased.
 
-## Lizenz
+## License
 
-[MIT](LICENSE), Copyright (c) 2026 Stein-N. Das gilt auch für die mitgelieferten Modelle, Symbole und Beispiele.
+[MIT](LICENSE), Copyright (c) 2026 Stein-N. This also applies to the included models, icons and examples.
 
-Die Pinselformen stammen aus [Terrain3D](https://github.com/TokisanGames/Terrain3D), ebenfalls MIT. Der Lizenztext liegt in `addons/terrain_editor/pinsel/LICENSE` und muss dabeibleiben.
+The brush shapes come from [Terrain3D](https://github.com/TokisanGames/Terrain3D), also MIT. The license text is in `addons/terrain_editor/brushes/LICENSE` and must stay with them.
 
-Dies ist ein unabhängiges Projekt und kein offizielles Angebot der Godot Foundation.
+This is an independent project and not an official offering of the Godot Foundation.

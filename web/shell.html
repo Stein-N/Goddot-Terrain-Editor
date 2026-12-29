@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html long="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Terrain Editor</title>
+<style>
+:root { --patch_area: rgba(28, 32, 36, .94); --line: rgba(255, 255, 255, .12); --text: #eef1f3; --leise: #a9b3ba; --on: #7ac74f; --edge: 10px; --bottom: 60px;
+	--l: calc(var(--edge) + env(safe-area-inset-left)); --r: calc(var(--edge) + env(safe-area-inset-right)); --o: calc(var(--edge) + env(safe-area-inset-top)); --u: calc(var(--edge) + env(safe-area-inset-bottom)); }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #1c2024; color: var(--text); font: 15px/1.35 -apple-system, "Segoe UI", system-ui, sans-serif; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+#canvas { display: block; touch-action: none; outline: none; }
+#trace { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#trace path { fill: rgba(255, 242, 102, .45); }
+#trace.water path { fill: rgba(58, 150, 235, .7); }
+#s_coating { opacity: .6; } /* For all pieces together, so that they do not darken each other. */
+#trace #s_coating path { fill: rgb(58, 150, 235); }
+#trace #s_coating.way path { fill: rgb(255, 102, 89); }
+#trace polyline { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .85; vector-effect: non-scaling-stroke; }
+/* Keeps running while Godot is computing and the page otherwise stands still. */
+#trace.computing { will-change: opacity; animation: computing .5s .15s ease-in-out infinite alternate; }
+@keyframes computing { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { #trace.computing { animation: none; } }
+[hidden] { display: none !important; }
+button, select, input { font: inherit; color: inherit; touch-action: manipulation; }
+button { min-height: 44px; padding: 0 12px; border: 1px solid transparent; border-radius: 10px; background: transparent; white-space: nowrap; }
+button:disabled { opacity: .35; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--on); outline-offset: 2px; }
+@media (hover: hover) { button:not(:disabled):hover { background-color: rgba(255, 255, 255, .08); } }
+[aria-pressed="true"] { background-color: rgba(122, 199, 79, .22) !important; border-color: var(--on); }
+.lookup { position: fixed; background: var(--patch_area); border: 1px solid var(--line); border-radius: 14px; }
+
+#toolbar { left: var(--l); top: var(--o); max-height: calc(100dvh - var(--o) - var(--u) - var(--bottom) - 10px); display: flex; overflow: hidden; }
+#groups, #tools { display: flex; flex-direction: column; gap: 3px; padding: 5px; overflow-y: auto; scrollbar-width: none; touch-action: pan-y; }
+#groups { background: rgba(255, 255, 255, .05); border-right: 1px solid var(--line); }
+#groups button, #tools button { flex: none; width: 70px; height: 56px; padding: 3px 1px; font-size: 11.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+#toolbar img { width: 25px; height: 25px; pointer-events: none; }
+#groups button[aria-pressed="true"] { background-color: rgba(255, 255, 255, .14) !important; border-color: transparent; }
+
+#state { top: var(--o); left: calc(var(--l) + 166px); padding: 7px 12px; font-size: 13px; color: var(--leise); pointer-events: none; font-variant-numeric: tabular-nums; }
+#state b { color: var(--text); font-weight: 500; }
+#top { top: var(--o); right: var(--r); display: flex; padding: 3px; gap: 2px; }
+#sending.new_map { background: var(--on); color: #15210e; font-weight: 600; }
+#top svg, .to svg { width: 22px; height: 22px; display: block; }
+.menu { top: calc(var(--o) + 60px); right: var(--r); width: 272px; padding: 8px; z-index: 3; max-height: calc(100dvh - var(--o) - 70px); overflow-y: auto; }
+.menu > button:not(.toggle_switch) { display: block; width: 100%; text-align: left; }
+.menu > .toggle_switch { padding: 0 6px; }
+.map { display: flex; gap: 5px; margin: 4px 0; }
+.map button { border-color: var(--line); }
+.map button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.map .eye { flex: none; width: 48px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.map .eye svg { width: 22px; height: 22px; }
+.map .eye[aria-pressed="true"] { background: none !important; border-color: var(--line); }
+.map .eye[aria-pressed="false"] { color: var(--leise); }
+.map .eye[aria-pressed="true"] .stroke { display: none; }
+.map.way button:first-child { color: var(--leise); }
+#controls:has(.menu:not([hidden])) #options { visibility: hidden; }
+
+#options { right: var(--r); top: calc(var(--o) + 60px); width: 272px; max-height: calc(100dvh - var(--o) - var(--u) - var(--bottom) - 70px); display: flex; flex-direction: column; }
+#o_head { display: flex; align-items: center; justify-content: space-between; width: 100%; font-weight: 600; font-size: 16px; padding: 0 14px; flex: none; }
+#o_head svg { width: 18px; height: 18px; transition: transform .15s; }
+#options.to #o_head svg { transform: rotate(180deg); }
+#options.to #o_trunk { display: none; }
+#o_trunk { overflow-y: auto; padding: 0 14px 12px; touch-action: pan-y; scrollbar-width: thin; }
+.help { margin: 0 0 8px; font-size: 13px; color: var(--leise); }
+.hint { margin: 4px 0; font-size: 13px; color: var(--leise); }
+.hint.warns { color: #ffcf70; }
+h3 { margin: 12px 0 6px; font-size: 13px; font-weight: 600; color: var(--leise); }
+
+#bottom { left: 50%; transform: translateX(-50%); bottom: var(--u); height: var(--bottom); max-width: calc(100vw - 2 * var(--edge)); padding: 0 8px 0 16px; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
+#bottom button { flex: none; border-color: var(--line); }
+#bottom button[aria-pressed="true"] { border-color: var(--on); }
+#bottom .slider { flex: none; display: flex; align-items: center; gap: 10px; margin-right: 10px; }
+#bottom .slider input { width: clamp(110px, 17vw, 230px); }
+#bottom output { min-width: 52px; font-variant-numeric: tabular-nums; }
+
+.slider span, .text_row span { flex: none; }
+#o_trunk .slider, .menu .slider { display: grid; grid-template-columns: 1fr auto; font-size: 14px; margin-top: 6px; }
+#o_trunk .slider input, .menu .slider input { grid-column: 1 / -1; width: 100%; height: 34px; }
+.slider output { color: var(--leise); font-variant-numeric: tabular-nums; }
+input[type=range] { -webkit-appearance: none; appearance: none; height: 44px; margin: 0; background: transparent; touch-action: none; --full: 0%; }
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--on) var(--full), rgba(255, 255, 255, .22) var(--full)); }
+input[type=range]::-moz-range-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--on) var(--full), rgba(255, 255, 255, .22) var(--full)); }
+input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .5); }
+input[type=range]::-moz-range-thumb { width: 26px; height: 26px; border: 0; border-radius: 50%; background: #fff; }
+
+.toggle_switch { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; padding: 0; text-align: left; white-space: normal; font-size: 14px; background: none !important; border: 0; }
+.toggle_switch::after { content: ''; flex: none; width: 42px; height: 26px; border-radius: 13px; background: radial-gradient(circle at 13px 50%, #fff 9.5px, transparent 10.5px) rgba(255, 255, 255, .22); }
+.toggle_switch[aria-pressed="true"]::after { background: radial-gradient(circle at 29px 50%, #fff 9.5px, transparent 10.5px) var(--on); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin: 4px 0; }
+.tiles button { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 4px 8px; font-size: 13px; line-height: 1.2; text-align: left; white-space: normal; overflow-wrap: anywhere; border-color: var(--line); }
+.tiles i { flex: none; width: 20px; height: 20px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, .3); }
+.tiles img { flex: none; width: 30px; height: 30px; border-radius: 5px; }
+.tiles.images { grid-template-columns: repeat(5, 1fr); }
+.tiles.images button { padding: 2px; justify-content: center; }
+.tiles.images img { width: 38px; height: 38px; }
+.wide { width: 100%; margin-top: 6px; border-color: var(--line); }
+.text_row select { min-width: 0; flex: 1; margin-left: 12px; height: 40px; padding: 0 8px; background: #2b3135; color: var(--text); border: 1px solid var(--line); border-radius: 9px; }
+.text_row { display: flex; align-items: center; justify-content: space-between; min-height: 44px; font-size: 14px; }
+input[type=color] { width: 84px; height: 36px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: none; }
+
+dialog { border: 1px solid var(--line); border-radius: 16px; background: #24292e; color: var(--text); padding: 22px; width: min(430px, calc(100vw - 32px)); }
+dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog h2 { margin: 0 0 8px; font-size: 19px; }
+dialog p { margin: 0 0 14px; color: var(--leise); }
+dialog .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+dialog button, dialog a { border: 1px solid var(--line); }
+.main { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 10px; background: var(--on) !important; color: #15210e; font-weight: 600; text-decoration: none; }
+#start { position: fixed; inset: 0; display: flex; flex-direction: column; gap: 14px; align-items: center; justify-content: center; background: #1c2024; text-align: center; padding: 24px; z-index: 9; }
+#start progress { width: min(300px, 70vw); accent-color: var(--on); }
+#start_count { min-height: 1.35em; color: var(--leise); font-variant-numeric: tabular-nums; }
+#connecting { display: flex; flex-direction: column; gap: 10px; width: min(420px, 100%); }
+#connecting[hidden] { display: none; }
+#connecting .hint { margin: -4px 0 0; text-align: left; }
+#ho_models { margin: 0 0 16px; }
+#connecting button.toggle_switch { min-height: 48px; margin-top: 8px; }
+#connecting button:not(.toggle_switch) { justify-content: center; min-height: 48px; border: 1px solid var(--line); }
+#connecting shape { display: flex; gap: 8px; margin-top: 10px; }
+#connecting input { flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; background: #2b3135; border: 1px solid var(--line); border-radius: 9px; user-select: text; -webkit-user-select: text; }
+html.app, html.app body { background: transparent; }
+html.app #canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+@media (max-width: 900px) { #state { left: auto; right: calc(var(--r) + 288px); top: calc(var(--o) + 60px); } #state b:empty + span { display: inline; } }
+@media (max-width: 760px) { #state { display: none; } #groups button, #tools button { width: 58px; height: 52px; font-size: 10.5px; } #options, .menu { width: 220px; } .tiles.images { grid-template-columns: repeat(4, 1fr); } }
+</style>
+$GODOT_HEAD_INCLUDE
+</head>
+<body>
+<canvas id="canvas" tabindex="0">This browser cannot draw the map.</canvas>
+<svg id="trace" aria-hidden="true"><svg id="s_band" width="100%" height="100%" preserveAspectRatio="none"><path/><g id="s_coating"></g></svg><polyline id="s_ink"/></svg>
+
+<div id="controls" hidden>
+	<nav id="toolbar" class="lookup" aria-label="Tools"><div id="groups"></div><div id="tools"></div></nav>
+	<div id="state" class="lookup"><b id="s_text"></b><span id="s_images"></span></div>
+	<div id="top" class="lookup">
+		<button id="sending" hidden>Send to Godot</button>
+		<button id="undo" aria-label="Undo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+		<button id="redo" aria-label="Redo" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+		<button data-menu="m_view" aria-expanded="false">View</button>
+		<button id="maps" data-menu="m_maps" aria-expanded="false" hidden>Maps</button>
+		<button data-menu="m_map" aria-expanded="false">Map</button>
+	</div>
+	<div id="m_view" class="lookup menu" hidden></div>
+	<div id="m_maps" class="lookup menu" hidden></div>
+	<div id="m_map" class="lookup menu" hidden>
+		<h3 id="k_name" hidden></h3>
+		<button id="fetch_now" hidden>Get again from Godot …</button>
+		<button id="export">Export …</button>
+		<button id="open_file">Open …</button>
+		<button id="new_map">New map …</button>
+		<div id="size">
+			<h3>Map size</h3>
+			<div id="sizes" class="tiles"></div>
+			<p class="hint">Shrinking the map cuts off its edge. Undo brings it back.</p>
+		</div>
+	</div>
+	<aside id="options" class="lookup" aria-label="Settings">
+		<button id="o_head" aria-expanded="true"><span id="o_heading"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></svg></button>
+		<div id="o_trunk"></div>
+	</aside>
+	<div id="bottom" class="lookup"></div>
+</div>
+
+<input id="file" type="file" hidden>
+<dialog id="d_export"><h2>Map is ready</h2><p id="e_text"></p><div class="buttons"><a class="main" id="e_link" download="terrain_map.res">Download</a><button data-to>Close</button></div></dialog>
+<dialog id="d_open_file"><h2>Open map</h2><p>Choose a map file ending in .res. It replaces the current map.</p><div class="buttons"><button class="main" id="oe_go">Choose file</button><button data-to>Cancel</button></div></dialog>
+<dialog id="d_new"><h2>New map</h2><p>This replaces the current map. Export it first if you want to keep it.</p><div class="buttons"><button data-new_map="64">64 m</button><button data-new_map="128">128 m</button><button data-new_map="192">192 m</button><button data-new_map="256">256 m</button><button data-to>Cancel</button></div></dialog>
+<dialog id="d_neighbor"><h2>Start neighboring map</h2><p>You get an empty map whose edge matches this one. It replaces the current map, so export that first.</p><div class="buttons"><button class="main" id="na_go">Start</button><button data-to>Cancel</button></div></dialog>
+<dialog id="d_fetch_now"><h2>Get again from Godot</h2><p>You get everything as it is in Godot right now. Anything you changed here and have not sent yet will be lost.</p><button id="ho_models" class="toggle_switch">Load all models</button><div class="buttons"><button class="main" id="ho_go">Get</button><button data-to>Cancel</button></div></dialog>
+<dialog id="d_revision"><h2>Unsent changes</h2><p>This device still has a version of this map that never reached Godot. The map there looks different. Which one do you want to continue with?</p><div class="buttons"><button class="main" data-to>The one from Godot</button><button id="fa_old">The one from this device</button></div></dialog>
+<dialog id="d_sent"><h2>Sent</h2><p id="g_text"></p><div class="buttons"><button class="main" data-to>Continue</button></div></dialog>
+<dialog id="d_hint"><h2>That did not work</h2><p id="h_text"></p><div class="buttons"><button data-to>Close</button></div></dialog>
+
+<div id="start"><div id="start_text">The editor is loading …</div><progress id="start_progress_bar"></progress><div id="start_count"></div>
+	<div id="connecting" hidden>
+		<button class="main" id="v_scan_code">Scan QR code</button>
+		<button id="v_again" hidden>Reconnect</button>
+		<button id="v_last" hidden>Open last map without connection</button>
+		<button id="v_without">Draw without Godot</button>
+		<button id="v_models" class="toggle_switch">Load all models</button>
+		<p class="hint">Shows houses, characters and other things from your scene just as they look in Godot. The first load then takes longer. When switched off, gray boxes stand there instead.</p>
+		<form id="v_form"><input id="v_address" placeholder="http://192.168.…/#k=…" aria-label="Address from Godot" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"><button>Connect</button></form>
+	</div>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const canvas = $('canvas');
+const post = [];
+// In the app (app/app.gd) Godot does not run inside this page but underneath it. Everything then goes through the native module.
+const APP = window.APP;
+// Every message to the app interrupts its main thread. So whatever is produced in one go is sent out together.
+const send = (...parts) => {
+	if (APP && !post.length) queueMicrotask(() => webkit.messageHandlers.terrain.postMessage(post.splice(0).join('\n')));
+	post.push(parts.join('|'));
+};
+let fileContent = '';
+let exportUrl = '';
+
+// If the page comes from Godot, the key follows the # in the address. That part never goes out to the network by itself.
+const key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+let packageContent = '';
+// What stays valid beyond a reload. In the app it remembers this itself, here the browser does. Some block its storage.
+function remembered(what, sonst) {
+	if (APP) return APP[what] ?? sonst;
+	try { return (localStorage.getItem(what) ?? (sonst ? '1' : '0')) === '1'; } catch (_) { return sonst; }
+}
+function remember(what, on) {
+	if (APP) send('a', what, on ? 1 : 0);
+	else try { localStorage.setItem(what, on ? 1 : 0); } catch (_) { /* Then it only lasts until the reload. */ }
+}
+let withModels = remembered('models', false); // Real models instead of gray boxes.
+const NO_GODOT = 'Godot cannot be reached. Is it still running, is the server on, and are you on the same Wi-Fi? Your changes stay saved on this device.';
+// Godot only answers when it has time. While a scene is loading, that can take a while.
+async function askGodot(content, way = 'godot/map') {
+	let response;
+	try {
+		response = await fetch(way, { method: content ? 'POST' : 'GET', headers: { 'X-Key': key }, body: content, cache: 'no-store', signal: AbortSignal.timeout(60000) });
+	} catch (_) { throw new Error(NO_GODOT); }
+	if (response.status === 403) throw new Error('This link is no longer valid. Scan the QR code in Godot again.');
+	if (!response.ok) throw new Error((await response.json().catch(() => ({}))).text || 'Godot declined the request (' + response.status + ').');
+	return response;
+}
+async function getPackage() {
+	terrainWeb.progress(withModels ? 'Godot is packing map and models …' : 'Getting the map from Godot …', 0, 0);
+	const response = await askGodot(undefined, withModels ? 'godot/map/models' : 'godot/map');
+	const everything = Number(response.headers.get('Content-Length')) || 0;
+	const parts = [];
+	let there = 0;
+	const mb = (v) => (v / 1048576).toFixed(1).replace('.', ',');
+	for (const reader = response.body.getReader(); ;) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		parts.push(value);
+		there += value.length;
+		terrainWeb.progress('Loading map' + (withModels ? ' and models' : ''), there, everything);
+		$('start_count').textContent = mb(there) + ' of ' + mb(everything) + ' MB';
+	}
+	const blob = new Blob(parts);
+	packageContent = await new Promise((good, bad) => { const l = new FileReader(); l.onload = () => good(String(l.result).split(',')[1] || ''); l.onerror = () => bad(l.error); l.readAsDataURL(blob); });
+}
+function toBytes(base64) {
+	const raw = atob(base64);
+	const bytes = new Uint8Array(raw.length);
+	for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+	return bytes;
+}
+
+// Errors go to the local server, because there is no console on the tablet.
+let reported = 0;
+function report(text) {
+	if (APP) { send('a', 'report', String(text).slice(0, 1500).replace(/\s+/g, ' ')); return; }
+	if (reported++ < 40) fetch('message', { method: 'POST', headers: key ? { 'X-Key': key } : {}, body: String(text).slice(0, 1500) }).catch(() => {});
+}
+window.addEventListener('error', (e) => report('Error: ' + e.message));
+window.addEventListener('unhandledrejection', (e) => report('Error: ' + (e.reason && e.reason.message || e.reason)));
+
+// Called by web_editor.gd.
+let K = null; // Catalog of all types, see web_catalog.gd.
+let line = { amount: 0, point: -1, kind: -1 };
+let objects = { names: [], index: -1, name: '', moved: false, models: false }; // What else is in the scene in Godot.
+let slopes = { index: -1, list: [] }; // The slopes of the chosen map: { index, kind, name }.
+let maps = []; // All maps from Godot: { name, size, in_view, chosen }.
+window.terrainWeb = {
+	take() { return post.length ? post.splice(0).join('\n') : ''; },
+	package() { const i = packageContent; packageContent = ''; return i; },
+	ready(catalog, name) {
+		K = JSON.parse(catalog);
+		// Numbers from an earlier catalog may mean something else now.
+		Object.assign(G, { grass_model: -1, decal: 0, shape: '', foliage: K.foliage[0] ? [K.foliage[0].index] : [] });
+		for (const [t, list] of [[T.ground, selectable(K.grounds)], [T.road, roads()]]) t.w.ground = (list.find((b) => b.index === 1) || list[0]).index;
+		$('sending').hidden = $('fetch_now').hidden = $('k_name').hidden = !name;
+		$('k_name').textContent = name;
+		G.scattering = K.objects.filter((o) => ['7_flowers.tres', '8_stones.tres'].includes(o.file)).map((o) => o.index);
+		for (const t of Object.values(T).filter((t) => t.group)) {
+			const first_index = K.objects.find((o) => o.group === t.group);
+			Object.assign(t.w, { type: first_index ? first_index.index : -1, spacing: first_index ? first_index.spacing : 3 });
+		}
+		if (K.decal[0]) T.decal.w.size = K.decal[0].size;
+		$('start').hidden = true;
+		$('controls').hidden = false;
+		buildMenus();
+		choose('higher');
+		report('Editor is running');
+	},
+	status(undo, redo, size) {
+		$('undo').disabled = !undo;
+		$('redo').disabled = !redo;
+		document.querySelectorAll('#sizes button').forEach((k) => k.setAttribute('aria-pressed', Number(k.dataset.size) === size));
+	},
+	maps(json) {
+		const previous = maps.length;
+		maps = JSON.parse(json);
+		const several = maps.length > 1;
+		const here = maps.find((k) => k.chosen);
+		$('maps').hidden = !several;
+		$('size').hidden = several;
+		if (!$('k_name').hidden) $('k_name').textContent = here.name;
+		// A map of another size would no longer fit between the others.
+		document.querySelectorAll('[data-new_map]').forEach((k) => { k.hidden = several && Number(k.dataset.new_map) !== here.size; });
+		showMaps();
+		if (active_tool === 'connection' && previous > 1 !== several) showOptions();
+	},
+	objects(json) { objects = JSON.parse(json); if (active_tool === 'shifting') showOptions(); },
+	slopes(json) { slopes = JSON.parse(json); if (active_tool === 'slope_texture') showOptions(); },
+	matched(amount) { document.querySelectorAll('.matched').forEach((t) => { t.textContent = amount ? amount + ' maps matched.' : 'All visible borders already match.'; }); },
+	state(images, text) { $('s_text').textContent = text; $('s_images').textContent = (text ? ' · ' : '') + Math.round(images) + ' frames/s'; terrainWeb.images = images; },
+	unsent(there) { $('sending').classList.toggle('new_map', there); $('sending').disabled = !there; },
+	ask_revision() { $('d_revision').showModal(); },
+	async at_godot(base64) {
+		terrainWeb.is_sending(true);
+		try {
+			const a = await (await askGodot(toBytes(base64))).json();
+			send('b', 'sent', JSON.stringify(a.states));
+			terrainWeb.sent(a.text);
+		} catch (e) {
+			terrainWeb.is_sending(false);
+			terrainWeb.hint(e.message);
+		}
+	},
+	is_sending(running) { $('sending').disabled = running; $('sending').textContent = running ? 'Sending …' : 'Send to Godot'; },
+	sent(text) { $('sending').textContent = 'Send to Godot'; $('g_text').textContent = text; $('d_sent').showModal(); },
+	hint(text) { if (K) $('start').hidden = true; $('h_text').textContent = text; $('d_hint').showModal(); report('Note: ' + text); },
+	opened() { const i = fileContent; fileContent = ''; return i; },
+	exported(base64) {
+		const bytes = toBytes(base64);
+		if (exportUrl) URL.revokeObjectURL(exportUrl);
+		exportUrl = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+		$('e_link').href = exportUrl;
+		$('e_text').textContent = 'terrain_map.res, ' + Math.max(1, Math.round(bytes.length / 1024)) + ' KB. Put the file into your Godot project and drag it onto the “Data” field of the TerrainWorld node.';
+		$('d_export').showModal();
+	},
+	// Only in the app: what is loading right now, plus "45 of 139" and the bar. Without a target the bar just moves back and forth.
+	progress(text, there, everything, more) {
+		$('start').hidden = false;
+		$('connecting').hidden = true;
+		$('start_text').textContent = text;
+		$('start_count').textContent = everything > 0 ? there + ' of ' + everything + (more ? ' · ' + more : '') : '';
+		$('start_progress_bar').hidden = false;
+		if (everything > 0) { $('start_progress_bar').max = everything; $('start_progress_bar').value = there; } else $('start_progress_bar').removeAttribute('value');
+	},
+	value(what, value) { G[what] = value; showOptions(); },
+	height_picked(value) { G.picks_height = false; G.use_fixed_height = true; G.fixed_height = value; showOptions(); },
+	depth(text, warns) { const h = $('depth_hint'); if (h) { h.textContent = text; h.classList.toggle('warns', warns); } },
+	shape(json) { const f = JSON.parse(json); K.shapes.push(f); assign('shape', f.index); showEverything(); },
+	tint_shape(there) { customTintShape = there; showOptions(); },
+	line(json) {
+		const old = line;
+		line = JSON.parse(json);
+		if (active_tool !== 'line') return;
+		showBottom();
+		// While a slider is being dragged, it must not disappear.
+		if (!(drags && old.kind === line.kind)) showOptions();
+	},
+};
+
+// Trace of the line being dragged. The thin center line is created right here, the full-width band is sent by
+// Godot with the next frame. Both stay until the result is there.
+let ink = null; // { index, positions }
+function drawInk() {
+	$('s_ink').setAttribute('points', !ink || G.angle || drawsOutline() ? '' : (G.straight || active_tool === 'ramp' ? [ink.positions[0], ink.positions.at(-1)] : ink.positions).join(' '));
+}
+function beginInk(e) {
+	const paints = e.pointerType === 'pen' || (e.pointerType === 'mouse' && e.button === 0) || (e.pointerType === 'touch' && G.finger);
+	if (!paints || ink || !(T[active_tool].line || active_tool === 'ramp')) return;
+	ink = { index: e.pointerId, positions: [e.clientX + ',' + e.clientY] };
+}
+terrainWeb.trace = (shape, wide, high, kind) => {
+	const s = $('trace');
+	s.classList.toggle('water', kind === 'water');
+	$('s_band').setAttribute('viewBox', '0 0 ' + wide + ' ' + high);
+	$('s_band').firstElementChild.setAttribute('d', shape);
+	if (!shape) { ink = null; drawInk(); s.classList.remove('computing'); $('s_coating').replaceChildren(); }
+};
+// When painting lakes and sea, only the new piece is added each time.
+terrainWeb.coating = (shape, wide, high, way) => {
+	$('s_band').setAttribute('viewBox', '0 0 ' + wide + ' ' + high);
+	$('s_coating').classList.toggle('way', way);
+	const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+	p.setAttribute('d', shape);
+	$('s_coating').append(p);
+};
+
+// Pointers. Only here can we tell whether a pen or a finger touches the screen.
+const reportedKind = {};
+// "who" is the event a late point belongs to. Only there are number and kind correct in every browser.
+function pointer(operation, e, who = e) {
+	const r = canvas.getBoundingClientRect();
+	const x = ((e.clientX - r.left) / r.width).toFixed(5);
+	const y = ((e.clientY - r.top) / r.height).toFixed(5);
+	if (ink && ink.index === who.pointerId && operation !== 'down') ink.positions.push(e.clientX + ',' + e.clientY);
+	send('z', operation, who.pointerId, who.pointerType || 'mouse', x, y, e.pressure.toFixed(3), e.button, e.shiftKey ? 1 : 0, e.ctrlKey || e.metaKey ? 1 : 0);
+	if (operation === 'down' && !reportedKind[e.pointerType]) {
+		reportedKind[e.pointerType] = true;
+		report('First input with: ' + e.pointerType + ', pressure ' + e.pressure);
+	}
+}
+canvas.addEventListener('pointerdown', (e) => {
+	e.preventDefault();
+	closeMenus();
+	try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* Already released again. */ }
+	beginInk(e);
+	pointer('down', e);
+});
+canvas.addEventListener('pointermove', (e) => {
+	// The pen delivers more points than frames, which makes fast strokes round.
+	const all = e.pointerType === 'pen' && e.buttons && e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+	if (all.length > 1) all.forEach((p) => pointer('move', p, e)); else pointer('move', e);
+	if (ink) drawInk();
+});
+function letGo(operation, e) {
+	pointer(operation, e);
+	if (ink && ink.index === e.pointerId) { drawInk(); $('trace').classList.add('computing'); }
+}
+canvas.addEventListener('pointerup', (e) => letGo('up', e));
+canvas.addEventListener('pointercancel', (e) => letGo('way', e));
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); send('r', e.deltaMode ? e.deltaY * 30 : e.deltaY); }, { passive: false });
+// Otherwise iPadOS checks every pencil stroke for handwriting (Scribble) and holds it back that long. The
+// pointer events above arrive anyway.
+for (const kind of ['touchstart', 'touchmove']) canvas.addEventListener(kind, (e) => e.preventDefault(), { passive: false });
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+for (const what of ['gesturestart', 'gesturechange', 'dblclick']) document.addEventListener(what, (e) => e.preventDefault(), { passive: false });
+
+// Settings. G applies to all tools together, T[...].w only to one. Names like _e in web_editor.gd.
+const G = {
+	angular: false, reverse: false, smoothing: false, straight: false, angle: false, smoothing_strength: 50,
+	step_height: 2, limited: false, shape: '', stamps: true, stamp_height: 6, shape_rotation: 0, shape_randomize: false,
+	steepness: false, steepness_from: 0, steepness_to: 30, use_fixed_height: false, fixed_height: 0, picks_height: false,
+	slope: 0, unrest: 40, slope_transition: 2, road_flatten: true, road_irregular: 0, road_hard: false, also_ground: false, sandy_shore: true,
+	foliage: [0], scattering: [], only_suitable: true, decal: 0, dispersion: 0,
+	color: '#b89e4d', side: 0, transition: 10, borders: false, finger: false, pressure: true, objects: true, names: remembered('names', true), object_rotates: false, lines: 0, snaps: false,
+	grass_model: -1, model_density: 5, model_height: 0.5, model_width: 100,
+	grass_blades: 7, grass_tuft: 4, grass_height: 0.75, grass_width: 11, tree_size: 100, tree_rotation: 0, tree_randomize: true,
+	patch_area: false, outline: false, equal_sided: false, patch_height: 2, patch_edge: 3,
+};
+const water = (depth, of, until, mode) => ({ depth_mode: mode, depth, depth_from: of, depth_to: until, variation_amount: 25, walkable: true, current: 1 });
+// The lake has two kinds with their own values, "pond" switches between them. The presets are also in terrain_brush.gd.
+const SEEN = [{ size: 10, ...water(3, 1, 8, 0), pond: false }, { size: 10, ...water(1.5, 1, 3, 0), pond: true, pond_clear: true, pond_edge: 0.6, pond_bed: 1 }];
+const PONDS = [['Blue', false, 0.2, 0], ['Forest', true, 0.6, 0], ['Mud', true, 0.6, 1]];
+const SLOPES = [
+	['Ledge', 'Draws a level ledge into the slope that you can stand on. It stays at the height where you start.', 'Niche'],
+	['Bulge', 'Pushes the slope outward for as long as you hold. Its foot and top edge stay at the same height.', 'Push in'],
+	['Steepen', 'Turns a gentle slope into a steep wall. Start in the middle of the slope.', 'Soften'],
+	['Fissure', 'Gives smooth walls ribs and gullies. Level ground stays as it is.', 'Soften'],
+];
+// Tools that place something as a row. "group" is TerrainObjectType.Category.
+function row(n, group, h) { return { n, h, group, w: { size: 0, type: 0, spacing: 3, rows: 1 }, line: true, o: optionsRow }; }
+// n: name, h: help, w: own values, about: what reversing does, min and max: size in meters.
+const T = {
+	higher: { n: 'Raise', h: 'Raises the ground for as long as you hold.', about: 'Lower it', w: { size: 8, strength: 40 }, o: optionsRaising },
+	lower: { n: 'Lower', h: 'Lowers the ground for as long as you hold.', about: 'Raise it', w: { size: 8, strength: 40 }, o: optionsRaising },
+	smoothing: { n: 'Smooth', h: 'Softens hills and edges.', w: { size: 8, strength: 50 } },
+	flattening: { n: 'Flatten', h: 'Pulls everything to the height where you start, or to a fixed height. Good for building sites.', w: { size: 8, strength: 100 }, o: optionsFlattening },
+	plateau: { n: 'Plateau', h: 'Raises the ground by exactly one step, with a steep edge.', about: 'Step down', w: { size: 8 }, o: () => [slider('step_height', 'Step', 0.5, 6, 0.5, meter)] },
+	ramp: { n: 'Ramp', h: 'Drag from bottom to top and release. Connects two heights with an incline.', w: { size: 4 }, width: true, min: 0.5 },
+	slope: { n: 'Slope', h: () => SLOPES[G.slope][1], about: () => SLOPES[G.slope][2], w: { size: 6, strength: 50 }, o: optionsSlope },
+	ground: { n: 'Paint', h: 'Paints the selected ground. Steep slopes turn into rock automatically, and you can paint on them too. Reverse exposes the rock again.', about: 'To meadow', w: { size: 5, strength: 100, ground: 1 }, o: () => [grounds(selectable(K.grounds)), ...steepness()] },
+	road: { n: 'Road', h: 'Drag a path and release.', w: { size: 3, ground: 1 }, line: true, width: true, o: optionsRoad },
+	tint: { n: 'Tint', h: 'Makes the ground lighter, darker or colorful while its pattern stays visible.', about: 'Remove', w: { size: 8, strength: 50 }, o: optionsTint },
+	decal: { n: 'Decals', h: 'Sticks moss, cracks, leaves and tracks onto ground, rocks, walls and trees. Tap to place one, drag for a trail.', about: 'Remove', w: { size: 1.2 }, max: 10, step_size: 0.05, o: optionsDecal },
+	river: { n: 'River', h: 'Drag the course of a river and release. The water flows to the lower end by itself; steep drops turn into waterfalls.', w: { size: 5, ...water(1.5, 1, 3, 0) }, line: true, width: true, min: 1, deep: 5, o: optionsWater },
+	lake: { n: 'Lake', h: 'Paints water and digs the basin along with it. Start inside the water to enlarge it. A pond has steep rock walls and a dark bed.', about: 'Fill in', w: SEEN[0], min: 1, deep: 15, o: optionsWater },
+	sea: { n: 'Sea', h: 'Paints sea with a shallow sandy beach. All parts of a map have the same water level. Paint over the edge of the map and the sea continues there.', about: 'Fill in', w: { size: 30, ...water(12, 4, 20, 2) }, min: 1, max: 60, deep: 30, o: optionsWater },
+	shore: { n: 'Smooth shore', h: 'Rounds hard corners and notches on the shore. A large brush rounds more widely; go over it again to soften it further.', w: { size: 8, strength: 100 }, min: 1 },
+	slope_texture: { n: 'Slope texture', h: 'Gives an entire slope one texture. Tap it or pick it from the list. Add fine details directly on top with Paint and Tint.', w: { size: 0 }, o: optionsSlopeTexture },
+	wall: row('Walls', 3, 'Walls and fences. Drag a line and release.'),
+	jetty: row('Jetties', 1, 'Drag from the shore onto the water and release. The jetty sits just above the water.'),
+	bridge: row('Bridges', 2, 'Drag from one bank to the other. The bridge spans between both ends.'),
+	tree: { n: 'Trees', h: 'Touch down to show the tree, drag to move it, release to place it. Paint a forest with Scatter.', about: 'Remove', group: 4, w: { size: 0, type: 0, spacing: 3 }, o: optionsTree },
+	bush: row('Bushes', 5, 'Tap to place one bush, drag for a row. Hedges join without gaps.'),
+	plant: row('Flowers', 6, 'Flowers and small plants. Tap to place one, drag for a row.'),
+	item: row('Objects', 7, 'Stones and anything that does not fit elsewhere. Tap to place one, drag for a row.'),
+	scattering: { n: 'Scatter', h: 'Spreads individual larger things loosely over the area. Select several to mix them.', about: 'Remove', w: { size: 8, strength: 50 }, density: true, o: optionsScattering },
+	foliage: { n: 'Foliage', h: 'Paints dense growth. Tap several to mix them.', about: 'Remove', w: { size: 8, strength: 60 }, density: true, o: () => [multi_select('foliage', K.foliage)] },
+	grass: { n: 'Grass', h: 'Paints grass from short lawn to tall meadow. Paint over existing grass to change it.', about: 'Remove', w: { size: 4 }, o: optionsGrass },
+	eraser: { n: 'Eraser', h: 'Removes hedges, trees, fences, foliage, decals and grass.', w: { size: 4 }, o: () => [toggle_switch('also_ground', 'Roads and ground too')] },
+	line: { n: 'Edit line', h: 'Tap a river, road, wall, hedge, jetty or bridge and drag its points. Drag on the line to add a new point. The axes move precisely, Y raises and lowers.', w: { size: 0 }, o: optionsLine },
+	shifting: { n: 'Move', h: 'Everything in your Godot scene. Drag on object to slide it over the ground; the colored axes move it precisely. Rotate it with the around.', w: { size: 0 }, o: optionsShifting },
+	connection: { n: 'Connect maps', h: () => maps.length > 1 ? 'Matches the visible maps to each other at their borders: heights, ground and water.' : 'Matches the edge of this map to the map next to it: heights, paths and water.', w: { size: 0 }, o: optionsConnection },
+};
+const GROUPS = [
+	['Terrain', 'terrain', ['higher', 'lower', 'smoothing', 'flattening', 'plateau', 'ramp', 'slope']],
+	['Ground', 'ground', ['ground', 'slope_texture', 'road', 'wall', 'tint', 'decal', 'item']],
+	['Water', 'lake', ['river', 'lake', 'sea', 'shore', 'jetty', 'bridge']],
+	['Plants', 'row', ['tree', 'bush', 'plant', 'scattering', 'foliage', 'grass']],
+	['Edit', 'line', ['eraser', 'line', 'shifting', 'connection']],
+];
+const last_package = GROUPS.map((g) => g[2][0]); // Every group remembers its tool.
+const WITH_CORNERS = ['higher', 'lower', 'flattening', 'plateau', 'ground', 'grass', 'eraser', 'lake', 'sea', 'foliage', 'tint'];
+const WITH_PATCH = [...WITH_CORNERS, 'smoothing', 'scattering'];
+const WITH_SMOOTHING = ['higher', 'lower', 'flattening', 'plateau', 'lake', 'sea', 'slope'];
+let active_tool = 'higher';
+let customTintShape = false;
+let drags = false; // Is a slider being dragged right now?
+
+const read = (what) => what in T[active_tool].w ? T[active_tool].w[what] : G[what];
+const asText = (v) => v === true ? 1 : v === false ? 0 : Array.isArray(v) ? v.join(',') : v;
+function assign(what, value) {
+	(what in T[active_tool].w ? T[active_tool].w : G)[what] = value;
+	send('e', what, asText(value));
+	send('e', 'finished', 1);
+}
+const shapeOn = () => G.shape !== '' && (active_tool === 'higher' || active_tool === 'lower');
+const stamps = () => shapeOn() && G.stamps;
+const WITH_OUTLINE = ['river', 'road', 'wall', 'jetty', 'bush', 'plant', 'item'];
+const drawsOutline = () => G.outline && WITH_OUTLINE.includes(active_tool);
+const dragsPatch = () => G.patch_area && WITH_PATCH.includes(active_tool) && !shapeOn();
+const largest_item = () => stamps() ? 100 : T[active_tool].max || 40;
+
+function choose(name) {
+	active_tool = name;
+	// What was reversed for one tool would be a surprise with the next.
+	Object.assign(G, { reverse: false, smoothing: false, straight: false, angle: false, picks_height: false });
+	line = { amount: 0, point: -1, kind: -1 };
+	slopes = { index: -1, list: [] };
+	send('e', 'active_tool', name);
+	for (const [what, value] of Object.entries({ ...G, ...T[name].w })) send('e', what, asText(value));
+	send('e', 'finished', 1);
+	showEverything();
+}
+function showEverything() {
+	const g = GROUPS.findIndex((x) => x[2].includes(active_tool));
+	last_package[g] = active_tool;
+	$('groups').replaceChildren(...GROUPS.map(([name, image], i) => image_button(name, image, i === g, () => choose(last_package[i]))));
+	$('tools').replaceChildren(...GROUPS[g][2].map((w) => image_button(T[w].n, w, w === active_tool, () => choose(w))));
+	showOptions();
+	showBottom();
+}
+
+// Building blocks
+function el(kind, properties, ...children) {
+	const e = Object.assign(document.createElement(kind), properties);
+	e.append(...children);
+	return e;
+}
+function button(text, perform, class_type) {
+	return el('button', { onclick: perform, className: class_type || '' }, text);
+}
+function toggle_key(text, on, perform, class_type) {
+	const k = button(text, perform, class_type);
+	k.setAttribute('aria-pressed', on);
+	return k;
+}
+function image_button(name, image, on, perform) {
+	const k = toggle_key('', on, perform);
+	image = { shifting: 'selection' }[image] || image;
+	k.append(el('img', { src: APP ? APP.icons[image] : 'icons/' + image + '.svg', alt: '' }), name);
+	return k;
+}
+const amount = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
+const meter = (v) => v > 0 && v < 1 ? Math.round(v * 100) + ' cm' : amount(v) + ' m';
+const percent = (v) => v + ' %';
+const degree_value = (v) => v + '°';
+const text = (content, class_type) => el('p', { className: class_type || 'hint' }, content);
+const heading = (content) => el('h3', {}, content);
+// With "log", half of the track belongs to the small values, otherwise 10 cm next to 40 m could never be hit.
+function slider(what, name, of, until, step_size, show, more = {}) {
+	const { log = false, take = (v) => assign(what, v), start = read(what) } = more;
+	const r = el('input', { type: 'range', ariaLabel: name });
+	const o = el('output', {});
+	const rounding = (v) => Math.round(Math.round(v / step_size) * step_size * 1000) / 1000;
+	const fromLog = (t) => { const v = of * Math.pow(until / of, t); const s = v < 2 ? Math.min(step_size, 0.1) : v < 10 ? 0.5 : 1; return Math.min(until, Math.max(of, Math.round(Math.round(v / s) * s * 1000) / 1000)); };
+	r.min = log ? 0 : of;
+	r.max = log ? 1 : until;
+	r.step = log ? 0.001 : step_size;
+	const paint = (v) => { o.textContent = show(v); r.style.setProperty('--full', (r.value - r.min) / (r.max - r.min) * 100 + '%'); };
+	r.value = log ? Math.log(start / of) / Math.log(until / of) : start;
+	paint(start);
+	r.addEventListener('input', () => { drags = true; const v = log ? fromLog(+r.value) : rounding(+r.value); paint(v); take(v); });
+	r.addEventListener('change', () => { drags = false; });
+	r.addEventListener('pointerup', () => { drags = false; });
+	return el('label', { className: 'slider' }, el('span', {}, name), ...(more.bottom ? [r, o] : [o, r]));
+}
+function toggle_switch(what, name, new_map) {
+	const k = toggle_key(name, read(what), () => { assign(what, !read(what)); k.setAttribute('aria-pressed', read(what)); if (new_map) new_map(); }, 'toggle_switch');
+	return k;
+}
+function tiles(what, list, new_map, class_type) {
+	const e = el('div', { className: 'tiles ' + (class_type || '') });
+	for (const x of list) {
+		const k = toggle_key('', x.index === read(what), () => { assign(what, x.index); e.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', b === k)); if (new_map) new_map(x); });
+		if (x.color && !x.image) k.append(el('i', { style: 'background:' + x.color }));
+		if (x.image) k.append(el('img', { src: x.image, alt: '' }));
+		if (class_type === 'images') { k.ariaLabel = x.name; k.title = x.name; } else k.append(x.name);
+		e.append(k);
+	}
+	return e;
+}
+function multi_select(what, list) {
+	const e = el('div', { className: 'tiles' });
+	for (const x of list) {
+		const k = toggle_key('', G[what].includes(x.index), () => {
+			assign(what, G[what].includes(x.index) ? G[what].filter((n) => n !== x.index) : [...G[what], x.index]);
+			k.setAttribute('aria-pressed', G[what].includes(x.index));
+		});
+		if (x.image) k.append(el('img', { src: x.image, alt: '' }));
+		k.append(x.name);
+		e.append(k);
+	}
+	return e;
+}
+const grounds = (list) => tiles('ground', list);
+// Without what terrain_assets.cfg hides. "always" stays because it is in use. The list never becomes completely empty.
+const selectable = (list, ...always) => { const there = list.filter((x) => !x.out || always.includes(x.index)); return there.length ? there : list; };
+
+// Options per tool
+function optionsRaising() {
+	const out = [tiles('shape', [{ index: '', name: 'Round or square', image: ROUND }, ...K.shapes], showEverything, 'images'),
+		button('Custom image …', () => chooseImage('shape_image'), 'wide')];
+	if (shapeOn()) {
+		out.push(toggle_switch('stamps', 'As stamp', showEverything));
+		if (G.stamps) out.push(text('Touch down to show the preview, release to place it.'), slider('stamp_height', active_tool === 'higher' ? 'Height' : 'Depth', 0.5, 40, 0.1, meter, { log: true }));
+		out.push(slider('shape_rotation', 'Rotation', 0, 360, 1, degree_value), toggle_switch('shape_randomize', 'Rotate differently each time'));
+	}
+	out.push(toggle_switch('limited', active_tool === 'higher' ? 'Only fill hollows' : 'Only wear down bumps'));
+	return out;
+}
+function optionsFlattening() {
+	const out = [toggle_switch('use_fixed_height', 'Fixed height', showOptions)];
+	if (G.use_fixed_height) out.push(slider('fixed_height', 'Height', Math.min(-30, G.fixed_height), Math.max(60, G.fixed_height), 0.05, (v) => amount(v) + ' m'));
+	out.push(toggle_key(G.picks_height ? 'Now tap in the terrain …' : 'Pick height', G.picks_height, () => { assign('picks_height', !G.picks_height); showOptions(); }, 'wide'));
+	return out;
+}
+function optionsSlope() {
+	const out = [tiles('slope', SLOPES.map(([name], index) => ({ index, name })), showEverything)];
+	if (G.slope === 0) out.push(slider('slope_transition', 'Transition', 0.5, 6, 0.5, meter), slider('unrest', 'Uneven', 0, 100, 5, percent));
+	return out;
+}
+// First choose the slope, then all of it gets the tapped texture.
+function optionsSlopeTexture() {
+	if (!slopes.list.length) return [text('There is no slope on this map. Whatever shows as rock counts as a slope.')];
+	const choice = el('select', { onchange: () => send('b', 'slope', choice.value) }, el('option', { value: -1 }, 'Please choose …'), ...slopes.list.map((h) => el('option', { value: h.index }, h.name)));
+	choice.value = slopes.index;
+	const out = [el('label', { className: 'text_row' }, 'Slope', choice)];
+	if (slopes.index < 0) return out;
+	const here = slopes.list[slopes.index].kind;
+	const e = el('div', { className: 'tiles' });
+	for (const x of [{ index: -1, name: 'Default', color: (K.slopes.find((h) => h.index === K.default_slope) || K.slopes[0]).color }, ...selectable(K.slopes, here, K.default_slope)]) {
+		const k = toggle_key('', x.index === here, () => send('b', 'slope_texture', x.index));
+		k.append(x.image ? el('img', { src: x.image, alt: '' }) : el('i', { style: 'background:' + x.color }), x.name);
+		e.append(k);
+	}
+	return [...out, heading('Texture'), e];
+}
+function steepness() {
+	const out = [toggle_switch('steepness', 'Only certain steepness', showOptions)];
+	if (G.steepness) out.push(
+		slider('steepness_from', 'From', 0, 90, 1, degree_value, { take: (v) => { assign('steepness_from', v); if (G.steepness_to < v) { assign('steepness_to', v); } } }),
+		slider('steepness_to', 'To', 0, 90, 1, degree_value, { take: (v) => { assign('steepness_to', v); if (G.steepness_from > v) { assign('steepness_from', v); } } }));
+	return out;
+}
+const roads = (...always) => selectable([[1, 'Dirt track'], [5, 'Paving'], [6, 'Asphalt'], [7, 'Gravel'], [2, 'Sand']].map(([index, name]) => ({ ...K.grounds[index], name })).concat(K.grounds.filter((b) => b.index >= 8)), ...always);
+function optionsRoad() { return [grounds(roads()), toggle_switch('road_hard', 'Hard edge', showOptions), ...(G.road_hard ? [text('Brushes no longer change such a road. Move, change or delete it with “Edit line”.')] : []), slider('road_irregular', 'Irregular', 0, 100, 5, percent), toggle_switch('road_flatten', 'Flatten ground below')]; }
+function optionsTint() {
+	const TONES = [['Light', '#ccd69e'], ['Dark', '#21331a'], ['Dry', '#b89e4d'], ['Autumn', '#b36629'], ['Moss', '#476b24'], ['Snow', '#edf5ff']];
+	const choice = el('input', { type: 'color', value: G.color, oninput: () => assign('color', choice.value) });
+	const out = [tiles('color', TONES.map(([name, color]) => ({ index: color, name, color })), showOptions), el('label', { className: 'text_row' }, 'Custom color', choice)];
+	out.push(customTintShape ? button('Back to the soft circle', () => send('b', 'remove_tint_shape', ''), 'wide') : button('Image as brush shape …', () => chooseImage('tint_shape'), 'wide'));
+	return [...out, ...steepness()];
+}
+function optionsDecal() {
+	return [tiles('decal', K.decal, (x) => { assign('size', x.size); showBottom(); }), slider('dispersion', 'Scattering', 0, 5, 0.1, meter)];
+}
+function optionsPond() {
+	const kind = el('div', { className: 'tiles' }, ...['Lake', 'Pond'].map((name, i) => toggle_key(name, T.lake.w === SEEN[i], () => { SEEN[i].size = T.lake.w.size; T.lake.w = SEEN[i]; choose('lake'); })));
+	if (!read('pond')) return [kind];
+	const templates = el('div', { className: 'tiles' }, ...PONDS.map(([name, clear, edge, bed]) => toggle_key(name, read('pond_clear') === clear && read('pond_edge') === edge && read('pond_bed') === bed, () => {
+		assign('pond_clear', clear); assign('pond_edge', edge); assign('pond_bed', bed); showOptions();
+	})));
+	return [kind, heading('Preset'), templates, heading('Bed'), tiles('pond_bed', [{ index: 0, name: 'Forest floor' }, { index: 1, name: 'Mud' }], showOptions),
+		toggle_switch('pond_clear', 'Clear water', showOptions), slider('pond_edge', 'Rock rim', 0.2, 2, 0.1, meter), heading('Depth')];
+}
+function optionsWater() {
+	const t = T[active_tool];
+	const out = [...(active_tool === 'lake' ? optionsPond() : []), tiles('depth_mode', [{ index: 0, name: 'Fixed depth' }, { index: 1, name: 'From – to' }, { index: 2, name: 'Natural' }], showOptions)];
+	if (read('depth_mode') === 1) out.push(slider('depth_from', 'Depth from', 1, t.deep, 0.5, meter), slider('depth_to', 'Depth to', 1, t.deep, 0.5, meter));
+	else out.push(slider('depth', 'Depth', 1, t.deep, 0.5, meter));
+	if (read('depth_mode') === 2) out.push(slider('variation_amount', 'Varies', 10, 50, 5, percent));
+	if (active_tool === 'river') out.push(slider('current', 'Current', 0, 4, 0.1, (v) => amount(v) + ' m/s'));
+	if (!(active_tool === 'lake' && read('pond'))) out.push(toggle_switch('walkable', 'Shore stays walkable'), toggle_switch('sandy_shore', 'Sandy shore'));
+	out.push(el('p', { id: 'depth_hint', className: 'hint' }));
+	send('e', 'finished', 1); // The hint about the width comes as a response.
+	return out;
+}
+function optionsGrass() {
+	const choice = tiles('grass_model', [{ index: -1, name: 'Blades' }, ...K.grass], (x) => { if (x.index >= 0) { assign('model_density', x.density); assign('model_height', x.height); assign('model_width', 100); } showOptions(); });
+	if (read('grass_model') >= 0) return [choice, slider('model_density', 'Density', 0.5, 20, 0.5, (v) => amount(v) + ' /m²', { log: true }), slider('model_height', 'Height', 0.05, 3, 0.05, meter, { log: true }), slider('model_width', 'Width', 30, 300, 5, percent, { log: true })];
+	const kinds = el('div', { className: 'tiles images' });
+	for (const [name, blades, height, width, tuft] of [['Lawn', 24, 0.15, 2, 8], ['Meadow', 16, 0.4, 4, 5], ['Tall', 7, 0.75, 11, 4]]) kinds.append(button(name, () => { assign('grass_blades', blades); assign('grass_tuft', tuft); assign('grass_height', height); assign('grass_width', width); showOptions(); }));
+	kinds.style.gridTemplateColumns = 'repeat(3, 1fr)';
+	return [choice, kinds, slider('grass_blades', 'Density', 1, 60, 1, (v) => amount(v) + ' blades per tuft'), slider('grass_height', 'Height', 0.05, 3, 0.05, meter, { log: true }), slider('grass_width', 'Blade width', 0.5, 30, 0.5, (v) => amount(v) + ' cm', { log: true }), slider('grass_tuft', 'Tufts', 0.5, 20, 0.5, (v) => amount(v) + ' /m²', { log: true })];
+}
+function optionsTree() {
+	return [tiles('type', K.objects.filter((o) => o.group === 4)), slider('tree_size', 'Size', 20, 300, 5, percent), slider('tree_rotation', 'Rotation', 0, 360, 1, degree_value), toggle_switch('tree_randomize', 'Vary each one')];
+}
+// What a wall, hedge, bridge or jetty consists of and where it has corners.
+function optionsRowLine() {
+	const e = el('div', { className: 'tiles' });
+	for (const x of K.objects.filter((o) => o.chain && o.group === line.group)) {
+		const k = toggle_key('', x.index === line.type, () => changeLine('type', x.index));
+		if (x.image) k.append(el('img', { src: x.image, alt: '' }));
+		k.append(x.name);
+		e.append(k);
+	}
+	const corner = toggle_key('Point is a corner', line.corner, () => changeLine('corner', line.corner ? 0 : 1), 'toggle_switch');
+	corner.disabled = !line.inner;
+	return [heading((K.objects[line.type] || { name: 'Row' }).name), e, corner, ...detachButton(), connectButton({ 1: 'another jetty', 2: 'another bridge', 3: 'another wall', 5: 'another hedge' }[line.group] || 'another row')];
+}
+const detachButton = () => line.junction > 1 ? [button('Detach from junction', () => send('b', 'detaching', ''), 'wide')] : [];
+// A closed line has no end that another one could be joined to.
+const connectButton = (with_what) => line.closed ? text('Drag the white squares to make the shape larger or smaller, the cross in the middle moves it.') : toggle_key(line.connects ? 'Now tap the other line …' : 'Connect to ' + with_what, !!line.connects, () => send('b', 'connecting', line.connects ? 0 : 1), 'wide');
+function optionsRow() {
+	const t = T[active_tool];
+	const out = [tiles('type', K.objects.filter((o) => o.group === t.group), (x) => { assign('spacing', x.spacing); showOptions(); })];
+	const o = K.objects[t.w.type];
+	if (o && !o.chain) out.push(slider('spacing', 'Spacing', 0.5, 15, 0.1, meter), slider('rows', 'Rows', 1, 5, 1, (v) => v + ' ×'));
+	return out;
+}
+function optionsScattering() {
+	const individual = K.objects.filter((o) => !o.chain);
+	return [multi_select('scattering', individual.filter((o) => !o.slope)), heading('For slopes'), multi_select('scattering', individual.filter((o) => o.slope)), toggle_switch('only_suitable', 'Only where it fits')];
+}
+let lineNew = {};
+let lineClock = 0;
+// Collects briefly, so that not every intermediate value of a slider redraws the whole river.
+function changeLine(what, value) {
+	lineNew[what] = value;
+	line[what] = value;
+	clearTimeout(lineClock);
+	lineClock = setTimeout(() => { send('b', 'line', JSON.stringify(lineNew)); lineNew = {}; }, 350);
+}
+function optionsLine() {
+	if (line.kind < 0) return [text(line.amount ? 'Tap one of the colored lines.' : 'There is no line here yet.')];
+	if (line.kind === 3) return optionsRowLine();
+	const r = (what, name, of, until, s, show) => slider(what, name, of, until, s, show, { start: line[what], take: (v) => changeLine(what, v) });
+	const s = (what, name) => { const k = toggle_key(name, line[what], () => { changeLine(what, !line[what]); k.setAttribute('aria-pressed', line[what]); }, 'toggle_switch'); return k; };
+	const out = [heading(['River', 'Road'][line.kind])];
+	out.push(slider('radius', 'Width', line.kind ? 0.1 : 1, 40, 0.5, meter, { log: true, start: line.radius * 2, take: (v) => changeLine('radius', v / 2) }));
+	if (line.kind === 0) {
+		if (line.depth_mode === 1) out.push(r('depth_from', 'Depth from', 1, 5, 0.5, meter), r('depth_to', 'Depth to', 1, 5, 0.5, meter));
+		else out.push(r('depth', 'Depth', 1, 5, 0.5, meter));
+		out.push(r('current', 'Current', 0, 4, 0.1, (v) => amount(v) + ' m/s'), s('shore_walkable', 'Shore stays walkable'), s('sandy_shore', 'Sandy shore'));
+	} else {
+		const e = el('div', { className: 'tiles' });
+		for (const b of roads(line.ground)) {
+			const k = toggle_key('', b.index === line.ground, () => { changeLine('ground', b.index); e.querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', x === k)); });
+			k.append(el('i', { style: 'background:' + b.color }), b.name);
+			e.append(k);
+		}
+		out.push(e, s('hard_edge', 'Hard edge'), slider('irregular', 'Irregular', 0, 100, 5, percent, { start: Math.round((line.irregular || 0) * 100), take: (v) => changeLine('irregular', v / 100) }),
+			button('Different edge', () => { if (line.irregular) changeLine('irregular_shape', Math.floor(Math.random() * 100000)); }, 'wide'),
+			s('road_flatten', 'Flatten ground below'));
+	}
+	out.push(...detachButton(), connectButton(['another river', 'another road'][line.kind]));
+	out.push(button('Fit to terrain', () => send('b', 'line_new', ''), 'wide'));
+	return out;
+}
+// The same settings are in the “Maps” menu and in the “Connect maps” tool.
+// The same value is also shown when getting again from Godot and, in the app, on the start screen.
+function setModels(on) {
+	withModels = on;
+	remember('models', on);
+	showModels();
+}
+const showModels = () => ['v_models', 'ho_models'].forEach((id) => $(id).setAttribute('aria-pressed', withModels));
+for (const id of ['v_models', 'ho_models']) $(id).addEventListener('click', () => setModels(!withModels));
+showModels();
+function optionsShifting() {
+	if (!objects.names.length) return [text('This scene contains nothing but the maps. Add something in Godot and get the map again.')];
+	const out = [toggle_switch('objects', 'Show objects'), toggle_switch('names', 'Show names', () => remember('names', G.names))];
+	if (!objects.models) out.push(button('Real models instead of boxes …', () => { setModels(true); $('d_fetch_now').showModal(); }, 'wide'));
+	const list = el('div', { className: 'tiles' });
+	objects.names.forEach((name, index) => list.append(toggle_key(name, index === objects.index, () => send('b', 'item', index))));
+	out.push(text('Tap an object or jump to it from the list.'), list);
+	if (!objects.name) return out;
+	const undo = button('Back to how it is in Godot', () => send('b', 'object_undo', ''), 'wide');
+	undo.disabled = !objects.moved;
+	return [...out, heading(objects.name), tiles('object_rotates', [{ index: false, name: 'Move' }, { index: true, name: 'Rotate' }]), toggle_switch('snaps', 'Snap (50 cm, 15°)'),
+		button('Place on the ground', () => send('b', 'object_ground', ''), 'wide'), undo];
+}
+function optionsBorders() {
+	return [toggle_switch('borders', 'Match automatically', () => { if (active_tool === 'connection') showOptions(); showMaps(); }),
+		text('When you paint at the edge of a map, the one next to it follows by itself.'),
+		slider('transition', 'Transition', 2, 30, 1, meter),
+		button('Match now', () => send('b', 'matching', ''), 'wide'), text('', 'hint matched')];
+}
+function optionsConnection() {
+	if (maps.length > 1) return optionsBorders();
+	return [heading('Where is the other map?'), tiles('side', ['North (−Z)', 'East (+X)', 'South (+Z)', 'West (−X)'].map((name, index) => ({ index, name }))),
+		slider('transition', 'Transition', 2, 30, 1, meter),
+		button('Choose the neighbor\'s map …', () => chooseFile('', (file) => readFile(file, 'attach_map')), 'wide'),
+		button('Start a new map there …', () => $('d_neighbor').showModal(), 'wide')];
+}
+const ROUND = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><radialGradient id="a"><stop offset=".2" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><circle cx="20" cy="20" r="18" fill="url(#a)"/></svg>');
+
+function showOptions() {
+	const t = T[active_tool];
+	$('o_heading').textContent = t.n;
+	const h = $('o_trunk').scrollTop;
+	const out = [text(drawsOutline() ? 'Drag from one corner to the opposite one and release. The line runs around the edge, the inside stays empty. Walls, hedges, roads and rivers can be moved and resized later with “Edit line”.' : typeof t.h === 'function' ? t.h() : t.h, 'help'), ...(t.o ? t.o() : [])];
+	if (WITH_OUTLINE.includes(active_tool)) {
+		out.push(heading('Draw'), tiles('outline', [{ index: false, name: 'Line' }, { index: true, name: 'Outline' }], () => { showOptions(); showBottom(); }));
+		if (G.outline) out.push(tiles('angular', [{ index: false, name: 'Round' }, { index: true, name: 'Square' }]), toggle_switch('equal_sided', 'Equal sides'));
+	}
+	if (WITH_PATCH.includes(active_tool) && !shapeOn()) {
+		const new_map = () => { showOptions(); showBottom(); };
+		out.push(heading('Tool'), tiles('patch_area', [{ index: false, name: 'Brush' }, { index: true, name: 'Area' }], new_map));
+		if (G.patch_area || WITH_CORNERS.includes(active_tool)) out.push(tiles('angular', [{ index: false, name: 'Round' }, { index: true, name: 'Square' }]));
+		if (G.patch_area) {
+			out.push(text('Drag out an area and release; the whole area is then done.'), toggle_switch('equal_sided', 'Equal sides'));
+			if (active_tool === 'higher' || active_tool === 'lower') out.push(slider('patch_height', active_tool === 'higher' ? 'Height' : 'Depth', 0.1, 40, 0.1, meter, { log: true }));
+			if (['higher', 'lower', 'smoothing', 'flattening', 'tint'].includes(active_tool)) out.push(slider('patch_edge', 'Edge', 0, 30, 0.5, meter));
+		}
+	}
+	$('o_trunk').replaceChildren(...out);
+	$('o_trunk').scrollTop = h;
+}
+// The bottom bar only holds what is needed all the time, always in one row.
+function showBottom() {
+	const t = T[active_tool];
+	const out = [];
+	if (t.w.size && !dragsPatch()) {
+		t.w.size = Math.min(t.w.size, largest_item());
+		out.push(slider('size', t.width ? 'Width' : 'Size', t.min || 0.1, largest_item(), t.step_size || 0.5, meter, { log: true, bottom: true }));
+	}
+	const without = stamps() || (active_tool === 'slope' && G.slope === 0) || (dragsPatch() && (active_tool === 'higher' || active_tool === 'lower'));
+	if (t.w.strength && !without) out.push(slider('strength', t.density ? 'Density' : 'Strength', 5, 100, 5, percent, { bottom: true }));
+	const key_event = (what, name, sonst) => { out.push(toggle_key(name, G[what], () => { const on = !G[what]; if (sonst && on) assign(sonst, false); assign(what, on); showBottom(); })); };
+	if (t.about) key_event('reverse', typeof t.about === 'function' ? t.about() : t.about, 'smoothing');
+	if (WITH_SMOOTHING.includes(active_tool) && !dragsPatch()) key_event('smoothing', active_tool === 'lake' || active_tool === 'sea' ? 'Smooth shore' : 'Smooth', 'reverse');
+	if (t.line && !drawsOutline()) { key_event('straight', 'Straight', 'angle'); key_event('angle', '45° steps', 'straight'); }
+	if (active_tool === 'line' && line.kind >= 0) {
+		const point = button('Delete point', () => send('b', 'remove_point', ''));
+		point.disabled = line.point < 0;
+		out.push(point, button('Delete line', () => send('b', 'remove_line', '')));
+		key_event('snaps', 'Snap (50 cm)');
+	}
+	$('bottom').hidden = !out.length;
+	$('bottom').replaceChildren(...out);
+}
+
+// Menus at the top right
+function buildMenus() {
+	$('m_view').replaceChildren(
+		toggle_switch('finger', 'Finger paints'), toggle_switch('pressure', 'Pen pressure controls strength'),
+		heading('Contour lines'), tiles('lines', [{ index: 0, name: 'Off' }, ...[0.5, 1, 2, 5].map((index) => ({ index, name: 'all ' + meter(index) }))]),
+		button('Show whole map', () => { send('b', 'camera', ''); closeMenus(); }, 'wide'),
+		text('One finger rotates the view, two fingers pan and zoom.'));
+	$('sizes').replaceChildren(...K.sizes.map((g) => { const k = toggle_key(g + ' × ' + g + ' m', false, () => { send('b', 'size', g); closeMenus(); }); k.dataset.size = g; return k; }));
+}
+const EYE = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path class="stroke" d="M4 4l16 16"/></svg>';
+function showMaps() {
+	const in_view = maps.filter((k) => k.in_view).length;
+	$('m_maps').replaceChildren(...maps.map((k, index) => {
+		const choice = toggle_key(k.name, k.chosen, () => send('b', 'map', index));
+		choice.title = k.name;
+		choice.disabled = !k.in_view;
+		const eye = toggle_key('', k.in_view, () => send('b', 'map_visible', index, k.in_view ? 0 : 1), 'eye');
+		eye.ariaLabel = 'Show ' + k.name;
+		eye.innerHTML = EYE;
+		eye.disabled = k.in_view && in_view < 2;
+		return el('div', { className: 'map' + (k.in_view ? '' : ' way') }, choice, eye);
+	}), text('Hidden maps stay unchanged, even when you paint at their edge.'), heading('Borders'), ...optionsBorders());
+}
+function closeMenus() {
+	document.querySelectorAll('.menu').forEach((m) => { m.hidden = true; });
+	document.querySelectorAll('[data-menu]').forEach((k) => { k.setAttribute('aria-expanded', false); k.style.backgroundColor = ''; });
+}
+document.querySelectorAll('[data-menu]').forEach((k) => k.addEventListener('click', () => {
+	const m = $(k.dataset.menu);
+	const onto = m.hidden;
+	closeMenus();
+	m.hidden = !onto;
+	k.setAttribute('aria-expanded', onto);
+	if (onto) k.style.backgroundColor = 'rgba(255, 255, 255, .14)';
+}));
+// Even someone who only opens a menu should see the full frame rate again.
+for (const kind of ['pointerdown', 'keydown']) document.addEventListener(kind, () => send('wach'), true);
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu, [data-menu]')) closeMenus(); });
+$('o_head').addEventListener('click', () => $('o_head').setAttribute('aria-expanded', !$('options').classList.toggle('to')));
+
+// Files
+let afterChoice = null;
+function chooseFile(kinds, perform) { afterChoice = perform; $('file').accept = kinds; $('file').value = ''; $('file').click(); }
+$('file').addEventListener('change', () => { if ($('file').files[0] && afterChoice) afterChoice($('file').files[0]); });
+function passFurther(base64, instruction) {
+	if (APP) send('a', 'file', base64); else fileContent = base64;
+	send('b', instruction, '');
+}
+function readFile(file, instruction) {
+	const reader = new FileReader();
+	reader.onload = () => { passFurther(String(reader.result).split(',')[1] || '', instruction); };
+	reader.readAsDataURL(file);
+}
+// The browser reads every image format it knows and passes it on as a small PNG.
+function chooseImage(instruction) {
+	chooseFile('image/*', async (file) => {
+		try {
+			const b = await createImageBitmap(file);
+			const f = Math.min(1, 512 / Math.max(b.width, b.height));
+			const c = el('canvas', { width: Math.max(1, Math.round(b.width * f)), height: Math.max(1, Math.round(b.height * f)) });
+			c.getContext('2d').drawImage(b, 0, 0, c.width, c.height);
+			passFurther(c.toDataURL('image/png').split(',')[1], instruction);
+		} catch (_) { terrainWeb.hint('This image cannot be read.'); }
+	});
+}
+['undo', 'redo'].forEach((id) => $(id).addEventListener('click', () => send('b', id, '')));
+$('export').addEventListener('click', () => { closeMenus(); send('b', 'export', ''); });
+$('sending').addEventListener('click', () => { closeMenus(); send('b', 'sending', ''); });
+$('fetch_now').addEventListener('click', () => { closeMenus(); $('d_fetch_now').showModal(); });
+$('ho_go').addEventListener('click', async () => {
+	$('d_fetch_now').close();
+	if (APP) { terrainWeb.progress('Connecting to Godot …', 0, 0); send('a', 'fetch_map', ''); return; }
+	try { await getPackage(); terrainWeb.progress('Building the map …', 0, 0); send('b', 'fetched_data', ''); } catch (e) { terrainWeb.hint(e.message); }
+});
+$('fa_old').addEventListener('click', () => { $('d_revision').close(); send('b', 'old_revision', ''); });
+$('new_map').addEventListener('click', () => { closeMenus(); $('d_new').showModal(); });
+$('open_file').addEventListener('click', () => { closeMenus(); $('d_open_file').showModal(); });
+$('oe_go').addEventListener('click', () => { $('d_open_file').close(); chooseFile('', (file) => readFile(file, 'open_file')); });
+$('na_go').addEventListener('click', () => { $('d_neighbor').close(); send('b', 'neighbor', ''); });
+document.querySelectorAll('[data-to]').forEach((k) => k.addEventListener('click', () => k.closest('dialog').close()));
+document.querySelectorAll('[data-new_map]').forEach((k) => k.addEventListener('click', () => { send('b', 'new_map', k.dataset.new_map); $('d_new').close(); }));
+window.addEventListener('keydown', (e) => {
+	if (document.querySelector('dialog[open]')) return;
+	const t = e.key.toLowerCase();
+	if ((e.ctrlKey || e.metaKey) && (t === 'z' || t === 'y')) { e.preventDefault(); send('b', t === 'y' || e.shiftKey ? 'redo' : 'undo', ''); }
+	if (active_tool === 'line' && line.kind >= 0 && (t === 'delete' || t === 'backspace')) { e.preventDefault(); send('b', line.point >= 0 ? 'remove_point' : 'remove_line', ''); }
+});
+</script>
+<script src="$GODOT_URL"></script>
+<script>
+// Start in the app: connect first, then it sends progress and errors here.
+if (APP) {
+	document.documentElement.classList.add('app');
+	const show = (text) => { $('start').hidden = false; $('start_text').textContent = text; $('start_count').textContent = ''; $('start_progress_bar').hidden = true; $('connecting').hidden = false; };
+	const BITTE = 'In Godot, click “Edit on tablet” with the TerrainWorld selected and scan the code.';
+	window.terrainApp = {
+		// If the editor is already running, continue with the current map.
+		error(text) { if (K) { $('start').hidden = true; terrainWeb.hint(text); } else show(text); },
+	};
+	$('v_again').hidden = !APP.address;
+	$('v_last').hidden = !APP.latest;
+	$('v_address').value = APP.address;
+	$('v_scan_code').addEventListener('click', () => send('a', 'scan', ''));
+	$('v_again').addEventListener('click', () => send('a', 'connect_to', APP.address));
+	$('v_last').addEventListener('click', () => send('a', 'latest', ''));
+	$('v_without').addEventListener('click', () => send('a', 'without', ''));
+	$('v_form').addEventListener('submit', (e) => { e.preventDefault(); $('v_address').blur(); send('a', 'connect_to', $('v_address').value.trim()); });
+	show(BITTE);
+}
+(function () {
+	if (APP) return;
+	const gl = document.createElement('canvas').getContext('webgl2');
+	report('Device: ' + navigator.userAgent + ' | density ' + devicePixelRatio + ' | screen ' + innerWidth + 'x' + innerHeight + (gl ? ' | textures per shader ' + gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) + ' | texture size ' + gl.getParameter(gl.MAX_TEXTURE_SIZE) : ' | no WebGL2'));
+	const error = (text) => { $('start').hidden = false; $('start_text').textContent = 'The editor does not start here: ' + text; $('start_progress_bar').hidden = true; report('Start: ' + text); };
+	const GODOT_CONFIG = $GODOT_CONFIG;
+	// On the local network the page runs without HTTPS. Godot asks for it, but without threads only needs it for sound.
+	const is_missing = Engine.getMissingFeatures({ threads: $GODOT_THREADS_ENABLED }).filter((f) => !f.startsWith('Secure Context'));
+	if (is_missing.length) { error(is_missing.join(', ')); return; }
+	GODOT_CONFIG.onPrintError = (...t) => { console.error(...t); report('Godot: ' + t.join(' ')); };
+	(key ? getPackage() : Promise.resolve()).then(() => terrainWeb.progress('The editor is loading …', 0, 0)).then(() => new Engine(GODOT_CONFIG).startGame({
+		onProgress(there, everything) { if (there > 0 && everything > 0) { $('start_progress_bar').max = everything; $('start_progress_bar').value = there; } },
+	})).catch((e) => error(e && e.message || e));
+}());
+</script>
+</body>
+</html>

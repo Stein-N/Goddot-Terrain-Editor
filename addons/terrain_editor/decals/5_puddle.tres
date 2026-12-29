@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainDecalType" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/puddle_1.res" id="1_6vqfe"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/puddle_2.res" id="2_mbt13"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_decal_type.gd" id="3_xab6q"]
+
+[resource]
+script = ExtResource("3_xab6q")
+name = "Puddle"
+images = Array[Texture2D]([ExtResource("1_6vqfe"), ExtResource("2_mbt13")])
+size = 1.8
+spacing = 1.2
+wet = true

@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/models/flower_3.res" id="1_bm8ga"]
+
+[node name="Flower3" type="StaticBody3D" unique_id=176498142]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=1375946531]
+mesh = ExtResource("1_bm8ga")

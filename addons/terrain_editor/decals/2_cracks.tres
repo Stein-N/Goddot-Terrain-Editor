@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainDecalType" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/cracks_1.res" id="1_7uswl"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/cracks_2.res" id="2_tsvrq"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/cracks_1_normal.res" id="3_5bai3"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/cracks_2_normal.res" id="4_306bm"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_decal_type.gd" id="5_p6dmj"]
+
+[resource]
+script = ExtResource("5_p6dmj")
+name = "Cracks"
+images = Array[Texture2D]([ExtResource("1_7uswl"), ExtResource("2_tsvrq")])
+normal_images = Array[Texture2D]([ExtResource("3_5bai3"), ExtResource("4_306bm")])
+size = 1.4
+spacing = 1.4

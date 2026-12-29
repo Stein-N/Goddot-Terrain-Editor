@@ -1,8 +1,0 @@
-[gd_scene format=3]
-
-[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/modelle/gras_horst_2.res" id="1_s5jvy"]
-
-[node name="GrasHorst2" type="StaticBody3D" unique_id=880497990]
-
-[node name="Modell" type="MeshInstance3D" parent="." unique_id=1999394887]
-mesh = ExtResource("1_s5jvy")

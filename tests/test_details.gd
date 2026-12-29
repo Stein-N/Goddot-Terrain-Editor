@@ -1,269 +1,269 @@
 extends "res://tests/test_terrain.gd"
-## Prueft Aufkleber auf allen Oberflaechen und die Farbtoenung.
-## Aufruf: godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd
+## Checks decals on all surfaces and the color tint.
+## Usage: godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd
 
 
-func _laufe() -> void:
-	_pruefe_toenung()
-	await _pruefe_flaechen()
-	_pruefe_kleben()
-	_pruefe_typen()
-	_pruefe_relief()
-	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
-	quit(1 if _fehler else 0)
+func _run() -> void:
+	_check_tint()
+	await _check_patches()
+	_check_stick()
+	_check_types()
+	_check_relief()
+	print("%d of %d checks passed" % [_count - _error, _count])
+	quit(1 if _error else 0)
 
 
-func _punkt(d: TerrainDaten, ort: Vector2) -> int:
-	return (roundi((ort.y + d.groesse * 0.5) * 2.0) * d.punkte() + roundi((ort.x + d.groesse * 0.5) * 2.0)) * 4
+func _point(d: TerrainData, pos: Vector2) -> int:
+	return (roundi((pos.y + d.size * 0.5) * 2.0) * d.points() + roundi((pos.x + d.size * 0.5) * 2.0)) * 4
 
 
-func _pruefe_toenung() -> void:
-	print("Toenung")
-	var d := TerrainDaten.neu(64)
-	var p := _pinsel(W.TOENUNG, 5.0)
-	p.staerke = 0.5
-	p.toenfarbe = Color(1.0, 0.5, 0.0)
-	var strich := _male(p, d, [Vector2.ZERO, Vector2.ZERO, Vector2(1, 0)])
-	var i := _punkt(d, Vector2.ZERO)
-	_pruefe(absi(d.toenung[i + 3] - 128) <= 1 and absi(d.toenung[i] - 128) <= 1 and absi(d.toenung[i + 1] - 64) <= 1, "Halbe Staerke faerbt halb, mehrfach malen haeuft sich nicht")
-	_pruefe(d.toenung[_punkt(d, Vector2(0, 4.5)) + 3] < 40 and d.toenung[_punkt(d, Vector2(0, 7)) + 3] == 0, "Weicher Rand, ausserhalb nichts")
-	d.schreibe(strich.vorher)
-	_pruefe(d.toenung[i + 3] == 0, "Rueckgaengig")
-	d.schreibe(strich.nachher)
-	p.umkehren = true
-	_male(p, d, [Vector2.ZERO])
-	_pruefe(d.toenung[i + 3] == 0, "Umschalt nimmt die Farbe zurueck")
-	# Eigenes Bild als Pinselform: links hell, rechts dunkel.
-	var bild := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
-	bild.fill(Color.BLACK)
-	bild.fill_rect(Rect2i(0, 0, 16, 32), Color.WHITE)
-	p.umkehren = false
-	p.staerke = 1.0
-	p.form_bild = bild
-	d = TerrainDaten.neu(64)
-	_male(p, d, [Vector2.ZERO])
-	_pruefe(d.toenung[_punkt(d, Vector2(-3, 0)) + 3] > 250 and d.toenung[_punkt(d, Vector2(3, 0)) + 3] == 0, "Eigenes Bild gibt die Pinselform vor")
-	d.schreibe(d.in_groesse(128))
-	_pruefe(d.ist_gueltig() and d.toenung[_punkt(d, Vector2(-3, 0)) + 3] > 250, "Kartengroesse aendern behaelt sie")
-	var t := TerrainWelt.new()
-	t.daten = d
+func _check_tint() -> void:
+	print("Tint")
+	var d := TerrainData.create_new(64)
+	var p := _brush(W.TINT, 5.0)
+	p.strength = 0.5
+	p.tint_color = Color(1.0, 0.5, 0.0)
+	var stroke := _paint(p, d, [Vector2.ZERO, Vector2.ZERO, Vector2(1, 0)])
+	var i := _point(d, Vector2.ZERO)
+	_check(absi(d.tint[i + 3] - 128) <= 1 and absi(d.tint[i] - 128) <= 1 and absi(d.tint[i + 1] - 64) <= 1, "Half strength tints halfway, painting repeatedly does not add up")
+	_check(d.tint[_point(d, Vector2(0, 4.5)) + 3] < 40 and d.tint[_point(d, Vector2(0, 7)) + 3] == 0, "Soft edge, nothing outside")
+	d.write(stroke.previous)
+	_check(d.tint[i + 3] == 0, "Undo")
+	d.write(stroke.following)
+	p.reverse = true
+	_paint(p, d, [Vector2.ZERO])
+	_check(d.tint[i + 3] == 0, "Shift takes the color back")
+	# Custom image as brush shape: bright on the left, dark on the right.
+	var image := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
+	image.fill(Color.BLACK)
+	image.fill_rect(Rect2i(0, 0, 16, 32), Color.WHITE)
+	p.reverse = false
+	p.strength = 1.0
+	p.shape_image = image
+	d = TerrainData.create_new(64)
+	_paint(p, d, [Vector2.ZERO])
+	_check(d.tint[_point(d, Vector2(-3, 0)) + 3] > 250 and d.tint[_point(d, Vector2(3, 0)) + 3] == 0, "A custom image sets the brush shape")
+	d.write(d.in_size(128))
+	_check(d.is_valid() and d.tint[_point(d, Vector2(-3, 0)) + 3] > 250, "Resizing the map keeps it")
+	var t := TerrainWorld.new()
+	t.data = d
 	root.add_child(t)
-	_pruefe(t._textur_toenung != null and t._textur_toenung.get_width() == d.punkte(), "Wird angezeigt")
+	_check(t._texture_tint != null and t._texture_tint.get_width() == d.points(), "Is displayed")
 	t.free()
 
 
-func _welt(d: TerrainDaten) -> TerrainWelt:
-	var t := TerrainWelt.new()
-	t.merke_treffbar = true
-	t.daten = d
+func _world(d: TerrainData) -> TerrainWorld:
+	var t := TerrainWorld.new()
+	t.remember_hittable = true
+	t.data = d
 	root.add_child(t)
 	return t
 
 
-func _pruefe_flaechen() -> void:
-	print("Flaeche unter der Maus")
-	var d := TerrainDaten.neu(64)
+func _check_patches() -> void:
+	print("Surface under the mouse")
+	var d := TerrainData.create_new(64)
 	_plateau(d, Vector2(-20, 0), 6.0)
-	_ziehe(_reihe(_typ("2c_stadtmauer"), 1.0), d, Vector2(0, -8), Vector2(0, 8))
-	_ziehe(_reihe(_typ("3_laubbaum"), 3.0), d, Vector2(15, 10), Vector2(15, 10.1))
-	var t := _welt(d)
-	var a := t._aufkleber
-	var b := a.taste_ab(Vector3(8, 10, 0), Vector3.DOWN)
-	_pruefe(b.boden and b.normale.is_equal_approx(Vector3.UP) and absf(b.ort.y) < 0.01, "Boden")
-	b = a.taste_ab(Vector3(-5, 1.0, 0.1), Vector3.LEFT)
-	_pruefe(b.boden and b.normale.x > 0.85 and absf(b.ort.y - 1.0) < 0.05, "Klippe, Flaeche zeigt zur Seite")
-	b = a.taste_ab(Vector3(10, 1.5, 0.2), Vector3.LEFT)
-	_pruefe(not b.boden and not b.fremd and b.normale.x > 0.95 and absf(b.ort.x - 0.4) < 0.1, "Mauer von rechts")
-	b = a.taste_ab(Vector3(-5, 1.5, 0.2), Vector3.RIGHT)
-	_pruefe(b.normale.x < -0.95 and absf(b.ort.x + 0.4) < 0.1, "Mauer von links")
-	var baum := Vector2(d.objekte[1][0], d.objekte[1][1])
-	b = a.taste_ab(Vector3(baum.x, 1.0, baum.y + 6), Vector3.FORWARD)
-	_pruefe(not b.boden and b.ort.distance_to(Vector3(baum.x, 1.0, baum.y)) < 0.5, "Baumstamm")
-	_pruefe(a.taste_ab(Vector3(0, 5, 0), Vector3.UP).is_empty(), "Himmel trifft nichts")
-	var haus := StaticBody3D.new()
-	var form := CollisionShape3D.new()
-	form.shape = BoxShape3D.new()
-	(form.shape as BoxShape3D).size = Vector3(4, 4, 4)
-	haus.add_child(form)
-	haus.position = Vector3(20, 2, -15)
-	root.add_child(haus)
+	_drag(_row(_type("2c_city_wall"), 1.0), d, Vector2(0, -8), Vector2(0, 8))
+	_drag(_row(_type("3_broadleaf_tree"), 3.0), d, Vector2(15, 10), Vector2(15, 10.1))
+	var t := _world(d)
+	var a := t._decal
+	var b := a.key_at(Vector3(8, 10, 0), Vector3.DOWN)
+	_check(b.ground and b.normal_vector.is_equal_approx(Vector3.UP) and absf(b.pos.y) < 0.01, "Ground")
+	b = a.key_at(Vector3(-5, 1.0, 0.1), Vector3.LEFT)
+	_check(b.ground and b.normal_vector.x > 0.85 and absf(b.pos.y - 1.0) < 0.05, "Cliff, surface faces sideways")
+	b = a.key_at(Vector3(10, 1.5, 0.2), Vector3.LEFT)
+	_check(not b.ground and not b.foreign and b.normal_vector.x > 0.95 and absf(b.pos.x - 0.4) < 0.1, "Wall from the right")
+	b = a.key_at(Vector3(-5, 1.5, 0.2), Vector3.RIGHT)
+	_check(b.normal_vector.x < -0.95 and absf(b.pos.x + 0.4) < 0.1, "Wall from the left")
+	var tree := Vector2(d.objects[1][0], d.objects[1][1])
+	b = a.key_at(Vector3(tree.x, 1.0, tree.y + 6), Vector3.FORWARD)
+	_check(not b.ground and b.pos.distance_to(Vector3(tree.x, 1.0, tree.y)) < 0.5, "Tree trunk")
+	_check(a.key_at(Vector3(0, 5, 0), Vector3.UP).is_empty(), "The sky hits nothing")
+	var house := StaticBody3D.new()
+	var shape := CollisionShape3D.new()
+	shape.shape = BoxShape3D.new()
+	(shape.shape as BoxShape3D).size = Vector3(4, 4, 4)
+	house.add_child(shape)
+	house.position = Vector3(20, 2, -15)
+	root.add_child(house)
 	for i in 3:
 		await physics_frame
-	b = a.taste_ab(Vector3(20, 2, 0), Vector3.FORWARD)
-	_pruefe(b.fremd and b.normale.is_equal_approx(Vector3.BACK) and absf(b.ort.z + 13.0) < 0.05, "Eigenes Modell in der Szene, z. B. ein Haus")
-	b = a.taste_ab(Vector3(10, 1.5, 0.2), Vector3.LEFT)
-	_pruefe(not b.fremd, "Die eigene Mauer gilt nicht als fremd")
-	haus.free()
+	b = a.key_at(Vector3(20, 2, 0), Vector3.FORWARD)
+	_check(b.foreign and b.normal_vector.is_equal_approx(Vector3.BACK) and absf(b.pos.z + 13.0) < 0.05, "Custom model in the scene, e.g. a house")
+	b = a.key_at(Vector3(10, 1.5, 0.2), Vector3.LEFT)
+	_check(not b.foreign, "The terrain's own wall does not count as foreign")
+	house.free()
 	t.free()
 
 
-func _aufkleber_typ(name_: String) -> TerrainAufkleberTyp:
-	return load("res://addons/terrain_editor/aufkleber/%s.tres" % name_)
+func _decal_type(name_: String) -> TerrainDecalType:
+	return load("res://addons/terrain_editor/decals/%s.tres" % name_)
 
 
-func _kleber(typ: TerrainAufkleberTyp, groesse: float) -> Pinsel:
-	var p := _pinsel(W.AUFKLEBER, groesse * 0.5)
-	p.aufkleber_typ = typ
-	p.wuerfle_aufkleber()
+func _sticker(type: TerrainDecalType, size: float) -> Brush:
+	var p := _brush(W.DECAL, size * 0.5)
+	p.decal_type = type
+	p.randomize_decal()
 	return p
 
 
-func _decals(t: TerrainWelt) -> Array:
-	return t._aufkleber.get_children().filter(func(k: Node) -> bool: return k is Decal and not k.is_queued_for_deletion())
+func _decals(t: TerrainWorld) -> Array:
+	return t._decal.get_children().filter(func(k: Node) -> bool: return k is Decal and not k.is_queued_for_deletion())
 
 
-func _pruefe_kleben() -> void:
-	print("Kleben")
-	var d := TerrainDaten.neu(64)
-	_ziehe(_reihe(_typ("2c_stadtmauer"), 1.0), d, Vector2(0, -8), Vector2(0, 8))
-	var t := _welt(d)
-	var spur := _aufkleber_typ("6_fussspuren")
-	var p := _kleber(spur, 1.0)
-	p.beginne(d, Vector2.ZERO)
+func _check_stick() -> void:
+	print("Sticking")
+	var d := TerrainData.create_new(64)
+	_drag(_row(_type("2c_city_wall"), 1.0), d, Vector2(0, -8), Vector2(0, 8))
+	var t := _world(d)
+	var trace := _decal_type("6_footprints")
+	var p := _sticker(trace, 1.0)
+	p.begin(d, Vector2.ZERO)
 	for i in 5:
-		p.klebe(t._aufkleber.taste_ab(Vector3(10 + i, 5, 10), Vector3.DOWN), Vector3.RIGHT)
-	p.klebe(t._aufkleber.taste_ab(Vector3(10.1, 5, 10), Vector3.DOWN), Vector3.RIGHT)
-	var strich := p.beende()
-	t.aktualisiere(p.bereich, p.ebenen)
+		p.stick(t._decal.key_at(Vector3(10 + i, 5, 10), Vector3.DOWN), Vector3.RIGHT)
+	p.stick(t._decal.key_at(Vector3(10.1, 5, 10), Vector3.DOWN), Vector3.RIGHT)
+	var stroke := p.finish()
+	t.refresh(p.region, p.layers_mask)
 	var k := _decals(t)
-	_pruefe(k.size() == 5, "Spur aus fuenf Aufklebern, nichts doppelt")
-	_pruefe((-k[0].basis.z).dot(Vector3.RIGHT) > 0.99 and k[0].basis.y.dot(Vector3.UP) > 0.99, "Fussspuren zeigen in Laufrichtung")
-	_pruefe(k[0].cull_mask == TerrainWelt.Aufkleber.EBENE and t._kacheln[0].layers & TerrainWelt.Aufkleber.EBENE, "Wirkt auf das Gelaende, nicht auf Figuren")
+	_check(k.size() == 5, "Trail of five decals, nothing twice")
+	_check((-k[0].basis.z).dot(Vector3.RIGHT) > 0.99 and k[0].basis.y.dot(Vector3.UP) > 0.99, "Footprints point in walking direction")
+	_check(k[0].cull_mask == TerrainWorld.Decals.PLANE and t._tiles[0].layers & TerrainWorld.Decals.PLANE, "Affects the terrain, not characters")
 	for i in 4:
-		_male(_pinsel(W.HOEHER, 6.0), d, [Vector2(12, 10), Vector2(12, 10)])
-	t.aktualisiere(d.alles(), TerrainDaten.Ebene.HOEHE)
-	_pruefe(d.hoehe_bei(Vector2(12, 10)) > 1.0 and absf(_decals(t)[2].position.y - d.hoehe_bei(Vector2(12, 10))) < 0.01, "Hebt man den Boden an, geht der Aufkleber mit")
+		_paint(_brush(W.RAISE, 6.0), d, [Vector2(12, 10), Vector2(12, 10)])
+	t.refresh(d.everything(), TerrainData.Layer.HEIGHT)
+	_check(d.height_at(Vector2(12, 10)) > 1.0 and absf(_decals(t)[2].position.y - d.height_at(Vector2(12, 10))) < 0.01, "If the ground is raised, the decal moves with it")
 
-	var moos := _aufkleber_typ("1_moos")
-	p = _kleber(moos, 1.0)
-	p.naechster_aufkleber.drehung = 0.0
-	p.beginne(d, Vector2.ZERO)
-	p.klebe(t._aufkleber.taste_ab(Vector3(10, 2, 0.3), Vector3.LEFT))
-	p.beende()
-	t.aktualisiere(p.bereich, p.ebenen)
-	var wand: Decal = _decals(t)[-1]
-	_pruefe(wand.basis.y.dot(Vector3.RIGHT) > 0.99 and (-wand.basis.z).dot(Vector3.UP) > 0.99, "An der Mauer steht das Bild aufrecht")
-	_pruefe(wand.size.y * 0.5 < 0.8, "und reicht nicht durch sie hindurch")
-	_pruefe(d.aufkleber_typen.size() == 2, "Zwei Typen")
+	var moss := _decal_type("1_moss")
+	p = _sticker(moss, 1.0)
+	p.nearest_decal.rotation = 0.0
+	p.begin(d, Vector2.ZERO)
+	p.stick(t._decal.key_at(Vector3(10, 2, 0.3), Vector3.LEFT))
+	p.finish()
+	t.refresh(p.region, p.layers_mask)
+	var face: Decal = _decals(t)[-1]
+	_check(face.basis.y.dot(Vector3.RIGHT) > 0.99 and (-face.basis.z).dot(Vector3.UP) > 0.99, "On the wall the image is upright")
+	_check(face.size.y * 0.5 < 0.8, "and does not reach through it")
+	_check(d.decal_types.size() == 2, "Two types")
 
-	p = _kleber(moos, 0.5)
-	p.streuung = 3.0
-	p.taster = t._aufkleber.taste_ab
-	p.beginne(d, Vector2.ZERO)
+	p = _sticker(moss, 0.5)
+	p.dispersion = 3.0
+	p.push_button = t._decal.key_at
+	p.begin(d, Vector2.ZERO)
 	for i in 40:
-		p.klebe(t._aufkleber.taste_ab(Vector3(-12, 5, 0), Vector3.DOWN))
-	p.beende()
-	var l := d.aufkleber[1]
-	var weit := 0.0
-	for i in range(TerrainDaten.AUFKLEBER_SCHRITT, l.size(), TerrainDaten.AUFKLEBER_SCHRITT):
-		weit = maxf(weit, Vector2(l[i] + 12.0, l[i + 2]).length())
-	_pruefe(l.size() / TerrainDaten.AUFKLEBER_SCHRITT > 20 and weit > 1.5 and weit <= 3.01, "Streuung verteilt sie im Umkreis (%.1f m)" % weit)
+		p.stick(t._decal.key_at(Vector3(-12, 5, 0), Vector3.DOWN))
+	p.finish()
+	var l := d.decal[1]
+	var broad := 0.0
+	for i in range(TerrainData.DECAL_STEP, l.size(), TerrainData.DECAL_STEP):
+		broad = maxf(broad, Vector2(l[i] + 12.0, l[i + 2]).length())
+	_check(l.size() / TerrainData.DECAL_STEP > 20 and broad > 1.5 and broad <= 3.01, "Scattering spreads them around (%.1f m)" % broad)
 
-	var vorher := d.aufkleber[0].size()
-	p.beginne(d, Vector2.ZERO)
-	p.reisse_ab(Vector3(-12, 0, 0), 4.0, moos)
-	p.beende()
-	_pruefe(d.aufkleber[1].size() == TerrainDaten.AUFKLEBER_SCHRITT and d.aufkleber[0].size() == vorher, "Umschalt entfernt nur den gewaehlten Typ im Umkreis")
-	_male(_pinsel(W.RADIERER, 12.0), d, [Vector2(8, 5)])
-	_pruefe(d.aufkleber[0].is_empty() and d.aufkleber[1].is_empty(), "Der Radierer entfernt alle")
-	d.schreibe(strich.nachher)
-	_pruefe(d.aufkleber.size() == 1 and d.aufkleber[0].size() == vorher, "Wiederholen holt die Spur zurueck")
-	d.schreibe(strich.vorher)
-	_pruefe(d.aufkleber.is_empty() and d.ist_gueltig(), "Rueckgaengig bis zum Anfang")
+	var previous := d.decal[0].size()
+	p.begin(d, Vector2.ZERO)
+	p.tear_off(Vector3(-12, 0, 0), 4.0, moss)
+	p.finish()
+	_check(d.decal[1].size() == TerrainData.DECAL_STEP and d.decal[0].size() == previous, "Shift removes only the selected type nearby")
+	_paint(_brush(W.ERASER, 12.0), d, [Vector2(8, 5)])
+	_check(d.decal[0].is_empty() and d.decal[1].is_empty(), "The eraser removes all of them")
+	d.write(stroke.following)
+	_check(d.decal.size() == 1 and d.decal[0].size() == previous, "Redo brings the trail back")
+	d.write(stroke.previous)
+	_check(d.decal.is_empty() and d.is_valid(), "Undo back to the start")
 	t.free()
 
 
-func _pruefe_typen() -> void:
-	print("Mitgelieferte und eigene Bilder")
-	for datei in DirAccess.get_files_at("res://addons/terrain_editor/aufkleber"):
-		if datei.get_extension() == "tres":
-			var typ: TerrainAufkleberTyp = load("res://addons/terrain_editor/aufkleber/" + datei)
-			_pruefe(typ.bilder.size() > 0 and typ.bilder.all(func(b: Texture2D) -> bool: return b != null and b.get_width() == 256), "%s hat %d Bilder" % [typ.name, typ.bilder.size()])
-	var bild := Image.create_empty(64, 32, false, Image.FORMAT_RGBA8)
-	bild.fill(Color.RED)
-	var eigen := TerrainAufkleberTyp.new()
-	eigen.bilder = [ImageTexture.create_from_image(bild)] as Array[Texture2D]
+func _check_types() -> void:
+	print("Included and custom images")
+	for file in DirAccess.get_files_at("res://addons/terrain_editor/decals"):
+		if file.get_extension() == "tres":
+			var type: TerrainDecalType = load("res://addons/terrain_editor/decals/" + file)
+			_check(type.images.size() > 0 and type.images.all(func(b: Texture2D) -> bool: return b != null and b.get_width() == 256), "%s has %d images" % [type.name, type.images.size()])
+	var image := Image.create_empty(64, 32, false, Image.FORMAT_RGBA8)
+	image.fill(Color.RED)
+	var is_custom := TerrainDecalType.new()
+	is_custom.images = [ImageTexture.create_from_image(image)] as Array[Texture2D]
 	var decal := Decal.new()
-	TerrainWelt.Aufkleber.richte_ein(decal, eigen, 7, Vector3.ZERO, Vector3.UP, 0.0, 2.0, true)
-	_pruefe(is_equal_approx(decal.size.x, 2.0) and is_equal_approx(decal.size.z, 1.0), "Eigenes Bild behaelt sein Seitenverhaeltnis")
-	_pruefe(decal.cull_mask == TerrainWelt.Aufkleber.ALLE_EBENEN, "Auf fremden Modellen wirkt es ueberall")
+	TerrainWorld.Decals.set_up(decal, is_custom, 7, Vector3.ZERO, Vector3.UP, 0.0, 2.0, true)
+	_check(is_equal_approx(decal.size.x, 2.0) and is_equal_approx(decal.size.z, 1.0), "A custom image keeps its aspect ratio")
+	_check(decal.cull_mask == TerrainWorld.Decals.ALL_LAYERS, "On foreign models it works everywhere")
 	decal.free()
-	var d := TerrainDaten.neu(64)
-	var p := _kleber(eigen, 1.0)
-	p.beginne(d, Vector2.ZERO)
-	p.klebe({ ort = Vector3(20, 0, 20), normale = Vector3.UP, boden = true, fremd = false })
-	p.beende()
-	d.schreibe(d.in_groesse(128))
-	var pfad := "user://test_details.res"
-	ResourceSaver.save(d, pfad, ResourceSaver.FLAG_COMPRESS)
-	var e: TerrainDaten = ResourceLoader.load(pfad, "", ResourceLoader.CACHE_MODE_IGNORE)
-	_pruefe(e.ist_gueltig() and e.aufkleber == d.aufkleber and e.aufkleber[0].size() == TerrainDaten.AUFKLEBER_SCHRITT, "Groesse aendern, speichern und laden")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(pfad))
+	var d := TerrainData.create_new(64)
+	var p := _sticker(is_custom, 1.0)
+	p.begin(d, Vector2.ZERO)
+	p.stick({ pos = Vector3(20, 0, 20), normal_vector = Vector3.UP, ground = true, foreign = false })
+	p.finish()
+	d.write(d.in_size(128))
+	var path := "user://test_details.res"
+	ResourceSaver.save(d, path, ResourceSaver.FLAG_COMPRESS)
+	var e: TerrainData = ResourceLoader.load(path, "", ResourceLoader.CACHE_MODE_IGNORE)
+	_check(e.is_valid() and e.decal == d.decal and e.decal[0].size() == TerrainData.DECAL_STEP, "Resizing, saving and loading")
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 
 
-func _pruefe_relief() -> void:
-	print("Normal Maps und Parallax")
+func _check_relief() -> void:
+	print("Normal maps and parallax")
 	const Relief := preload("res://addons/terrain_editor/terrain_relief.gd")
-	# Eine einzelne Beule: links davon neigt sich die Flaeche nach links, oben nach oben.
+	# A single bump: left of it the surface tilts to the left, above it upwards.
 	var n := 64
 	var h := PackedFloat32Array()
 	h.resize(n * n)
 	for i in n * n:
 		h[i] = exp(-Vector2(i % n - 32, i / n - 32).length_squared() / 60.0)
-	var b := Relief.aus_hoehen(h, 12.0)
-	_pruefe(b.get_pixel(24, 32).r < 0.4 and b.get_pixel(40, 32).r > 0.6, "Neigung stimmt links und rechts")
-	_pruefe(b.get_pixel(32, 24).g > 0.6 and b.get_pixel(32, 40).g < 0.4, "und oben und unten (OpenGL-Format)")
-	_pruefe(b.get_pixel(32, 32).b > 0.99 and absf(b.get_pixel(32, 32).r - 0.5) < 0.02, "Hoehe steht in Blau")
-	var karte: Relief = load("res://addons/terrain_editor/boeden/relief.res")
-	var gut := 0
+	var b := Relief.from_heights(h, 12.0)
+	_check(b.get_pixel(24, 32).r < 0.4 and b.get_pixel(40, 32).r > 0.6, "Tilt is correct left and right")
+	_check(b.get_pixel(32, 24).g > 0.6 and b.get_pixel(32, 40).g < 0.4, "and top and bottom (OpenGL format)")
+	_check(b.get_pixel(32, 32).b > 0.99 and absf(b.get_pixel(32, 32).r - 0.5) < 0.02, "Height is stored in blue")
+	var map: Relief = load("res://addons/terrain_editor/grounds/relief.res")
+	var good := 0
 	for i in 8:
-		var bild := karte.lies(i)
-		if bild and bild.get_size() == Vector2i(512, 512) and bild.has_mipmaps():
-			gut += 1
-	_pruefe(gut == 8, "Alle acht Boeden haben ein Relief")
-	var naht := 0.0
+		var image := map.read(i)
+		if image and image.get_size() == Vector2i(512, 512) and image.has_mipmaps():
+			good += 1
+	_check(good == 8, "All eight grounds have a relief")
+	var seam := 0.0
 	for i in 8:
-		var bild := karte.lies(i)
-		var rand := 0.0
-		var innen := 0.0
+		var image := map.read(i)
+		var edge := 0.0
+		var inner := 0.0
 		for y in 512:
-			rand += absf(bild.get_pixel(511, y).b - bild.get_pixel(0, y).b) / 512.0
-			innen += absf(bild.get_pixel(255, y).b - bild.get_pixel(256, y).b) / 512.0
-		naht = maxf(naht, rand - innen * 2.0)
-	_pruefe(naht < 0.02, "und kachelt ohne Naht (%.3f)" % naht)
+			edge += absf(image.get_pixel(511, y).b - image.get_pixel(0, y).b) / 512.0
+			inner += absf(image.get_pixel(255, y).b - image.get_pixel(256, y).b) / 512.0
+		seam = maxf(seam, edge - inner * 2.0)
+	_check(seam < 0.02, "and tile without a seam (%.3f)" % seam)
 
-	var t := TerrainWelt.new()
-	t.daten = TerrainDaten.neu(64)
-	var a := TerrainAussehen.new()
-	t.aussehen = a
+	var t := TerrainWorld.new()
+	t.data = TerrainData.create_new(64)
+	var a := TerrainAppearance.new()
+	t.appearance = a
 	root.add_child(t)
-	var lagen: PackedInt32Array = t._material.get_shader_parameter(&"relief_lagen")
-	_pruefe(lagen[5] == 5 and lagen[8] == -1, "Mitgelieferte Boeden nutzen es sofort")
-	var bild := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
-	bild.fill_rect(Rect2i(0, 0, 32, 64), Color.WHITE)
-	var typ := TerrainBodenTyp.new()
-	typ.textur = ImageTexture.create_from_image(bild)
-	a.setze_eigenen(9, typ)
-	_pruefe(t._material.get_shader_parameter(&"relief").get_layers() == 8, "Eine eigene Textur wird erst geladen, wenn sie gemalt ist")
-	var maler := _pinsel(W.BODEN, 3.0)
-	maler.boden = 9
-	t.wende_an(_male(maler, t.daten, [Vector2.ZERO]).nachher)
-	lagen = t._material.get_shader_parameter(&"relief_lagen")
-	var ebenen: Texture2DArray = t._material.get_shader_parameter(&"relief")
-	_pruefe(lagen[t._plaetze.find(9)] == 8 and ebenen.get_layers() == 9, "Eine eigene Textur bekommt ihre eigene Lage")
-	a.setze(9, &"relief", 0.0)
-	a.setze(3, &"relief", 2.0)
-	lagen = t._material.get_shader_parameter(&"relief_lagen")
-	var tiefen: PackedFloat32Array = t._material.get_shader_parameter(&"relief_tiefen")
-	_pruefe(lagen[9] == -1 and is_equal_approx(tiefen[3], TerrainWelt.BODEN_TIEFEN[3] * 2.0), "Staerke je Boden einstellbar, 0 ist glatt")
+	var layers_list: PackedInt32Array = t._material.get_shader_parameter(&"relief_layers")
+	_check(layers_list[5] == 5 and layers_list[8] == -1, "Included grounds use it right away")
+	var image := Image.create_empty(64, 64, false, Image.FORMAT_RGB8)
+	image.fill_rect(Rect2i(0, 0, 32, 64), Color.WHITE)
+	var type := TerrainGroundType.new()
+	type.texture_image = ImageTexture.create_from_image(image)
+	a.set_custom(9, type)
+	_check(t._material.get_shader_parameter(&"relief").get_layers() == 8, "A custom texture is only loaded once it is painted")
+	var painter := _brush(W.GROUND, 3.0)
+	painter.ground = 9
+	t.apply_state(_paint(painter, t.data, [Vector2.ZERO]).following)
+	layers_list = t._material.get_shader_parameter(&"relief_layers")
+	var layers_mask: Texture2DArray = t._material.get_shader_parameter(&"relief")
+	_check(layers_list[t._slots.find(9)] == 8 and layers_mask.get_layers() == 9, "A custom texture gets its own layer")
+	a.assign(9, &"relief", 0.0)
+	a.assign(3, &"relief", 2.0)
+	layers_list = t._material.get_shader_parameter(&"relief_layers")
+	var depths: PackedFloat32Array = t._material.get_shader_parameter(&"relief_depths")
+	_check(layers_list[9] == -1 and is_equal_approx(depths[3], TerrainWorld.GROUND_DEPTHS[3] * 2.0), "Strength adjustable per ground, 0 is smooth")
 	t.parallax = false
-	_pruefe(t._material.get_shader_parameter(&"parallax_weite") == 0.0 and t._material.get_shader_parameter(&"relief") != null, "Parallax einzeln abschaltbar")
+	_check(t._material.get_shader_parameter(&"parallax_range") == 0.0 and t._material.get_shader_parameter(&"relief") != null, "Parallax can be switched off separately")
 	t.relief = false
-	_pruefe(t._material.get_shader_parameter(&"relief_lagen")[5] == -1, "Relief ganz abschaltbar")
-	a.setze(5, &"textursatz", { textur = typ.textur, normalbild = typ.textur, hoehenbild = null })
-	_pruefe(a.lies(5, &"textur") == typ.textur and a.lies(5, &"normalbild") == typ.textur, "Textur und Normal Map lassen sich zusammen setzen")
+	_check(t._material.get_shader_parameter(&"relief_layers")[5] == -1, "Relief can be switched off entirely")
+	a.assign(5, &"textursatz", { texture_image = type.texture_image, normal_image = type.texture_image, height_image = null })
+	_check(a.read(5, &"texture_image") == type.texture_image and a.read(5, &"normal_image") == type.texture_image, "Texture and normal map can be set together")
 	t.free()
-	for name_: String in ["1_moos", "2_risse", "3_laub", "6_fussspuren"]:
-		if _aufkleber_typ(name_).normalbilder.size() != _aufkleber_typ(name_).bilder.size():
-			_pruefe(false, "Normal Maps fuer Aufkleber " + name_)
-	_pruefe(_aufkleber_typ("5_pfuetze").normalbilder.is_empty(), "Aufkleber haben Normal Maps, die Pfuetze bleibt glatt")
+	for name_: String in ["1_moss", "2_cracks", "3_leaves", "6_footprints"]:
+		if _decal_type(name_).normal_images.size() != _decal_type(name_).images.size():
+			_check(false, "Normal maps for decal " + name_)
+	_check(_decal_type("5_puddle").normal_images.is_empty(), "Decals have normal maps, the puddle stays smooth")

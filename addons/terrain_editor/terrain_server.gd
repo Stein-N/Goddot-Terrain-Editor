@@ -1,290 +1,290 @@
 @tool
 extends Node
-## Kleiner Webserver fuer den Web-Editor im eigenen Netz. Laeuft nur, solange ihn jemand gestartet hat.
+## Small web server for the web editor on the local network. Only runs while someone has started it.
 ##
-## Die Seite selbst darf jeder im Netz laden, sie enthaelt nichts Eigenes. Karten gehen nur mit dem Schluessel aus dem
-## QR-Code hin und her. Netz und Dateien laufen in einem eigenen Thread, damit weder Godot noch das Tablet warten muss.
-## Anfragen nach der Karte beantwortet der Hauptthread ueber "beantworte".
+## Anyone on the network may load the page itself, it contains nothing personal. Maps are only exchanged with the key from the
+## QR code. Network and files run in a separate thread so that neither Godot nor the tablet has to wait.
+## Requests for the map are answered by the main thread through "answer".
 
-const Paket := preload("terrain_paket.gd")
+const Package := preload("terrain_package.gd")
 const PORT := 8060
-const PORTE := 10 ## So viele Ports probiert er durch, falls einer schon belegt ist.
-const MAX_KOPF := 16 * 1024
-const MAX_INHALT := 64 * 1024 * 1024
-const MAX_VERBINDUNGEN := 64
-const GEDULD := 30000 ## Millisekunden ohne ein Lebenszeichen.
-const ARTEN := { "html": "text/html; charset=utf-8", "js": "text/javascript", "wasm": "application/wasm", "svg": "image/svg+xml", "png": "image/png" }
+const PORTS := 10 ## How many ports it tries in case one is already in use.
+const MAX_HEAD := 16 * 1024
+const MAX_CONTENT := 64 * 1024 * 1024
+const MAX_LINKS := 64
+const PATIENCE := 30000 ## Milliseconds without a sign of life.
+const KINDS := { "html": "text/html; charset=utf-8", "js": "text/javascript", "wasm": "application/wasm", "svg": "image/svg+xml", "png": "image/png" }
 
-enum Stand { LIEST, WARTET, SENDET, FERTIG }
+enum State { READS, WAITING, IS_SENDING, FINISHED }
 
-class Verbindung:
+class Link:
 	var peer: StreamPeerTCP
-	var stand := Stand.LIEST
-	var ein := PackedByteArray()
-	var kopf_ende := -1
-	var art := "" ## GET oder POST
-	var weg := ""
-	var kopf := {}
-	var laenge := 0
-	var aus: Array[PackedByteArray] = []
-	var gesendet := 0
-	var zuletzt := 0
+	var state := State.READS
+	var enabled := PackedByteArray()
+	var head_end := -1
+	var kind := "" ## GET or POST
+	var way := ""
+	var head := {}
+	var length_m := 0
+	var out: Array[PackedByteArray] = []
+	var sent := 0
+	var most_recent := 0
 
-var erster_port := PORT
+var first_port := PORT
 var port := 0
-var schluessel := ""
-## Bekommt Art, Weg und Inhalt einer Anfrage und liefert { code, inhalt, art }. Laeuft im Hauptthread.
-var beantworte: Callable
+var key := ""
+## Receives method, path and content of a request and returns { code, content, kind }. Runs in the main thread.
+var answer: Callable
 
 var _tcp := TCPServer.new()
-var _faden: Thread
-var _schloss := Mutex.new()
-var _ende := false
-var _seite := {} ## Weg -> { inhalt, gepackt, art, marke }. Nur der Thread fasst das an.
-var _offen: Array[Verbindung] = []
-var _wartend: Array[Verbindung] = [] ## Hinter _schloss.
+var _thread: Thread
+var _lock := Mutex.new()
+var _end_point := false
+var _side := {} ## Path -> { content, packed, kind, mark }. Only the thread touches this.
+var _open: Array[Link] = []
+var _waiting_items: Array[Link] = [] ## Guarded by _lock.
 
 
-## Startet mit der Webseite aus dieser ZIP-Datei. Leerer Text heisst Erfolg.
-func starte(datei: String, adresse := "*") -> String:
-	beende()
-	for i in PORTE:
-		if _tcp.listen(erster_port + i, adresse) == OK:
-			port = erster_port + i
+## Starts with the web page from this ZIP file. Empty text means success.
+func start_up(file: String, address := "*") -> String:
+	finish()
+	for i in PORTS:
+		if _tcp.listen(first_port + i, address) == OK:
+			port = first_port + i
 			break
 	if port == 0:
-		return "Es ist kein Port frei. Läuft der Web-Editor schon in einem anderen Godot?"
-	_ende = false
-	_faden = Thread.new()
-	_faden.start(_laufe.bind(datei))
+		return "No port is free. Is the web editor already running in another Godot?"
+	_end_point = false
+	_thread = Thread.new()
+	_thread.start(_run.bind(file))
 	return ""
 
 
-func beende() -> void:
-	if _faden:
-		_schloss.lock()
-		_ende = true
-		_schloss.unlock()
-		_faden.wait_to_finish()
-		_faden = null
+func finish() -> void:
+	if _thread:
+		_lock.lock()
+		_end_point = true
+		_lock.unlock()
+		_thread.wait_to_finish()
+		_thread = null
 	_tcp.stop()
-	_offen.clear()
-	_wartend.clear()
-	_seite.clear()
+	_open.clear()
+	_waiting_items.clear()
+	_side.clear()
 	port = 0
 
 
-func laeuft() -> bool:
-	return _faden != null
+func running() -> bool:
+	return _thread != null
 
 
 func _exit_tree() -> void:
-	beende()
+	finish()
 
 
-static func neuer_schluessel() -> String:
+static func new_key() -> String:
 	return Crypto.new().generate_random_bytes(9).hex_encode()
 
 
-## Adressen, unter denen andere Geraete diesen Rechner erreichen, die wahrscheinlichste zuerst.
-static func adressen() -> PackedStringArray:
-	var gut := []
-	for netz in IP.get_local_interfaces():
-		var name_ := (String(netz.friendly) + " " + String(netz.name)).to_lower()
-		var virtuell := ["vethernet", "wsl", "virtual", "vmware", "hyper-v", "docker", "vpn", "tailscale", "bridge", "utun"].any(func(w: String) -> bool: return name_.contains(w))
-		for a: String in netz.addresses:
-			var teile := a.split(".")
-			if teile.size() != 4:
+## Addresses at which other devices can reach this computer, the most likely one first.
+static func addresses() -> PackedStringArray:
+	var good := []
+	for net in IP.get_local_interfaces():
+		var name_ := (String(net.friendly) + " " + String(net.name)).to_lower()
+		var virtual := ["vethernet", "wsl", "virtual", "vmware", "hyper-v", "docker", "vpn", "tailscale", "bridge", "utun"].any(func(w: String) -> bool: return name_.contains(w))
+		for a: String in net.addresses:
+			var parts := a.split(".")
+			if parts.size() != 4:
 				continue
-			var rang := 0 if a.begins_with("192.168.") else (1 if teile[0] == "10" or (teile[0] == "172" and teile[1].to_int() in range(16, 32)) else 9)
-			if rang < 9:
-				gut.append([rang + (5 if virtuell else 0), a])
-	gut.sort()
-	return PackedStringArray(gut.map(func(e: Array) -> String: return e[1]))
+			var rank := 0 if a.begins_with("192.168.") else (1 if parts[0] == "10" or (parts[0] == "172" and parts[1].to_int() in range(16, 32)) else 9)
+			if rank < 9:
+				good.append([rank + (5 if virtual else 0), a])
+	good.sort()
+	return PackedStringArray(good.map(func(e: Array) -> String: return e[1]))
 
 
-#region Hauptthread
+#region Main thread
 
 func _process(_delta: float) -> void:
-	if _faden == null:
+	if _thread == null:
 		return
-	_schloss.lock()
-	var liste := _wartend.duplicate()
-	_wartend.clear()
-	_schloss.unlock()
-	for v: Verbindung in liste:
-		var a: Dictionary = beantworte.call(v.art, v.weg, v.ein) if beantworte.is_valid() else { code = 503, inhalt = PackedByteArray() }
-		_schloss.lock()
-		_antworte(v, a.code, a.inhalt, a.get("art", "application/octet-stream"))
-		_schloss.unlock()
+	_lock.lock()
+	var list := _waiting_items.duplicate()
+	_waiting_items.clear()
+	_lock.unlock()
+	for v: Link in list:
+		var a: Dictionary = answer.call(v.kind, v.way, v.enabled) if answer.is_valid() else { code = 503, content = PackedByteArray() }
+		_lock.lock()
+		_respond(v, a.code, a.content, a.get("kind", "application/octet-stream"))
+		_lock.unlock()
 
 #endregion
 
 #region Thread
 
-func _laufe(datei: String) -> void:
-	_lade_seite(datei)
+func _run(file: String) -> void:
+	_load_page(file)
 	while true:
-		_schloss.lock()
-		var schluss := _ende
-		while not schluss and _tcp.is_connection_available():
-			var v := Verbindung.new()
+		_lock.lock()
+		var ending := _end_point
+		while not ending and _tcp.is_connection_available():
+			var v := Link.new()
 			v.peer = _tcp.take_connection()
-			v.zuletzt = Time.get_ticks_msec()
-			if _offen.size() < MAX_VERBINDUNGEN:
+			v.most_recent = Time.get_ticks_msec()
+			if _open.size() < MAX_LINKS:
 				v.peer.set_no_delay(true)
-				_offen.append(v)
-		var bewegt := false
-		for v in _offen:
-			bewegt = _bediene(v) or bewegt
-		_offen.assign(_offen.filter(func(v: Verbindung) -> bool: return v.peer != null))
-		_schloss.unlock()
-		if schluss:
+				_open.append(v)
+		var moved := false
+		for v in _open:
+			moved = _serve(v) or moved
+		_open.assign(_open.filter(func(v: Link) -> bool: return v.peer != null))
+		_lock.unlock()
+		if ending:
 			break
-		OS.delay_msec(1 if bewegt else 10)
-	for v in _offen:
+		OS.delay_msec(1 if moved else 10)
+	for v in _open:
 		if v.peer:
 			v.peer.disconnect_from_host()
 
 
-## Die Engine ist 32 MB gross, darum geht alles gepackt hinaus.
-func _lade_seite(datei: String) -> void:
+## The engine is 32 MB, so everything is sent compressed.
+func _load_page(file: String) -> void:
 	var zip := ZIPReader.new()
-	if zip.open(datei) != OK:
+	if zip.open(file) != OK:
 		return
 	for name_ in zip.get_files():
 		if name_.ends_with("/"):
 			continue
-		var inhalt := zip.read_file(name_)
-		var e := { inhalt = inhalt, art = ARTEN.get(name_.get_extension(), "application/octet-stream"), gepackt = false }
+		var content := zip.read_file(name_)
+		var e := { content = content, kind = KINDS.get(name_.get_extension(), "application/octet-stream"), packed = false }
 		if name_.get_extension() in ["html", "js", "wasm", "svg", "pck"]:
-			e.inhalt = inhalt.compress(FileAccess.COMPRESSION_GZIP)
-			e.gepackt = true
+			e.content = content.compress(FileAccess.COMPRESSION_GZIP)
+			e.packed = true
 		var h := HashingContext.new()
 		h.start(HashingContext.HASH_MD5)
-		h.update(inhalt)
-		e.marke = "\"%s\"" % h.finish().hex_encode()
-		_seite["/" + name_] = e
-		_schloss.lock()
-		var schluss := _ende
-		_schloss.unlock()
-		if schluss:
+		h.update(content)
+		e.mark = "\"%s\"" % h.finish().hex_encode()
+		_side["/" + name_] = e
+		_lock.lock()
+		var ending := _end_point
+		_lock.unlock()
+		if ending:
 			break
 	zip.close()
 
 
-## Liefert true, solange sich etwas bewegt.
-func _bediene(v: Verbindung) -> bool:
+## Returns true as long as something is happening.
+func _serve(v: Link) -> bool:
 	v.peer.poll()
-	var jetzt := Time.get_ticks_msec()
-	if v.peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or (v.stand != Stand.WARTET and jetzt - v.zuletzt > GEDULD):
-		if v.stand != Stand.WARTET: # Sonst schreibt der Hauptthread noch hinein.
-			_schliesse(v)
+	var now := Time.get_ticks_msec()
+	if v.peer.get_status() != StreamPeerTCP.STATUS_CONNECTED or (v.state != State.WAITING and now - v.most_recent > PATIENCE):
+		if v.state != State.WAITING: # Otherwise the main thread is still writing to it.
+			_close_up(v)
 		return false
-	match v.stand:
-		Stand.LIEST:
-			var da := v.peer.get_available_bytes()
-			if da <= 0:
+	match v.state:
+		State.READS:
+			var there := v.peer.get_available_bytes()
+			if there <= 0:
 				return false
-			v.zuletzt = jetzt
-			v.ein.append_array(v.peer.get_partial_data(mini(da, 1 << 20))[1])
-			if v.kopf_ende < 0 and not _lies_kopf(v):
+			v.most_recent = now
+			v.enabled.append_array(v.peer.get_partial_data(mini(there, 1 << 20))[1])
+			if v.head_end < 0 and not _read_head(v):
 				return true
-			if v.stand == Stand.LIEST and v.ein.size() - v.kopf_ende >= v.laenge:
-				v.ein = v.ein.slice(v.kopf_ende, v.kopf_ende + v.laenge)
-				_entscheide(v)
+			if v.state == State.READS and v.enabled.size() - v.head_end >= v.length_m:
+				v.enabled = v.enabled.slice(v.head_end, v.head_end + v.length_m)
+				_decide(v)
 			return true
-		Stand.SENDET:
-			while v.aus:
-				var stueck := v.aus[0].slice(v.gesendet, v.gesendet + (1 << 18))
-				var ergebnis := v.peer.put_partial_data(stueck)
-				if ergebnis[0] != OK:
-					_schliesse(v)
+		State.IS_SENDING:
+			while v.out:
+				var piece := v.out[0].slice(v.sent, v.sent + (1 << 18))
+				var result := v.peer.put_partial_data(piece)
+				if result[0] != OK:
+					_close_up(v)
 					return false
-				if ergebnis[1] == 0:
+				if result[1] == 0:
 					return true
-				v.zuletzt = jetzt
-				v.gesendet += ergebnis[1]
-				if v.gesendet >= v.aus[0].size():
-					v.aus.pop_front()
-					v.gesendet = 0
-			v.stand = Stand.FERTIG
+				v.most_recent = now
+				v.sent += result[1]
+				if v.sent >= v.out[0].size():
+					v.out.pop_front()
+					v.sent = 0
+			v.state = State.FINISHED
 			return true
-		Stand.FERTIG:
-			# Der Browser legt auf, sobald alles da ist. Wer zuerst auflegt, koennte ihm den Rest abschneiden.
-			if jetzt - v.zuletzt > 2000:
-				_schliesse(v)
+		State.FINISHED:
+			# The browser hangs up as soon as everything has arrived. Hanging up first could cut off the rest for it.
+			if now - v.most_recent > 2000:
+				_close_up(v)
 	return false
 
 
-func _schliesse(v: Verbindung) -> void:
+func _close_up(v: Link) -> void:
 	v.peer.disconnect_from_host()
 	v.peer = null
 
 
-## Liefert false, solange der Kopf nicht vollstaendig ist oder die Anfrage schon beantwortet wurde.
-func _lies_kopf(v: Verbindung) -> bool:
-	var text := v.ein.slice(0, MAX_KOPF).get_string_from_ascii()
-	var ende := text.find("\r\n\r\n")
-	if ende < 0:
-		if v.ein.size() >= MAX_KOPF:
-			_antworte(v, 431)
+## Returns false as long as the header is incomplete or the request has already been answered.
+func _read_head(v: Link) -> bool:
+	var text := v.enabled.slice(0, MAX_HEAD).get_string_from_ascii()
+	var end_point := text.find("\r\n\r\n")
+	if end_point < 0:
+		if v.enabled.size() >= MAX_HEAD:
+			_respond(v, 431)
 		return false
-	v.kopf_ende = ende + 4
-	var zeilen := text.left(ende).split("\r\n")
-	var erste := zeilen[0].split(" ")
-	if erste.size() != 3:
-		_antworte(v, 400)
+	v.head_end = end_point + 4
+	var text_lines := text.left(end_point).split("\r\n")
+	var first_item := text_lines[0].split(" ")
+	if first_item.size() != 3:
+		_respond(v, 400)
 		return false
-	v.art = erste[0]
-	v.weg = erste[1].get_slice("?", 0).uri_decode()
-	for i in range(1, zeilen.size()):
-		v.kopf[zeilen[i].get_slice(":", 0).strip_edges().to_lower()] = zeilen[i].substr(zeilen[i].find(":") + 1).strip_edges()
-	v.laenge = maxi(String(v.kopf.get("content-length", "0")).to_int(), 0)
-	if v.laenge > MAX_INHALT:
-		_antworte(v, 413)
+	v.kind = first_item[0]
+	v.way = first_item[1].get_slice("?", 0).uri_decode()
+	for i in range(1, text_lines.size()):
+		v.head[text_lines[i].get_slice(":", 0).strip_edges().to_lower()] = text_lines[i].substr(text_lines[i].find(":") + 1).strip_edges()
+	v.length_m = maxi(String(v.head.get("content-length", "0")).to_int(), 0)
+	if v.length_m > MAX_CONTENT:
+		_respond(v, 413)
 		return false
-	if v.laenge > 1 << 16 and not _darf(v): # Fremde sollen hier nichts Grosses abladen.
-		_antworte(v, 403)
+	if v.length_m > 1 << 16 and not _may(v): # Strangers should not dump anything large here.
+		_respond(v, 403)
 		return false
 	return true
 
 
-func _darf(v: Verbindung) -> bool:
-	return schluessel != "" and v.kopf.get("x-schluessel", "") == schluessel
+func _may(v: Link) -> bool:
+	return key != "" and v.head.get("x-key", "") == key
 
 
-func _entscheide(v: Verbindung) -> void:
-	if v.weg.begins_with("/godot/"):
-		if not _darf(v):
-			_antworte(v, 403)
+func _decide(v: Link) -> void:
+	if v.way.begins_with("/godot/"):
+		if not _may(v):
+			_respond(v, 403)
 			return
-		v.stand = Stand.WARTET
-		_wartend.append(v)
-	elif v.art == "POST" and v.weg == "/meldung": # Fehlermeldungen aus dem Browser, dort gibt es auf dem Tablet keine Konsole.
-		var text := v.ein.slice(0, 1500).get_string_from_utf8()
-		if _darf(v) and (text.begins_with("Fehler") or text.contains("ERROR") or text.begins_with("Start:")):
+		v.state = State.WAITING
+		_waiting_items.append(v)
+	elif v.kind == "POST" and v.way == "/message": # Error messages from the browser, there is no console for them on the tablet.
+		var text := v.enabled.slice(0, 1500).get_string_from_utf8()
+		if _may(v) and (text.begins_with("Error") or text.contains("ERROR") or text.begins_with("Start:")):
 			print("Web-Editor: " + text.c_escape())
-		_antworte(v, 204)
-	elif v.art != "GET":
-		_antworte(v, 405)
+		_respond(v, 204)
+	elif v.kind != "GET":
+		_respond(v, 405)
 	else:
-		var e: Dictionary = _seite.get("/index.html" if v.weg == "/" else v.weg, {})
+		var e: Dictionary = _side.get("/index.html" if v.way == "/" else v.way, {})
 		if e.is_empty():
-			_antworte(v, 404)
-		elif v.kopf.get("if-none-match", "") == e.marke:
-			_antworte(v, 304, PackedByteArray(), e.art, "ETag: %s\r\n" % e.marke)
+			_respond(v, 404)
+		elif v.head.get("if-none-match", "") == e.mark:
+			_respond(v, 304, PackedByteArray(), e.kind, "ETag: %s\r\n" % e.mark)
 		else:
-			_antworte(v, 200, e.inhalt, e.art, "ETag: %s\r\nCache-Control: no-cache\r\n%s" % [e.marke, "Content-Encoding: gzip\r\n" if e.gepackt else ""])
+			_respond(v, 200, e.content, e.kind, "ETag: %s\r\nCache-Control: no-cache\r\n%s" % [e.mark, "Content-Encoding: gzip\r\n" if e.packed else ""])
 
 
-func _antworte(v: Verbindung, code: int, inhalt := PackedByteArray(), art := "text/plain", mehr := "Cache-Control: no-store\r\n") -> void:
-	var text: String = { 200: "OK", 204: "No Content", 304: "Not Modified", 403: "Forbidden", 404: "Not Found" }.get(code, "Fehler")
-	v.aus = [("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n%s\r\n" % [code, text, art, inhalt.size(), mehr]).to_ascii_buffer()]
-	if inhalt:
-		v.aus.append(inhalt)
-	v.gesendet = 0
-	v.zuletzt = Time.get_ticks_msec()
-	v.stand = Stand.SENDET
+func _respond(v: Link, code: int, content := PackedByteArray(), kind := "text/plain", more := "Cache-Control: no-store\r\n") -> void:
+	var text: String = { 200: "OK", 204: "No Content", 304: "Not Modified", 403: "Forbidden", 404: "Not Found" }.get(code, "Error")
+	v.out = [("HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %d\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n%s\r\n" % [code, text, kind, content.size(), more]).to_ascii_buffer()]
+	if content:
+		v.out.append(content)
+	v.sent = 0
+	v.most_recent = Time.get_ticks_msec()
+	v.state = State.IS_SENDING
 
 #endregion

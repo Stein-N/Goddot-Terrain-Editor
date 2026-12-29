@@ -1,437 +1,440 @@
 @tool
 extends Node3D
-## Zeichnet den dichten Bewuchs. Baut nur Bloecke in Sichtweite und verteilt die Arbeit auf mehrere Bilder.
+## Draws the dense growth. Only builds blocks within view distance and spreads the work over several frames.
 
-const Vorlage := preload("terrain_vorlage.gd")
+const Template := preload("terrain_template.gd")
 const SHADER := preload("shader/foliage.gdshader")
-const KANTE := 16 ## Hoechste Kantenlaenge eines Blocks in Metern.
-const ZEIT_JE_BILD := 4000 ## Mikrosekunden, die der Aufbau je Bild kosten darf.
+const RIM := 16 ## Maximum side length of a block in meters.
+const TIME_PER_IMAGE := 4000 ## Microseconds that building may take per frame.
 
-var terrain: TerrainWelt
+var terrain: TerrainWorld
 
-var _bloecke := {} ## Nummer -> Node3D mit den Meshes.
-var _offen := {} ## Nummern, die noch gebaut werden muessen.
-var _varianten := {} ## Typ -> Array aus { mesh, lage, hoehe }.
-var _materialien: Array[ShaderMaterial] = []
-var _belegt := {} ## Nummern mit gemaltem Bewuchs.
-var _muster: Node3D ## Nur kurz beim Start da, siehe zeige_muster().
-var _auftrag: Auftrag ## Der Block, der gerade ueber mehrere Bilder hinweg entsteht.
+var _blocks := {} ## Number -> Node3D with the meshes.
+var _open := {} ## Numbers that still have to be built.
+var _variants := {} ## Type -> Array of { mesh, pose, height }.
+var _materials: Array[ShaderMaterial] = []
+var _occupied := {} ## Numbers with painted growth.
+var _pattern: Node3D ## Only there briefly at the start, see show_pattern().
+var _job: Job ## The block currently being created over several frames.
 
-## Ein halb fertiger Block. Bei dichtem Bewuchs dauert einer laenger, als ein Bild Zeit hat.
-class Auftrag:
-	var nr := 0
+## A half-finished block. With dense growth, one takes longer than a single frame allows.
+class Job:
+	var index := 0
 	var block := Node3D.new()
-	var sorte := 0 ## Stelle in foliage_typen.
-	var zeile := 0 ## Rasterzeile im Block, bis zu der diese Sorte fertig ist.
-	var puffer: Array[PackedFloat32Array] = [] ## Je Pflanzenart die Lagen fuer das MultiMesh.
-	var belegt := PackedInt32Array() ## So viele Werte davon sind schon geschrieben.
+	var variety := 0 ## Position in foliage_types.
+	var text_row := 0 ## Grid row in the block up to which this kind is finished.
+	var buffer: Array[PackedFloat32Array] = [] ## For each kind of plant the transforms for the MultiMesh.
+	var occupied := PackedInt32Array() ## This many of its values are already written.
 
 
-## Nie groesser als ein Raster des Terrains, damit er mit ihm ausgeblendet werden kann.
-func _kante() -> int:
-	return mini(KANTE, terrain.raster_groesse)
+## Never larger than a grid tile of the terrain, so that it can be hidden together with it.
+func _rim() -> int:
+	return mini(RIM, terrain.grid_size)
 
 
-func _je_seite() -> int:
-	return terrain.daten.groesse / _kante()
+func _per_side() -> int:
+	return terrain.data.size / _rim()
 
 
-## Verwirft alles und plant den Neuaufbau, z. B. nach Aenderungen an einem Typ.
-func baue_neu() -> void:
-	_verwirf_auftrag()
-	for nr: int in _bloecke:
-		_entferne(nr)
-	_bloecke.clear()
-	_varianten.clear()
-	_materialien.clear()
-	_offen.clear()
-	_belegt.clear()
-	if terrain.daten.foliage:
-		for nr in _je_seite() * _je_seite():
-			_plane(nr)
+## Discards everything and schedules a rebuild, e.g. after changes to a type.
+func rebuild() -> void:
+	_discard_job()
+	for index: int in _blocks:
+		_remove(index)
+	_blocks.clear()
+	_variants.clear()
+	_materials.clear()
+	_open.clear()
+	_occupied.clear()
+	if terrain.data.foliage:
+		for index in _per_side() * _per_side():
+			_schedule(index)
 
 
-## Plant alle Bloecke, die dieser Bereich beruehrt. "sofort" baut sie gleich, fuer die Vorschau beim Malen.
-func aktualisiere(bereich: Rect2i, sofort := false) -> void:
-	if terrain.daten.foliage.is_empty():
-		if _bloecke:
-			baue_neu()
+## Schedules all blocks touched by this area. "immediately" builds them right away, for the preview while painting.
+func refresh(region: Rect2i, immediately := false) -> void:
+	if terrain.data.foliage.is_empty():
+		if _blocks:
+			rebuild()
 		return
-	var je := roundi(_kante() / TerrainDaten.ZELLE)
-	var letzte := _je_seite() - 1
-	var von := ((bereich.position - Vector2i.ONE) / je).clampi(0, letzte)
-	var bis := (bereich.end / je).clampi(0, letzte)
-	for z in range(von.y, bis.y + 1):
-		for x in range(von.x, bis.x + 1):
-			var nr := z * (letzte + 1) + x
-			_plane(nr)
-			if sofort and _offen.has(nr):
-				_baue(nr)
+	var per := roundi(_rim() / TerrainData.CELL)
+	var latest := _per_side() - 1
+	var of := ((region.position - Vector2i.ONE) / per).clampi(0, latest)
+	var until := (region.end / per).clampi(0, latest)
+	for z in range(of.y, until.y + 1):
+		for x in range(of.x, until.x + 1):
+			var index := z * (latest + 1) + x
+			_schedule(index)
+			if immediately and _open.has(index):
+				_build(index)
 
 
-## Fuer Grasmodelle, die TerrainWelt selbst verteilt: Von diesem Node braucht sie nur Meshes und Materialien.
-func vergiss_modelle() -> void:
-	_varianten.clear()
-	_materialien.clear()
+## For grass models that TerrainWorld distributes itself: It only needs meshes and materials from this node.
+func forget_models() -> void:
+	_variants.clear()
+	_materials.clear()
 
 
-func stelle_sichtweite_ein(meter: float) -> void:
-	for m in _materialien:
-		m.set_shader_parameter(&"sichtweite", meter)
+func apply_view_distance(meter: float) -> void:
+	for m in _materials:
+		m.set_shader_parameter(&"view_distance", meter)
 
 
-## Baut alles auf einmal, unabhaengig von der Entfernung.
-func baue_alles() -> void:
-	if _auftrag:
-		_baue_weiter(_auftrag)
-	for nr: int in _offen.keys():
-		_baue(nr)
+## Builds everything at once, regardless of distance.
+func build_everything() -> void:
+	if _job:
+		_continue_building(_job)
+	for index: int in _open.keys():
+		_build(index)
 
 
-func anzahl() -> int:
-	var summe := 0
-	for block: Node3D in _bloecke.values():
+func count() -> int:
+	var sum_total := 0
+	for block: Node3D in _blocks.values():
 		for m: MultiMeshInstance3D in block.get_children():
-			summe += m.multimesh.instance_count
-	return summe
+			sum_total += m.multimesh.instance_count
+	return sum_total
 
 
 func _exit_tree() -> void:
-	_verwirf_auftrag()
+	_discard_job()
 
 
-func _verwirf_auftrag() -> void:
-	if _auftrag:
-		_offen[_auftrag.nr] = true
-		_auftrag.block.free()
-		_auftrag = null
+func _discard_job() -> void:
+	if _job:
+		_open[_job.index] = true
+		_job.block.free()
+		_job = null
 
 
-func _plane(nr: int) -> void:
-	if _auftrag and _auftrag.nr == nr:
-		_verwirf_auftrag()
-	if _ist_bewachsen(nr):
-		_belegt[nr] = true
-		_offen[nr] = true
+func _schedule(index: int) -> void:
+	if _job and _job.index == index:
+		_discard_job()
+	if _is_overgrown(index):
+		_occupied[index] = true
+		_open[index] = true
 	else:
-		_belegt.erase(nr)
-		_offen.erase(nr)
-		_entferne(nr)
-		_bloecke.erase(nr)
+		_occupied.erase(index)
+		_open.erase(index)
+		_remove(index)
+		_blocks.erase(index)
 
 
-func _ist_bewachsen(nr: int) -> bool:
-	var n := terrain.daten.punkte()
-	var je := roundi(_kante() / TerrainDaten.ZELLE)
-	var start := Vector2i(nr % _je_seite(), nr / _je_seite()) * je
-	for feld in terrain.daten.foliage:
-		for z in range(start.y, start.y + je):
-			var zeile := feld.slice(z * n + start.x, z * n + start.x + je)
-			if zeile.count(0) < je:
+func _is_overgrown(index: int) -> bool:
+	var n := terrain.data.points()
+	var per := roundi(_rim() / TerrainData.CELL)
+	var start := Vector2i(index % _per_side(), index / _per_side()) * per
+	for field in terrain.data.foliage:
+		for z in range(start.y, start.y + per):
+			var text_row := field.slice(z * n + start.x, z * n + start.x + per)
+			if text_row.count(0) < per:
 				return true
 	return false
 
 
-func _mitte(nr: int) -> Vector3:
-	var halb := terrain.daten.groesse * 0.5
-	return Vector3((nr % _je_seite() + 0.5) * _kante() - halb, 0, (nr / _je_seite() + 0.5) * _kante() - halb)
+func _center(index: int) -> Vector3:
+	var half := terrain.data.size * 0.5
+	return Vector3((index % _per_side() + 0.5) * _rim() - half, 0, (index / _per_side() + 0.5) * _rim() - half)
 
 
 func _process(_delta: float) -> void:
 	if terrain == null:
 		return
-	if is_instance_valid(terrain.spieler) and terrain.spieler.is_inside_tree():
-		for m in _materialien:
-			m.set_shader_parameter(&"spieler", terrain.spieler.global_position)
-	if _belegt.is_empty():
+	if is_instance_valid(terrain.player) and terrain.player.is_inside_tree():
+		for m in _materials:
+			m.set_shader_parameter(&"player", terrain.player.global_position)
+	if _occupied.is_empty():
 		return
-	var kamera := terrain.spielkamera() if not Engine.is_editor_hint() else null
-	if kamera == null:
-		if _offen and Engine.is_editor_hint():
-			_arbeite(_offen.keys())
+	var camera := terrain.game_camera() if not Engine.is_editor_hint() else null
+	if camera == null:
+		if _open and Engine.is_editor_hint():
+			_work_on(_open.keys())
 		return
-	var hier := to_local(kamera.global_position)
-	var weit := 0.0
-	for t in terrain.daten.foliage_typen:
+	var here := to_local(camera.global_position)
+	var broad := 0.0
+	for t in terrain.data.foliage_types:
 		if t:
-			weit = maxf(weit, t.sichtweite)
-	weit += _kante()
-	for nr: int in _bloecke.keys():
-		if _abstand(nr, hier) > weit + _kante() * 2:
-			_entferne(nr)
-			_bloecke.erase(nr)
-			_offen[nr] = true
-	if _offen.is_empty() and _auftrag == null:
+			broad = maxf(broad, t.view_distance)
+	broad += _rim()
+	for index: int in _blocks.keys():
+		if _spacing(index, here) > broad + _rim() * 2:
+			_remove(index)
+			_blocks.erase(index)
+			_open[index] = true
+	if _open.is_empty() and _job == null:
 		return
-	var nah := _offen.keys().filter(func(nr: int) -> bool: return _abstand(nr, hier) < weit)
-	nah.sort_custom(func(a: int, b: int) -> bool: return _abstand(a, hier) < _abstand(b, hier))
-	_arbeite(nah)
+	var near := _open.keys().filter(func(index: int) -> bool: return _spacing(index, here) < broad)
+	near.sort_custom(func(a: int, b: int) -> bool: return _spacing(a, here) < _spacing(b, here))
+	_work_on(near)
 
 
-func _abstand(nr: int, hier: Vector3) -> float:
-	var m := _mitte(nr)
-	return Vector2(m.x - hier.x, m.z - hier.z).length()
+func _spacing(index: int, here: Vector3) -> float:
+	var m := _center(index)
+	return Vector2(m.x - here.x, m.z - here.z).length()
 
 
-## Baut ein Bild lang an diesen Bloecken weiter, einen nach dem anderen.
-func _arbeite(nummern: Array) -> void:
-	var ende := Time.get_ticks_usec() + ZEIT_JE_BILD
+## Continues building these blocks for one frame, one after the other.
+func _work_on(number_ids: Array) -> void:
+	var end_point := Time.get_ticks_usec() + TIME_PER_IMAGE
 	var k := 0
-	while Time.get_ticks_usec() < ende:
-		if _auftrag == null:
-			if k >= nummern.size():
+	while Time.get_ticks_usec() < end_point:
+		if _job == null:
+			if k >= number_ids.size():
 				return
-			_beginne(nummern[k])
+			_begin(number_ids[k])
 			k += 1
-		_baue_weiter(_auftrag, ende)
+		_continue_building(_job, end_point)
 
 
-func _entferne(nr: int) -> void:
-	if _bloecke.has(nr):
-		var block: Node3D = _bloecke[nr]
+func _remove(index: int) -> void:
+	if _blocks.has(index):
+		var block: Node3D = _blocks[index]
 		remove_child(block)
 		block.queue_free()
 
 
-func _baue(nr: int) -> void:
-	_verwirf_auftrag()
-	_beginne(nr)
-	_baue_weiter(_auftrag)
+func _build(index: int) -> void:
+	_discard_job()
+	_begin(index)
+	_continue_building(_job)
 
 
-func _beginne(nr: int) -> void:
-	_offen.erase(nr)
-	_auftrag = Auftrag.new()
-	_auftrag.nr = nr
+func _begin(index: int) -> void:
+	_open.erase(index)
+	_job = Job.new()
+	_job.index = index
 
 
-## Arbeitet, bis der Block steht oder "ende" erreicht ist, eine Zeit wie von Time.get_ticks_usec().
-func _baue_weiter(a: Auftrag, ende := INF) -> void:
-	var je := roundi(_kante() / TerrainDaten.ZELLE)
-	var typen := terrain.daten.foliage_typen
-	while a.sorte < typen.size():
-		var typ := typen[a.sorte]
-		var varianten := _hole_varianten(typ) if typ and not typ.ist_leer() else []
-		if varianten:
-			if a.zeile == 0:
-				a.puffer.clear()
-				for v in int(varianten[-1].art) + 1:
-					a.puffer.append(PackedFloat32Array())
-				a.belegt.resize(a.puffer.size())
-				a.belegt.fill(0)
-			while a.zeile < je:
-				_baue_zeile(a, typ)
-				a.zeile += 1
-				if Time.get_ticks_usec() > ende:
+## Works until the block is done or "end_point" is reached, a time as returned by Time.get_ticks_usec().
+func _continue_building(a: Job, end_point := INF) -> void:
+	var per := roundi(_rim() / TerrainData.CELL)
+	var types := terrain.data.foliage_types
+	while a.variety < types.size():
+		var type := types[a.variety]
+		var variants := _get_variants(type) if type and not type.is_empty() else []
+		if variants:
+			if a.text_row == 0:
+				a.buffer.clear()
+				for v in int(variants[-1].kind) + 1:
+					a.buffer.append(PackedFloat32Array())
+				a.occupied.resize(a.buffer.size())
+				a.occupied.fill(0)
+			while a.text_row < per:
+				_build_text_line(a, type)
+				a.text_row += 1
+				if Time.get_ticks_usec() > end_point:
 					return
-			_zeige_sorte(a, typ, varianten)
-		a.sorte += 1
-		a.zeile = 0
-	_auftrag = null
-	_entferne(a.nr)
-	_bloecke[a.nr] = a.block
+			_show_variety(a, type, variants)
+		a.variety += 1
+		a.text_row = 0
+	_job = null
+	_remove(a.index)
+	_blocks[a.index] = a.block
 	add_child(a.block)
-	if terrain._sicht:
-		terrain._sicht.ergaenze(a.block, _mitte(a.nr))
+	if terrain._visibility:
+		terrain._visibility.supplement(a.block, _center(a.index))
 
 
-## Setzt alle Pflanzen einer Sorte in einer Rasterzeile.
-func _baue_zeile(a: Auftrag, typ: TerrainFoliageTyp) -> void:
-	const ZELLE := TerrainDaten.ZELLE
-	var d := terrain.daten
-	var feld := d.foliage[a.sorte]
-	var n := d.punkte()
-	var h := d.hoehen
-	var w := d.wasser
-	var boden_a := d.boden_a
-	var boden_b := d.boden_b
-	var weitere: Array[PackedByteArray] = []
-	for anteile: PackedByteArray in [d.boden_c, d.boden_d, d.boden_e, d.boden_f]:
-		if anteile:
-			weitere.append(anteile)
-	var je := roundi(_kante() / ZELLE)
-	var links := a.nr % _je_seite() * je
-	var z := a.nr / _je_seite() * je + a.zeile
-	var halb := d.groesse * 0.5
-	var je_zelle := typ.dichte * ZELLE * ZELLE / 255.0
-	var unter_wasser := typ.wo == TerrainFoliageTyp.Wo.UNTER_WASSER
-	var klein := typ.skala_min
-	var gross := typ.skala_max
-	var arten := a.puffer.size()
-	var zufall := RandomNumberGenerator.new()
-	for x in range(links, links + je):
+## Places all plants of one kind in one grid row.
+func _build_text_line(a: Job, type: TerrainFoliageType) -> void:
+	const CELL := TerrainData.CELL
+	var d := terrain.data
+	var field := d.foliage[a.variety]
+	var n := d.points()
+	var h := d.heights
+	var w := d.water
+	var ground_a := d.ground_a
+	var ground_b := d.ground_b
+	var further_items: Array[PackedByteArray] = []
+	for shares: PackedByteArray in [d.ground_c, d.ground_d, d.ground_e, d.ground_f]:
+		if shares:
+			further_items.append(shares)
+	var per := roundi(_rim() / CELL)
+	var left := a.index % _per_side() * per
+	var z := a.index / _per_side() * per + a.text_row
+	var half := d.size * 0.5
+	var per_cell := type.density * CELL * CELL / 255.0
+	var under_water := type.where == TerrainFoliageType.Wo.UNDER_WATER
+	var small := type.scale_min
+	var big := type.scale_max
+	var kinds := a.buffer.size()
+	var randomness := RandomNumberGenerator.new()
+	for x in range(left, left + per):
 		var i := z * n + x
-		if feld[i] == 0:
+		if field[i] == 0:
 			continue
-		var hier := h[i]
-		if (not w.is_empty() and w[i] > hier) != unter_wasser:
+		var here := h[i]
+		if (not w.is_empty() and w[i] > here) != under_water:
 			continue
-		var rechts := h[i + 1] - hier
-		var unten := h[i + n] - hier
-		if absf(rechts) > 0.45 or absf(unten) > 0.45:
-			continue # An Klippen waechst nichts.
+		var right := h[i + 1] - here
+		var bottom := h[i + n] - here
+		if absf(right) > 0.45 or absf(bottom) > 0.45:
+			continue # Nothing grows on cliffs.
 		var m := i * 4
-		if not unter_wasser:
-			if not typ.auf_sand and boden_a[m + 1] > 110:
+		if not under_water:
+			if not type.on_sand and ground_a[m + 1] > 110:
 				continue
-			if not typ.auf_wegen:
-				var weg := boden_a[m] + boden_a[m + 2] + boden_b[m] + boden_b[m + 1] + boden_b[m + 2] # Erde, Fels, Pflaster, Asphalt, Kies.
-				for anteile in weitere:
-					weg += anteile[m] + anteile[m + 1] + anteile[m + 2] + anteile[m + 3]
-				if weg > 100:
+			if not type.on_paths:
+				var way := ground_a[m] + ground_a[m + 2] + ground_b[m] + ground_b[m + 1] + ground_b[m + 2] # Dirt, rock, paving, asphalt, gravel.
+				for shares in further_items:
+					way += shares[m] + shares[m + 1] + shares[m + 2] + shares[m + 3]
+				if way > 100:
 					continue
-		# Fester Zufall je Punkt, damit beim Malen nichts springt.
-		zufall.seed = hash(i * 31 + a.sorte)
-		for pflanze in int(feld[i] * je_zelle + zufall.randf()):
-			var fx := zufall.randf()
-			var fz := zufall.randf()
-			var winkel := zufall.randf() * TAU
-			var skala := zufall.randf_range(klein, gross)
-			var co := cos(winkel) * skala
-			var si := sin(winkel) * skala
-			var art := zufall.randi() % arten
-			var b := a.puffer[art]
-			var k := a.belegt[art]
+		var beside_road := d.road_edge and d.road_edge[i] and not type.on_paths
+		# Fixed randomness per point so that nothing jumps while painting.
+		randomness.seed = hash(i * 31 + a.variety)
+		for plant in int(field[i] * per_cell + randomness.randf()):
+			var fx := randomness.randf()
+			var fz := randomness.randf()
+			if beside_road and d.inside_hard_road(Vector2((x + fx) * CELL - half, (z + fz) * CELL - half)) > -0.05:
+				continue
+			var angle := randomness.randf() * TAU
+			var scaling := randomness.randf_range(small, big)
+			var co := cos(angle) * scaling
+			var si := sin(angle) * scaling
+			var kind := randomness.randi() % kinds
+			var b := a.buffer[kind]
+			var k := a.occupied[kind]
 			if k == b.size():
-				b.resize(maxi(k * 2, 1536)) # Was zu viel ist, faellt am Ende weg. Neues ist ueberall 0.
+				b.resize(maxi(k * 2, 1536)) # Any excess is dropped at the end. New values are 0 everywhere.
 			b[k] = co
 			b[k + 2] = si
-			b[k + 3] = (x + fx) * ZELLE - halb
-			b[k + 5] = skala
-			b[k + 7] = hier + rechts * fx + unten * fz - 0.02
+			b[k + 3] = (x + fx) * CELL - half
+			b[k + 5] = scaling
+			b[k + 7] = here + right * fx + bottom * fz - 0.02
 			b[k + 8] = -si
 			b[k + 10] = co
-			b[k + 11] = (z + fz) * ZELLE - halb
-			a.belegt[art] = k + 12
+			b[k + 11] = (z + fz) * CELL - half
+			a.occupied[kind] = k + 12
 
 
-func _zeige_sorte(a: Auftrag, typ: TerrainFoliageTyp, varianten: Array) -> void:
-	for art in a.puffer.size():
-		a.puffer[art].resize(a.belegt[art])
-	for v: Dictionary in varianten:
-		var daten_ := a.puffer[v.art]
-		if daten_.is_empty():
+func _show_variety(a: Job, type: TerrainFoliageType, variants: Array) -> void:
+	for kind in a.buffer.size():
+		a.buffer[kind].resize(a.occupied[kind])
+	for v: Dictionary in variants:
+		var data_ := a.buffer[v.kind]
+		if data_.is_empty():
 			continue
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.mesh = v.mesh
-		mm.instance_count = daten_.size() / 12
-		mm.buffer = daten_
-		var anzeige := MultiMeshInstance3D.new()
-		anzeige.multimesh = mm
-		if v.lage != Transform3D.IDENTITY:
+		mm.instance_count = data_.size() / 12
+		mm.buffer = data_
+		var display := MultiMeshInstance3D.new()
+		display.multimesh = mm
+		if v.pose != Transform3D.IDENTITY:
 			for i in mm.instance_count:
-				mm.set_instance_transform(i, mm.get_instance_transform(i) * v.lage)
-		# Vorher ist jede Pflanze im Shader schon weggeschrumpft, hier verschwindet nur noch Unsichtbares.
-		anzeige.visibility_range_end = typ.sichtweite + _kante() * 0.75
-		anzeige.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if typ.schatten else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		a.block.add_child(anzeige)
+				mm.set_instance_transform(i, mm.get_instance_transform(i) * v.pose)
+		# Before that, every plant has already shrunk away in the shader, so only invisible things disappear here.
+		display.visibility_range_end = type.view_distance + _rim() * 0.75
+		display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if type.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		a.block.add_child(display)
 
 
-## Stellt von jeder gemalten Sorte eine Pflanze auf, damit ihr Material schon beim Laden uebersetzt wird, siehe TerrainWelt._zeichne_vor().
-func zeige_muster(an: bool) -> void:
-	if _muster:
-		_muster.free()
-		_muster = null
-	if not an or _belegt.is_empty():
+## Sets up one plant of every painted kind so that its material is compiled during loading, see TerrainWorld._draw_before().
+func show_pattern(on: bool) -> void:
+	if _pattern:
+		_pattern.free()
+		_pattern = null
+	if not on or _occupied.is_empty():
 		return
-	_muster = Node3D.new()
-	add_child(_muster)
-	for k in terrain.daten.foliage_typen.size():
-		var typ := terrain.daten.foliage_typen[k]
-		if typ == null or typ.ist_leer() or terrain.daten.foliage[k].count(0) == terrain.daten.foliage[k].size():
+	_pattern = Node3D.new()
+	add_child(_pattern)
+	for k in terrain.data.foliage_types.size():
+		var type := terrain.data.foliage_types[k]
+		if type == null or type.is_empty() or terrain.data.foliage[k].count(0) == terrain.data.foliage[k].size():
 			continue
-		for v: Dictionary in _hole_varianten(typ):
+		for v: Dictionary in _get_variants(type):
 			var mm := MultiMesh.new()
 			mm.transform_format = MultiMesh.TRANSFORM_3D
 			mm.mesh = v.mesh
 			mm.instance_count = 1
 			mm.set_instance_transform(0, Transform3D.IDENTITY)
-			var anzeige := MultiMeshInstance3D.new()
-			anzeige.multimesh = mm
-			anzeige.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if typ.schatten else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			_muster.add_child(anzeige)
+			var display := MultiMeshInstance3D.new()
+			display.multimesh = mm
+			display.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if type.shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			_pattern.add_child(display)
 
 
-#region Meshes und Materialien
+#region Meshes and materials
 
-## Alle Meshes eines Typs. "art" zaehlt die Pflanzen, ein Modell kann aus mehreren Meshes bestehen.
-func _hole_varianten(typ: TerrainFoliageTyp) -> Array:
-	if _varianten.has(typ):
-		return _varianten[typ]
-	var aus := []
-	var art := 0
-	for szene in typ.modelle:
-		if szene == null:
+## All meshes of a type. "kind" counts the plants, a model can consist of several meshes.
+func _get_variants(type: TerrainFoliageType) -> Array:
+	if _variants.has(type):
+		return _variants[type]
+	var out := []
+	var kind := 0
+	for scene in type.models:
+		if scene == null:
 			continue
-		var v := Vorlage.new(szene)
+		var v := Template.new(scene)
 		if v.meshes.is_empty():
 			continue
 		for i in v.meshes.size():
-			aus.append({ art = art, mesh = _faerbe_modell(v.meshes[i], typ, maxf(v.masse.end.y, 0.05)), lage = v.mesh_lagen[i] })
-		art += 1
-	for bild in typ.bilder:
-		if bild == null:
+			out.append({ kind = kind, mesh = _colorize_model(v.meshes[i], type, maxf(v.bounds.end.y, 0.05)), pose = v.mesh_layers[i] })
+		kind += 1
+	for image in type.images:
+		if image == null:
 			continue
-		aus.append({ art = art, mesh = _kreuz(bild, typ), lage = Transform3D.IDENTITY })
-		art += 1
-	_varianten[typ] = aus
-	return aus
+		out.append({ kind = kind, mesh = _cross_product(image, type), pose = Transform3D.IDENTITY })
+		kind += 1
+	_variants[type] = out
+	return out
 
 
-func _neues_material(typ: TerrainFoliageTyp, hoehe: float) -> ShaderMaterial:
+func _new_material(type: TerrainFoliageType, height: float) -> ShaderMaterial:
 	var m := ShaderMaterial.new()
 	m.shader = SHADER
-	m.render_priority = 1 # Nach den Baeumen, siehe TerrainWelt.baue_neu().
-	m.set_shader_parameter(&"farbe", typ.farbe)
-	m.set_shader_parameter(&"hoehe", hoehe)
-	m.set_shader_parameter(&"wind", typ.wind)
-	m.set_shader_parameter(&"variation", typ.farbvariation)
-	m.set_shader_parameter(&"weicht_aus", typ.weicht_aus)
-	m.set_shader_parameter(&"sichtweite", terrain.gras_sichtweite if typ is TerrainGrasTyp else typ.sichtweite)
-	_materialien.append(m)
+	m.render_priority = 1 # After the trees, see TerrainWorld.rebuild().
+	m.set_shader_parameter(&"color", type.color)
+	m.set_shader_parameter(&"height", height)
+	m.set_shader_parameter(&"wind", type.wind)
+	m.set_shader_parameter(&"variation", type.color_variation)
+	m.set_shader_parameter(&"bends_away", type.bends_away)
+	m.set_shader_parameter(&"view_distance", terrain.grass_view_distance if type is TerrainGrassType else type.view_distance)
+	_materials.append(m)
 	return m
 
 
-## Uebertraegt Farbe und Textur eines Modells in den Wind-Shader. Eigene Shader bleiben unangetastet.
-func _faerbe_modell(mesh: Mesh, typ: TerrainFoliageTyp, hoehe: float) -> Mesh:
-	if typ.wind <= 0.0:
+## Transfers the color and texture of a model to the wind shader. Custom shaders remain untouched.
+func _colorize_model(mesh: Mesh, type: TerrainFoliageType, height: float) -> Mesh:
+	if type.wind <= 0.0:
 		return mesh
-	var kopie := mesh.duplicate() as Mesh
+	var copy := mesh.duplicate() as Mesh
 	for i in mesh.get_surface_count():
-		var alt := mesh.surface_get_material(i)
-		if alt is ShaderMaterial:
+		var old := mesh.surface_get_material(i)
+		if old is ShaderMaterial:
 			continue
-		var neu := _neues_material(typ, hoehe)
-		var standard := alt as BaseMaterial3D
-		if standard:
-			neu.set_shader_parameter(&"farbe", standard.albedo_color * typ.farbe)
-			neu.set_shader_parameter(&"textur", standard.albedo_texture)
-			neu.set_shader_parameter(&"mit_punktfarben", standard.vertex_color_use_as_albedo)
-			neu.set_shader_parameter(&"punktfarben_srgb", standard.vertex_color_is_srgb)
-			if standard.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
-				neu.set_shader_parameter(&"ausschnitt", standard.alpha_scissor_threshold)
-		kopie.surface_set_material(i, neu)
-	return kopie
+		var create_new := _new_material(type, height)
+		var default_kind := old as BaseMaterial3D
+		if default_kind:
+			create_new.set_shader_parameter(&"color", default_kind.albedo_color * type.color)
+			create_new.set_shader_parameter(&"texture_image", default_kind.albedo_texture)
+			create_new.set_shader_parameter(&"with_point_colors", default_kind.vertex_color_use_as_albedo)
+			create_new.set_shader_parameter(&"point_colors_srgb", default_kind.vertex_color_is_srgb)
+			if default_kind.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED:
+				create_new.set_shader_parameter(&"crop", default_kind.alpha_scissor_threshold)
+		copy.surface_set_material(i, create_new)
+	return copy
 
 
-## Drei gekreuzte Flaechen mit dem Bild, unten auf dem Boden.
-func _kreuz(bild: Texture2D, typ: TerrainFoliageTyp) -> Mesh:
-	var hoch := typ.bild_hoehe
-	var breit := hoch * bild.get_width() / maxf(bild.get_height(), 1.0) * 0.5
+## Three crossed planes with the image, their bottom on the ground.
+func _cross_product(image: Texture2D, type: TerrainFoliageType) -> Mesh:
+	var high := type.image_height
+	var wide := high * image.get_width() / maxf(image.get_height(), 1.0) * 0.5
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	for i in 3:
-		var quer := Vector3.RIGHT.rotated(Vector3.UP, i * PI / 3.0) * breit
-		var oben := Vector3.UP * hoch
-		for p: Array in [[-quer, 0, 1], [-quer + oben, 0, 0], [quer + oben, 1, 0], [-quer, 0, 1], [quer + oben, 1, 0], [quer, 1, 1]]:
+		var crosswise := Vector3.RIGHT.rotated(Vector3.UP, i * PI / 3.0) * wide
+		var top := Vector3.UP * high
+		for p: Array in [[-crosswise, 0, 1], [-crosswise + top, 0, 0], [crosswise + top, 1, 0], [-crosswise, 0, 1], [crosswise + top, 1, 0], [crosswise, 1, 1]]:
 			st.set_normal(Vector3.UP)
 			st.set_uv(Vector2(p[1], p[2]))
 			st.add_vertex(p[0])
 	st.index()
-	var m := _neues_material(typ, hoch)
-	m.set_shader_parameter(&"textur", bild)
-	m.set_shader_parameter(&"ausschnitt", 0.5)
+	var m := _new_material(type, high)
+	m.set_shader_parameter(&"texture_image", image)
+	m.set_shader_parameter(&"crop", 0.5)
 	st.set_material(m)
 	return st.commit()
 

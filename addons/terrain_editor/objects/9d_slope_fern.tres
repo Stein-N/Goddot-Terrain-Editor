@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_y07g5"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/slope_fern.tscn" id="2_xfx83"]
+
+[resource]
+script = ExtResource("1_y07g5")
+name = "Slope fern"
+category = 6
+scenes = Array[PackedScene]([ExtResource("2_xfx83")])
+spacing = 1.0
+location = 1
+view_distance = 90.0
+auto_collision = false
+scale_min = 0.7
+scale_max = 1.3

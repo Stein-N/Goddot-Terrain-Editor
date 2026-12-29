@@ -1,491 +1,491 @@
 extends SceneTree
-## Prueft den Austausch mit dem Web-Editor auf dem Tablet: Paket, Rueckweg, QR-Code und Server. Bleibt auf diesem Rechner.
-## Aufruf: godot --headless --path . --script res://tests/test_tablet.gd
+## Checks the exchange with the web editor on the tablet: package, way back, QR code and server. Stays on this computer.
+## Usage: godot --headless --path . --script res://tests/test_tablet.gd
 
-const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
+const Package := preload("res://addons/terrain_editor/terrain_package.gd")
 const Import := preload("res://addons/terrain_editor/terrain_import.gd")
 const Qr := preload("res://addons/terrain_editor/terrain_qr.gd")
 const Server := preload("res://addons/terrain_editor/terrain_server.gd")
 const Tablet := preload("res://addons/terrain_editor/terrain_tablet.gd")
-const Pinsel := preload("res://addons/terrain_editor/terrain_pinsel.gd")
-const Aktualisierung := preload("res://addons/terrain_editor/aktualisierung.gd")
-const SEITE := "user://tablet_test.zip"
-const GEHEIM := "0123456789abcdef01"
+const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
+const Updater := preload("res://addons/terrain_editor/updater.gd")
+const SIDE := "user://tablet_test.zip"
+const SECRET := "0123456789abcdef01"
 
-var _fehler := 0
-var _anzahl := 0
+var _error := 0
+var _count := 0
 
 
 func _init() -> void:
-	_laufe.call_deferred()
+	_run.call_deferred()
 
 
-func _laufe() -> void:
-	_pruefe_qr()
-	var t := _baue_terrain()
+func _run() -> void:
+	_check_qr()
+	var t := _build_terrain()
 	await process_frame
-	var web := _pruefe_hinweg(t)
-	_pruefe_rueckweg(t, web)
-	_pruefe_kaputtes(t)
-	_pruefe_ausgeblendet(t)
-	_pruefe_beispiele()
-	await _pruefe_server(t)
-	await _pruefe_download()
+	var web := _check_way_there(t)
+	_check_way_back(t, web)
+	_check_broken(t)
+	_check_hidden(t)
+	_check_examples()
+	await _check_server(t)
+	await _check_download()
 	t.free()
-	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
-	quit(1 if _fehler else 0)
+	print("%d of %d checks passed" % [_count - _error, _count])
+	quit(1 if _error else 0)
 
 
-func _pruefe(gut: bool, was: String) -> void:
-	_anzahl += 1
-	if not gut:
-		_fehler += 1
-	print("  %s  %s" % ["ok    " if gut else "FEHLER", was])
+func _check(good: bool, what: String) -> void:
+	_count += 1
+	if not good:
+		_error += 1
+	print("  %s  %s" % ["ok    " if good else "ERROR", what])
 
 
-## Eine Karte mit allem, was der Web-Editor nicht von selbst kennt.
-func _baue_terrain() -> TerrainWelt:
-	var d := TerrainDaten.neu(64)
-	var haus := TerrainObjektTyp.new()
-	haus.name = "Eigener Turm"
-	haus.art = TerrainObjektTyp.Art.EINZELN
-	haus.abstand = 4.5
-	haus.szenen = [_szene(Vector3(2, 6, 3), Color.RED)]
-	var tulpen := load("res://beispiel/foliage_tulpen.tres") as TerrainFoliageTyp
-	var pfeil := load("res://beispiel/aufkleber_pfeil.tres") as TerrainAufkleberTyp
-	var p := Pinsel.new()
-	p.werkzeug = Pinsel.Werkzeug.HOEHER
+## A map with everything the web editor does not know by itself.
+func _build_terrain() -> TerrainWorld:
+	var d := TerrainData.create_new(64)
+	var house := TerrainObjectType.new()
+	house.name = "Eigener Turm"
+	house.kind = TerrainObjectType.Kind.SINGLE
+	house.spacing = 4.5
+	house.scenes = [_scene(Vector3(2, 6, 3), Color.RED)]
+	var tulips := load("res://example/foliage_tulips.tres") as TerrainFoliageType
+	var arrow := load("res://example/decal_arrow.tres") as TerrainDecalType
+	var p := Brush.new()
+	p.active_tool = Brush.Tool.RAISE
 	p.radius = 10.0
-	_strich(p, d, Vector2(3, 4))
-	p.werkzeug = Pinsel.Werkzeug.FLUSS
+	_stroke(p, d, Vector2(3, 4))
+	p.active_tool = Brush.Tool.RIVER
 	p.radius = 3.0
-	p.beginne(d, Vector2(-20, -20))
-	p.linie(PackedVector2Array([Vector2(-20, -20), Vector2(0, -22), Vector2(20, -20)]))
-	p.beende()
-	d.typen = [haus]
-	d.objekte = [PackedFloat32Array(range(TerrainDaten.SCHRITT))]
-	d.foliage_typen = [tulpen]
-	var dichte := PackedByteArray()
-	dichte.resize(d.punkte() * d.punkte())
-	dichte.fill(80)
-	d.foliage = [dichte]
-	d.aufkleber_typen = [pfeil]
-	d.aufkleber = [PackedFloat32Array(range(TerrainDaten.AUFKLEBER_SCHRITT))]
+	p.begin(d, Vector2(-20, -20))
+	p.line(PackedVector2Array([Vector2(-20, -20), Vector2(0, -22), Vector2(20, -20)]))
+	p.finish()
+	d.types = [house]
+	d.objects = [PackedFloat32Array(range(TerrainData.STEP_SIZE))]
+	d.foliage_types = [tulips]
+	var density := PackedByteArray()
+	density.resize(d.points() * d.points())
+	density.fill(80)
+	d.foliage = [density]
+	d.decal_types = [arrow]
+	d.decal = [PackedFloat32Array(range(TerrainData.DECAL_STEP))]
 	var zone := TerrainSpawnZone.new()
-	d.zonen_typen = [zone]
-	d.zonen.resize(d.punkte() * d.punkte())
-	d.zonen.fill(1)
-	var a := TerrainAussehen.new()
-	a.wiese = Color(0.2, 0.9, 0.1)
-	a.fels_ab_winkel = 61.0
-	a.setze(TerrainDaten.Boden.ERDE, &"textur", _textur(Color.ORANGE, 300))
-	a.setze(TerrainDaten.Boden.ERDE, &"groesse", 3.5)
-	for nr: int in [TerrainAussehen.FEST + 2, TerrainAussehen.HANG]: # Vor dem eigenen Boden bleiben zwei Plaetze leer.
-		var typ := TerrainBodenTyp.new()
-		typ.name = "Eigen %d" % nr
-		typ.textur = _textur(Color.PURPLE, 2048)
-		typ.groesse = 1.25
-		typ.lose = true
-		a.setze_eigenen(nr, typ)
-	a.setze(TerrainAussehen.HANG_ERSATZ + 2, &"textur", _textur(Color.CYAN, 64))
-	var t := TerrainWelt.new()
-	t.name = "Welt"
-	t.aussehen = a
-	t.daten = d
+	d.zone_types = [zone]
+	d.zones.resize(d.points() * d.points())
+	d.zones.fill(1)
+	var a := TerrainAppearance.new()
+	a.meadow = Color(0.2, 0.9, 0.1)
+	a.rock_from_angle = 61.0
+	a.assign(TerrainData.Ground.DIRT, &"texture_image", _texture_image(Color.ORANGE, 300))
+	a.assign(TerrainData.Ground.DIRT, &"size", 3.5)
+	for index: int in [TerrainAppearance.IS_FIXED + 2, TerrainAppearance.SLOPE]: # Two slots before the custom ground stay empty.
+		var type := TerrainGroundType.new()
+		type.name = "Own %d" % index
+		type.texture_image = _texture_image(Color.PURPLE, 2048)
+		type.size = 1.25
+		type.loose = true
+		a.set_custom(index, type)
+	a.assign(TerrainAppearance.SLOPE_REPLACEMENT + 2, &"texture_image", _texture_image(Color.CYAN, 64))
+	var t := TerrainWorld.new()
+	t.name = "World"
+	t.appearance = a
+	t.data = d
 	root.add_child(t)
 	return t
 
 
-func _strich(p: Pinsel, d: TerrainDaten, ort: Vector2) -> void:
-	p.beginne(d, ort)
+func _stroke(p: Brush, d: TerrainData, pos: Vector2) -> void:
+	p.begin(d, pos)
 	for i in 20:
-		p.tupfe(ort, 0.05)
-	p.beende()
+		p.dab(pos, 0.05)
+	p.finish()
 
 
-func _szene(masse: Vector3, farbe: Color) -> PackedScene:
+func _scene(bounds: Vector3, color: Color) -> PackedScene:
 	var m := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
-	mesh.size = masse
+	mesh.size = bounds
 	var material := StandardMaterial3D.new()
-	material.albedo_color = farbe
+	material.albedo_color = color
 	mesh.material = material
 	m.mesh = mesh
-	m.position.y = masse.y / 2.0
+	m.position.y = bounds.y / 2.0
 	var s := PackedScene.new()
 	s.pack(m)
 	m.free()
 	return s
 
 
-func _textur(farbe: Color, kante: int) -> Texture2D:
-	var b := Image.create_empty(kante, kante, false, Image.FORMAT_RGB8)
-	b.fill(farbe)
+func _texture_image(color: Color, rim: int) -> Texture2D:
+	var b := Image.create_empty(rim, rim, false, Image.FORMAT_RGB8)
+	b.fill(color)
 	return ImageTexture.create_from_image(b)
 
 
-## Namen aller Felder, in denen sich zwei Karten unterscheiden.
-func _unterschiede(a: TerrainDaten, b: TerrainDaten) -> PackedStringArray:
-	var aus := PackedStringArray()
-	for feld in Paket.FELDER:
-		if a.get(feld) != b.get(feld):
-			aus.append(feld)
-	if a.linien.size() != b.linien.size():
-		aus.append("linien")
+## Names of all fields in which two maps differ.
+func _differences(a: TerrainData, b: TerrainData) -> PackedStringArray:
+	var out := PackedStringArray()
+	for field in Package.FIELDS:
+		if a.get(field) != b.get(field):
+			out.append(field)
+	if a.lines.size() != b.lines.size():
+		out.append("lines")
 	else:
-		for i in a.linien.size():
-			if Paket._werte(a.linien[i], true) != Paket._werte(b.linien[i], true):
-				aus.append("linie %d" % i)
-	return aus
+		for i in a.lines.size():
+			if Package._values(a.lines[i], true) != Package._values(b.lines[i], true):
+				out.append("line %d" % i)
+	return out
 
 
-func _pruefe_qr() -> void:
+func _check_qr() -> void:
 	print("QR-Code")
-	# Beispiel aus der Norm: "HELLO WORLD" in Version 1-M.
-	var k := Qr.korrektur(PackedByteArray([32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]), 10)
-	_pruefe(k == PackedByteArray([196, 35, 39, 119, 235, 215, 231, 226, 93, 23]), "Korrekturwoerter stimmen")
-	for laenge: int in [14, 15, 42, 62, 106]:
-		var text := "x".repeat(laenge)
-		_pruefe(_lies_qr(Qr.felder(text)) == text, "%d Zeichen lassen sich zuruecklesen" % laenge)
-	_pruefe(Qr.felder("x".repeat(107)).is_empty(), "Zu lange Texte ergeben keinen Code")
+	# Example from the standard: "HELLO WORLD" in version 1-M.
+	var k := Qr.correction(PackedByteArray([32, 91, 11, 120, 209, 114, 220, 77, 67, 64, 236, 17, 236, 17, 236, 17]), 10)
+	_check(k == PackedByteArray([196, 35, 39, 119, 235, 215, 231, 226, 93, 23]), "Correction words are right")
+	for length_m: int in [14, 15, 42, 62, 106]:
+		var text := "x".repeat(length_m)
+		_check(_read_qr(Qr.fields(text)) == text, "%d characters can be read back" % length_m)
+	_check(Qr.fields("x".repeat(107)).is_empty(), "Texts that are too long give no code")
 
 
-## Liest einen QR-Code ohne Fehlerkorrektur zurueck. Die festen Muster sind hier unabhaengig vom Zeichnen beschrieben.
-func _lies_qr(f: PackedByteArray) -> String:
+## Reads a QR code back without error correction. The fixed patterns are described here independently of the drawing.
+func _read_qr(f: PackedByteArray) -> String:
 	var n := roundi(sqrt(f.size()))
 	var version := (n - 17) / 4
-	var bau: Array = Qr.BAU[version - 1]
+	var construction: Array = Qr.CONSTRUCTION[version - 1]
 	var bits := PackedByteArray()
-	var spalte := n - 1
-	while spalte > 0:
-		if spalte == 6:
-			spalte -= 1
-		var hinauf := ((spalte + 1) & 2) == 0 if n % 4 == 1 else true
+	var column := n - 1
+	while column > 0:
+		if column == 6:
+			column -= 1
+		var up := ((column + 1) & 2) == 0 if n % 4 == 1 else true
 		for i in n:
-			var y := n - 1 - i if hinauf else i
-			for x: int in [spalte, spalte - 1]:
-				var fest := (x < 9 and y < 9) or (x >= n - 8 and y < 9) or (x < 9 and y >= n - 8) or x == 6 or y == 6
-				fest = fest or (version > 1 and absi(x - (n - 7)) <= 2 and absi(y - (n - 7)) <= 2)
-				if not fest:
+			var y := n - 1 - i if up else i
+			for x: int in [column, column - 1]:
+				var is_fixed := (x < 9 and y < 9) or (x >= n - 8 and y < 9) or (x < 9 and y >= n - 8) or x == 6 or y == 6
+				is_fixed = is_fixed or (version > 1 and absi(x - (n - 7)) <= 2 and absi(y - (n - 7)) <= 2)
+				if not is_fixed:
 					bits.append(f[y * n + x] ^ int((x + y) % 2 == 0))
-		spalte -= 2
-	var woerter := PackedByteArray()
-	for i in int(bau[0]):
+		column -= 2
+	var words := PackedByteArray()
+	for i in int(construction[0]):
 		var w := 0
 		for b in 8:
 			w = w << 1 | bits[i * 8 + b]
-		woerter.append(w)
-	var platz: int = bau[0] - bau[1] * bau[2]
-	var daten := PackedByteArray()
-	for block: int in bau[2]:
-		for i in platz / int(bau[2]):
-			daten.append(woerter[i * int(bau[2]) + block])
-	if daten[0] >> 4 != 4:
+		words.append(w)
+	var slot: int = construction[0] - construction[1] * construction[2]
+	var data := PackedByteArray()
+	for block: int in construction[2]:
+		for i in slot / int(construction[2]):
+			data.append(words[i * int(construction[2]) + block])
+	if data[0] >> 4 != 4:
 		return ""
-	var laenge := (daten[0] & 15) << 4 | daten[1] >> 4
+	var length_m := (data[0] & 15) << 4 | data[1] >> 4
 	var text := PackedByteArray()
-	for i in laenge:
-		text.append((daten[i + 1] & 15) << 4 | daten[i + 2] >> 4)
+	for i in length_m:
+		text.append((data[i + 1] & 15) << 4 | data[i + 2] >> 4)
 	return text.get_string_from_utf8()
 
 
-## Paket mit einer einzigen Karte: ihre Felder stehen gleich mit dabei.
-func _einzeln(p: Dictionary) -> Dictionary:
-	if p.fehler == "":
-		p.merge(p.karten[0])
+## Package with a single map: its fields are included right alongside.
+func _individual(p: Dictionary) -> Dictionary:
+	if p.error == "":
+		p.merge(p.maps[0])
 	return p
 
 
-func _antwort(d: TerrainDaten, karte: String, stand: String, ersetzt := false) -> PackedByteArray:
-	return Paket.packe_antwort([{ daten = d, karte = karte, stand = stand, ersetzt = ersetzt }] as Array[Dictionary])
+func _response(d: TerrainData, map: String, state: String, replaced := false) -> PackedByteArray:
+	return Package.pack_response([{ data = d, map = map, state = state, replaced = replaced }] as Array[Dictionary])
 
 
-func _lies(bytes: PackedByteArray, t: TerrainWelt) -> Dictionary:
-	return _einzeln(Paket.lies_antwort(bytes, Paket.alle_typen([t.daten] as Array[TerrainDaten])))
+func _read(bytes: PackedByteArray, t: TerrainWorld) -> Dictionary:
+	return _individual(Package.read_response(bytes, Package.all_types([t.data] as Array[TerrainData])))
 
 
-func _pruefe_hinweg(t: TerrainWelt) -> Dictionary:
-	print("Von Godot zum Tablet")
-	var form := Image.create_empty(16, 16, false, Image.FORMAT_L8)
-	form.fill(Color.WHITE)
-	var bytes := Paket.packe([{ terrain = t, name = "Probe", karte = "karte|.", ort = Vector3.ZERO }] as Array[Dictionary], { "res://stempel.png": form })
-	var web := _einzeln(Paket.entpacke(bytes))
-	_pruefe(web.fehler == "", "Paket laesst sich lesen (%d KB) %s" % [bytes.size() / 1024, web.fehler])
-	if web.fehler:
+func _check_way_there(t: TerrainWorld) -> Dictionary:
+	print("From Godot to the tablet")
+	var shape := Image.create_empty(16, 16, false, Image.FORMAT_L8)
+	shape.fill(Color.WHITE)
+	var bytes := Package.pack([{ terrain = t, name = "Probe", map = "map|.", pos = Vector3.ZERO }] as Array[Dictionary], { "res://stamp.png": shape })
+	var web := _individual(Package.unpack(bytes))
+	_check(web.error == "", "Package can be read (%d KB) %s" % [bytes.size() / 1024, web.error])
+	if web.error:
 		return web
-	_pruefe(_unterschiede(t.daten, web.daten).is_empty(), "Karte kommt gleich an %s" % _unterschiede(t.daten, web.daten))
-	_pruefe(web.daten.linien.size() == 1, "Der Fluss bleibt als Linie bearbeitbar")
-	_pruefe(web.daten.zonen_typen.is_empty() and web.daten.zonen.is_empty(), "Spawn-Zonen bleiben in Godot")
-	var haus: TerrainObjektTyp = web.daten.typen[0]
-	_pruefe(haus.name == "Eigener Turm" and is_equal_approx(haus.abstand, 4.5) and web.typen.has(haus), "Eigener Objekttyp steht zur Auswahl")
-	var box := t._hole_vorlage(haus.szenen[0])
-	_pruefe(box.masse.size.is_equal_approx(Vector3(2, 6, 3)) and is_zero_approx(box.masse.position.y), "Eigenes Modell wird eine Box in seiner Groesse %s" % box.masse)
-	_pruefe((box.meshes[0].surface_get_material(0) as StandardMaterial3D).albedo_color.is_equal_approx(Color.RED), "Die Box hat die Farbe des Modells")
-	_pruefe(web.typen.size() > 5 and web.typen[0].resource_path.begins_with("res://addons/"), "Mitgelieferte Typen sind auch dabei")
-	var tulpen: TerrainFoliageTyp = web.daten.foliage_typen[0]
-	_pruefe(tulpen.bilder.size() == t.daten.foliage_typen[0].bilder.size() and tulpen.bilder[0].get_width() > 8, "Bilder eigener Foliage kommen mit")
-	var pfeil: TerrainAufkleberTyp = web.daten.aufkleber_typen[0]
-	_pruefe(pfeil.bilder[0].get_image().detect_alpha() != Image.ALPHA_NONE and is_equal_approx(pfeil.groesse, t.daten.aufkleber_typen[0].groesse), "Eigene Aufkleber behalten Bild und Transparenz")
-	_pruefe(web.formen.has("res://stempel.png"), "Eigene Pinselformen kommen mit")
-	var a: TerrainAussehen = web.aussehen
-	_pruefe(a.wiese.is_equal_approx(Color(0.2, 0.9, 0.1)) and is_equal_approx(a.fels_ab_winkel, 61.0), "Farben und Einstellungen kommen mit")
-	_pruefe(_farbe(a, TerrainDaten.Boden.ERDE).is_equal_approx(Color.ORANGE) or _nah(_farbe(a, TerrainDaten.Boden.ERDE), Color.ORANGE), "Eigene Textur fuer einen festen Boden")
-	_pruefe(is_equal_approx(a.lies(TerrainDaten.Boden.ERDE, &"groesse"), 3.5), "Ihre Kachelgroesse stimmt")
-	_pruefe(a.boeden() == t.aussehen.boeden() and a.haenge() == t.aussehen.haenge(), "Eigene Boeden und Haenge behalten ihre Nummern")
-	var eigen := a.eigener(TerrainAussehen.FEST + 2)
-	_pruefe(eigen.name == "Eigen 10" and eigen.lose and _nah(_farbe(a, TerrainAussehen.FEST + 2), Color.PURPLE), "Eigener Boden mit Textur")
-	_pruefe(eigen.textur.get_width() == Paket.BODEN_KANTE, "Grosse Texturen werden verkleinert")
-	_pruefe(_nah(_farbe(a, TerrainAussehen.HANG), Color.PURPLE) and _nah(_farbe(a, TerrainAussehen.HANG_ERSATZ + 2), Color.CYAN), "Eigene Hangtexturen kommen mit")
+	_check(_differences(t.data, web.data).is_empty(), "Map arrives unchanged %s" % _differences(t.data, web.data))
+	_check(web.data.lines.size() == 1, "The river stays editable as a line")
+	_check(web.data.zone_types.is_empty() and web.data.zones.is_empty(), "Spawn zones stay in Godot")
+	var house: TerrainObjectType = web.data.types[0]
+	_check(house.name == "Eigener Turm" and is_equal_approx(house.spacing, 4.5) and web.types.has(house), "Custom object type is available to choose")
+	var box := t._get_template(house.scenes[0])
+	_check(box.bounds.size.is_equal_approx(Vector3(2, 6, 3)) and is_zero_approx(box.bounds.position.y), "Custom model becomes a box of its size %s" % box.bounds)
+	_check((box.meshes[0].surface_get_material(0) as StandardMaterial3D).albedo_color.is_equal_approx(Color.RED), "The box has the color of the model")
+	_check(web.types.size() > 5 and web.types[0].resource_path.begins_with("res://addons/"), "Shipped types are there too")
+	var tulips: TerrainFoliageType = web.data.foliage_types[0]
+	_check(tulips.images.size() == t.data.foliage_types[0].images.size() and tulips.images[0].get_width() > 8, "Images of custom foliage come along")
+	var arrow: TerrainDecalType = web.data.decal_types[0]
+	_check(arrow.images[0].get_image().detect_alpha() != Image.ALPHA_NONE and is_equal_approx(arrow.size, t.data.decal_types[0].size), "Custom decals keep image and transparency")
+	_check(web.shapes.has("res://stamp.png"), "Custom brush shapes come along")
+	var a: TerrainAppearance = web.appearance
+	_check(a.meadow.is_equal_approx(Color(0.2, 0.9, 0.1)) and is_equal_approx(a.rock_from_angle, 61.0), "Colors and settings come along")
+	_check(_color(a, TerrainData.Ground.DIRT).is_equal_approx(Color.ORANGE) or _near(_color(a, TerrainData.Ground.DIRT), Color.ORANGE), "Custom texture for a built-in ground")
+	_check(is_equal_approx(a.read(TerrainData.Ground.DIRT, &"size"), 3.5), "Its tile size is right")
+	_check(a.grounds() == t.appearance.grounds() and a.slopes() == t.appearance.slopes(), "Custom grounds and slopes keep their numbers")
+	var is_custom := a.custom_entry(TerrainAppearance.IS_FIXED + 2)
+	_check(is_custom.name == "Own 10" and is_custom.loose and _near(_color(a, TerrainAppearance.IS_FIXED + 2), Color.PURPLE), "Custom ground with texture")
+	_check(is_custom.texture_image.get_width() == Package.GROUND_RIM, "Large textures are scaled down")
+	_check(_near(_color(a, TerrainAppearance.SLOPE), Color.PURPLE) and _near(_color(a, TerrainAppearance.SLOPE_REPLACEMENT + 2), Color.CYAN), "Custom slope textures come along")
 	return web
 
 
-func _farbe(a: TerrainAussehen, nr: int) -> Color:
-	var t: Texture2D = a.lies(nr, &"textur")
+func _color(a: TerrainAppearance, index: int) -> Color:
+	var t: Texture2D = a.read(index, &"texture_image")
 	return t.get_image().get_pixel(5, 5) if t else Color.TRANSPARENT
 
 
-func _nah(a: Color, b: Color) -> bool:
+func _near(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b) < 0.08
 
 
-func _pruefe_rueckweg(t: TerrainWelt, web: Dictionary) -> void:
-	print("Vom Tablet zu Godot")
-	var d: TerrainDaten = web.daten
-	var p := Pinsel.new()
-	p.werkzeug = Pinsel.Werkzeug.TIEFER
+func _check_way_back(t: TerrainWorld, web: Dictionary) -> void:
+	print("From the tablet to Godot")
+	var d: TerrainData = web.data
+	var p := Brush.new()
+	p.active_tool = Brush.Tool.LOWER
 	p.radius = 6.0
-	_strich(p, d, Vector2(10, 12))
-	var neuer_typ: TerrainObjektTyp = web.typen[0]
-	d.typen.append(neuer_typ)
-	d.objekte.append(PackedFloat32Array(range(TerrainDaten.SCHRITT)))
-	var a := _lies(_antwort(d, web.karte, web.stand), t)
-	_pruefe(a.fehler == "" and a.stand == Paket.stand(t.daten), "Antwort laesst sich lesen, Stand passt %s" % a.fehler)
-	if a.fehler:
+	_stroke(p, d, Vector2(10, 12))
+	var new_type: TerrainObjectType = web.types[0]
+	d.types.append(new_type)
+	d.objects.append(PackedFloat32Array(range(TerrainData.STEP_SIZE)))
+	var a := _read(_response(d, web.map, web.state), t)
+	_check(a.error == "" and a.state == Package.state(t.data), "Reply can be read, state matches %s" % a.error)
+	if a.error:
 		return
-	_pruefe(_unterschiede(a.daten, d).is_empty(), "Alle Aenderungen kommen an")
-	_pruefe(a.daten.typen[0] == t.daten.typen[0], "Statt der Box steht wieder das eigene Modell da")
-	_pruefe(a.daten.typen[1].resource_path == neuer_typ.resource_path, "Auf dem Tablet neu benutzter Typ wird gefunden")
-	_pruefe(a.daten.foliage_typen[0] == t.daten.foliage_typen[0] and a.daten.aufkleber_typen[0] == t.daten.aufkleber_typen[0], "Eigene Foliage und Aufkleber sind wieder die aus Godot")
-	Paket.ergaenze_zonen(a.daten, t.daten)
-	_pruefe(a.daten.zonen == t.daten.zonen and a.daten.zonen_typen == t.daten.zonen_typen, "Spawn-Zonen sind wieder da")
-	var gross := TerrainDaten.neu(128)
-	Paket.ergaenze_zonen(gross, t.daten)
-	_pruefe(gross.ist_gueltig() and gross.zonen.size() == gross.punkte() * gross.punkte() and gross.zonen.count(1) == t.daten.zonen.count(1), "Bei anderer Kartengroesse wandern sie mit")
+	_check(_differences(a.data, d).is_empty(), "All changes arrive")
+	_check(a.data.types[0] == t.data.types[0], "The custom model is back in place of the box")
+	_check(a.data.types[1].resource_path == new_type.resource_path, "A type newly used on the tablet is found")
+	_check(a.data.foliage_types[0] == t.data.foliage_types[0] and a.data.decal_types[0] == t.data.decal_types[0], "Custom foliage and decals are the ones from Godot again")
+	Package.supplement_zones(a.data, t.data)
+	_check(a.data.zones == t.data.zones and a.data.zone_types == t.data.zone_types, "Spawn zones are back")
+	var big := TerrainData.create_new(128)
+	Package.supplement_zones(big, t.data)
+	_check(big.is_valid() and big.zones.size() == big.points() * big.points() and big.zones.count(1) == t.data.zones.count(1), "With a different map size they move along")
 
 
-func _pruefe_kaputtes(t: TerrainWelt) -> void:
-	print("Kaputte und fremde Daten")
-	var typen := Paket.alle_typen([t.daten] as Array[TerrainDaten])
-	var gut := _antwort(t.daten, "k", "s")
-	_pruefe(Paket.lies_antwort(gut, typen).fehler == "", "Unveraendert ist sie lesbar")
-	_pruefe(Paket.lies_antwort(PackedByteArray(), typen).fehler != "", "Leer")
-	_pruefe(Paket.lies_antwort(gut.slice(0, gut.size() / 2), typen).fehler != "", "Abgeschnitten")
-	var alt := gut.duplicate()
-	alt[3] = Paket.PROTOKOLL + 1
-	_pruefe(Paket.lies_antwort(alt, typen).fehler.contains("Versionen"), "Andere Version")
-	var riesig := gut.duplicate()
-	riesig.encode_u32(4, 0x7fffffff)
-	_pruefe(Paket.lies_antwort(riesig, typen).fehler != "", "Behauptet, riesig zu sein")
-	for fall: Array in [["groesse", 100], ["groesse", "128"], ["hoehen", PackedFloat32Array([1.0])], ["wasser", PackedFloat32Array([1.0])], ["fassung", 99], ["typen", PackedStringArray(["res://boese.tres"])],
-			["linien", [{ &"script": 1 }]], ["linien", [{ &"art": 2 }]], ["objekte", [PackedByteArray([1])]], ["objekte", [PackedFloat32Array([1.0])]], ["faelle", PackedFloat32Array([1.0])]]:
-		var inhalt := Paket._lies_karte(t.daten)
-		inhalt[StringName(fall[0])] = fall[1]
-		var bytes := Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = [{ karte = "k", stand = "s", ersetzt = false, inhalt = inhalt }] })
-		_pruefe(Paket.lies_antwort(bytes, typen).fehler != "", "Abgelehnt: %s = %s" % [fall[0], str(fall[1]).left(40)])
-	var heil := { karte = "k", stand = "s", ersetzt = false, inhalt = Paket._lies_karte(t.daten) }
-	for karten: Variant in [[], "x", [1], [heil, heil], [heil, { karte = "l" }]]:
-		_pruefe(Paket.lies_antwort(Paket._schreibe({ protokoll = Paket.PROTOKOLL, karten = karten }), typen).fehler != "", "Abgelehnt: Liste %s" % str(karten).left(30))
+func _check_broken(t: TerrainWorld) -> void:
+	print("Broken and foreign data")
+	var types := Package.all_types([t.data] as Array[TerrainData])
+	var good := _response(t.data, "k", "s")
+	_check(Package.read_response(good, types).error == "", "Unchanged it is readable")
+	_check(Package.read_response(PackedByteArray(), types).error != "", "Empty")
+	_check(Package.read_response(good.slice(0, good.size() / 2), types).error != "", "Cut off")
+	var old := good.duplicate()
+	old[3] = Package.PROTOCOL + 1
+	_check(Package.read_response(old, types).error.contains("different versions"), "Different version")
+	var huge := good.duplicate()
+	huge.encode_u32(4, 0x7fffffff)
+	_check(Package.read_response(huge, types).error != "", "Claims to be huge")
+	for drop: Array in [["size", 100], ["size", "128"], ["heights", PackedFloat32Array([1.0])], ["water", PackedFloat32Array([1.0])], ["revision", 99], ["types", PackedStringArray(["res://boese.tres"])],
+			["lines", [{ &"script": 1 }]], ["lines", [{ &"kind": 2 }]], ["objects", [PackedByteArray([1])]], ["objects", [PackedFloat32Array([1.0])]], ["falls", PackedFloat32Array([1.0])]]:
+		var content := Package._read_map(t.data)
+		content[StringName(drop[0])] = drop[1]
+		var bytes := Package._write({ protocol = Package.PROTOCOL, maps = [{ map = "k", state = "s", replaced = false, content = content }] })
+		_check(Package.read_response(bytes, types).error != "", "Rejected: %s = %s" % [drop[0], str(drop[1]).left(40)])
+	var intact := { map = "k", state = "s", replaced = false, content = Package._read_map(t.data) }
+	for maps: Variant in [[], "x", [1], [intact, intact], [intact, { map = "l" }]]:
+		_check(Package.read_response(Package._write({ protocol = Package.PROTOCOL, maps = maps }), types).error != "", "Rejected: list %s" % str(maps).left(30))
 
 
-func _pruefe_ausgeblendet(t: TerrainWelt) -> void:
-	print("Mitgelieferte ausgeblendet")
-	var zaun := TerrainObjektTyp.MITGELIEFERT + "/2_zaun.tres"
-	Import.ausgeblendet = { zaun: true, "boden/1": true, "hang/2": true }
-	var web := Paket.entpacke(Paket.packe([{ terrain = t, name = "Probe", karte = "karte|.", ort = Vector3.ZERO }] as Array[Dictionary]))
-	Import.ausgeblendet = {}
-	_pruefe(web.ausgeblendet == PackedStringArray(["boden/1", "hang/2"]), "Boeden und Haenge reisen als Liste mit %s" % web.ausgeblendet)
-	_pruefe(web.typen.size() > 5 and not web.typen.any(func(typ: TerrainObjektTyp) -> bool: return typ.resource_path == zaun), "Der Zaun kommt gar nicht erst an")
+func _check_hidden(t: TerrainWorld) -> void:
+	print("Shipped ones hidden")
+	var fence := TerrainObjectType.BUNDLED + "/2_fence.tres"
+	Import.hidden = { fence: true, "ground/1": true, "slope/2": true }
+	var web := Package.unpack(Package.pack([{ terrain = t, name = "Probe", map = "map|.", pos = Vector3.ZERO }] as Array[Dictionary]))
+	Import.hidden = {}
+	_check(web.hidden == PackedStringArray(["ground/1", "slope/2"]), "Grounds and slopes travel along as a list %s" % web.hidden)
+	_check(web.types.size() > 5 and not web.types.any(func(type: TerrainObjectType) -> bool: return type.resource_path == fence), "The fence does not arrive at all")
 
 
-func _pruefe_beispiele() -> void:
-	print("Karten aus dem Beispiel")
-	for datei: String in ["beispiel_karte.res", "schau_karte.res"]:
-		var t := TerrainWelt.new()
-		t.aussehen = load("res://beispiel/schau_aussehen.tres")
-		t.daten = load("res://beispiel/" + datei)
+func _check_examples() -> void:
+	print("Maps from the example")
+	for file: String in ["res://example/example_map.res", "res://example/showcase_map.res"]:
+		var t := TerrainWorld.new()
+		t.appearance = load("res://example/showcase_appearance.tres")
+		t.data = load(file)
 		root.add_child(t)
-		var bytes := Paket.packe([{ terrain = t, name = datei, karte = datei, ort = Vector3.ZERO }] as Array[Dictionary])
-		var web := _einzeln(Paket.entpacke(bytes))
-		var gut: bool = web.fehler == "" and _unterschiede(t.daten, web.daten).is_empty()
-		_pruefe(gut, "%s hin, %d KB %s" % [datei, bytes.size() / 1024, web.fehler])
-		if gut:
-			var a := _lies(_antwort(web.daten, web.karte, web.stand), t)
-			_pruefe(a.fehler == "" and Paket.stand(a.daten) == Paket.stand(t.daten), "%s zurueck ohne Unterschied %s" % [datei, a.fehler])
-			_pruefe(a.fehler == "" and a.daten.typen == t.daten.typen and a.daten.foliage_typen == t.daten.foliage_typen, "%s hat dieselben Typen" % datei)
+		var bytes := Package.pack([{ terrain = t, name = file, map = file, pos = Vector3.ZERO }] as Array[Dictionary])
+		var web := _individual(Package.unpack(bytes))
+		var good: bool = web.error == "" and _differences(t.data, web.data).is_empty()
+		_check(good, "%s there, %d KB %s" % [file, bytes.size() / 1024, web.error])
+		if good:
+			var a := _read(_response(web.data, web.map, web.state), t)
+			_check(a.error == "" and Package.state(a.data) == Package.state(t.data), "%s back without a difference %s" % [file, a.error])
+			_check(a.error == "" and a.data.types == t.data.types and a.data.foliage_types == t.data.foliage_types, "%s has the same types" % file)
 		t.free()
 
 
 #region Server
 
-func _hole(url: String, kopf := PackedStringArray(), inhalt := PackedByteArray()) -> Dictionary:
+func _fetch(url: String, head := PackedStringArray(), content := PackedByteArray()) -> Dictionary:
 	var h := HTTPRequest.new()
-	h.timeout = 0.0 # Der Test laeuft im Zeitraffer, eine Frist waere sofort um.
+	h.timeout = 0.0 # The test runs in fast motion, a deadline would be over at once.
 	root.add_child(h)
-	h.request_raw(url, kopf, HTTPClient.METHOD_POST if inhalt else HTTPClient.METHOD_GET, inhalt)
+	h.request_raw(url, head, HTTPClient.METHOD_POST if content else HTTPClient.METHOD_GET, content)
 	var e: Array = await h.request_completed
 	h.queue_free()
-	return { code = e[1], kopf = e[2], inhalt = e[3] }
+	return { code = e[1], head = e[2], content = e[3] }
 
 
-func _pruefe_server(t: TerrainWelt) -> void:
+func _check_server(t: TerrainWorld) -> void:
 	print("Server")
-	var gross := PackedByteArray()
-	gross.resize(3_000_000)
-	for i in range(0, gross.size(), 7):
-		gross[i] = i % 251
+	var big := PackedByteArray()
+	big.resize(3_000_000)
+	for i in range(0, big.size(), 7):
+		big[i] = i % 251
 	var zip := ZIPPacker.new()
-	zip.open(SEITE)
-	for e: Array in [["index.html", "<h1>Hallo</h1>".to_utf8_buffer()], ["index.wasm", gross], ["icons/see.svg", "<svg/>".to_utf8_buffer()]]:
+	zip.open(SIDE)
+	for e: Array in [["index.html", "<h1>Hallo</h1>".to_utf8_buffer()], ["index.wasm", big], ["icons/lake.svg", "<svg/>".to_utf8_buffer()]]:
 		zip.start_file(e[0])
 		zip.write_file(e[1])
 		zip.close_file()
 	zip.close()
 	var tablet := Tablet.new()
 	root.add_child(tablet)
-	var fragen := []
-	tablet.frage = func(text: String, danach: Callable) -> void: fragen.append([text, danach])
-	tablet.server.erster_port = 18060 # Nicht dort, wo vielleicht gerade jemand arbeitet.
-	_pruefe(tablet.teile(t, SEITE, GEHEIM, "127.0.0.1") == "", "Startet")
-	var zweiter := Server.new()
-	root.add_child(zweiter)
-	zweiter.erster_port = tablet.server.port
-	_pruefe(zweiter.starte(SEITE, "127.0.0.1") == "" and zweiter.port > tablet.server.port, "Ein zweites Godot weicht auf den naechsten Port aus")
-	zweiter.queue_free()
+	var questions := []
+	tablet.ask = func(text: String, afterwards: Callable) -> void: questions.append([text, afterwards])
+	tablet.server.first_port = 18060 # Not where someone may be working right now.
+	_check(tablet.parts(t, SIDE, SECRET, "127.0.0.1") == "", "Starts")
+	var second_index := Server.new()
+	root.add_child(second_index)
+	second_index.first_port = tablet.server.port
+	_check(second_index.start_up(SIDE, "127.0.0.1") == "" and second_index.port > tablet.server.port, "A second Godot switches to the next port")
+	second_index.queue_free()
 	var basis := "http://127.0.0.1:%d" % tablet.server.port
-	_pruefe(tablet.adresse("1.2.3.4") == "http://1.2.3.4:%d/#k=%s" % [tablet.server.port, GEHEIM], "Adresse enthaelt den Schluessel hinter dem #")
-	var a := await _hole(basis + "/")
-	_pruefe(a.code == 200 and a.inhalt.get_string_from_utf8() == "<h1>Hallo</h1>", "Liefert die Startseite")
-	a = await _hole(basis + "/index.wasm")
-	_pruefe(a.code == 200 and a.inhalt == gross, "Liefert grosse Dateien vollstaendig")
-	_pruefe((await _hole(basis + "/icons/see.svg")).code == 200, "Liefert Icons")
-	_pruefe((await _hole(basis + "/../project.godot")).code == 404 and (await _hole(basis + "/project.godot")).code == 404, "Gibt keine Projektdateien heraus")
-	_pruefe((await _hole(basis + "/godot/karte")).code == 403, "Karte nur mit Schluessel")
-	_pruefe((await _hole(basis + "/godot/karte", ["X-Schluessel: falsch"])).code == 403, "Falscher Schluessel hilft nicht")
-	var mit := PackedStringArray(["X-Schluessel: " + GEHEIM])
-	a = await _hole(basis + "/godot/karte", mit)
-	var web := _einzeln(Paket.entpacke(a.inhalt))
-	_pruefe(a.code == 200 and web.fehler == "" and web.karte == Tablet.kennung(t), "Karte mit Schluessel")
-	_pruefe((await _hole(basis + "/godot/karte", [], _antwort(web.daten, web.karte, web.stand))).code == 403, "Senden nur mit Schluessel")
+	_check(tablet.address("1.2.3.4") == "http://1.2.3.4:%d/#k=%s" % [tablet.server.port, SECRET], "Address contains the key after the #")
+	var a := await _fetch(basis + "/")
+	_check(a.code == 200 and a.content.get_string_from_utf8() == "<h1>Hallo</h1>", "Serves the start page")
+	a = await _fetch(basis + "/index.wasm")
+	_check(a.code == 200 and a.content == big, "Serves large files completely")
+	_check((await _fetch(basis + "/icons/lake.svg")).code == 200, "Serves icons")
+	_check((await _fetch(basis + "/../project.godot")).code == 404 and (await _fetch(basis + "/project.godot")).code == 404, "Gives out no project files")
+	_check((await _fetch(basis + "/godot/map")).code == 403, "Map only with key")
+	_check((await _fetch(basis + "/godot/map", ["X-Schluessel: wrong"])).code == 403, "A wrong key does not help")
+	var with := PackedStringArray(["X-Key: " + SECRET])
+	a = await _fetch(basis + "/godot/map", with)
+	var web := _individual(Package.unpack(a.content))
+	_check(a.code == 200 and web.error == "" and web.map == Tablet.ident(t), "Map with key")
+	_check((await _fetch(basis + "/godot/map", [], _response(web.data, web.map, web.state))).code == 403, "Sending only with key")
 
-	var vorher := t.daten.gesamt()
-	var p := Pinsel.new()
-	p.werkzeug = Pinsel.Werkzeug.HOEHER
+	var previous := t.data.total()
+	var p := Brush.new()
+	p.active_tool = Brush.Tool.RAISE
 	p.radius = 5.0
-	_strich(p, web.daten, Vector2(-10, 10))
-	a = await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
-	var antwort: Dictionary = JSON.parse_string(a.inhalt.get_string_from_utf8())
-	_pruefe(a.code == 200 and t.daten.hoehen == web.daten.hoehen and fragen.is_empty(), "Aenderung landet ohne Rueckfrage in Godot")
-	_pruefe(t.daten.zonen.count(1) > 0 and t.daten.zonen_typen.size() == 1, "Spawn-Zonen bleiben dabei erhalten")
-	_pruefe(antwort.staende == { web.karte: Paket.stand(t.daten) }, "Das Tablet erfaehrt den neuen Stand")
-	t.wende_an(vorher)
-	_pruefe(Paket.stand(t.daten) == web.stand, "Rueckgaengig stellt alles wieder her")
+	_stroke(p, web.data, Vector2(-10, 10))
+	a = await _fetch(basis + "/godot/map", with, _response(web.data, web.map, web.state))
+	var response: Dictionary = JSON.parse_string(a.content.get_string_from_utf8())
+	_check(a.code == 200 and t.data.heights == web.data.heights and questions.is_empty(), "Change lands in Godot without asking")
+	_check(t.data.zones.count(1) > 0 and t.data.zone_types.size() == 1, "Spawn zones are kept")
+	_check(response.states == { web.map: Package.state(t.data) }, "The tablet learns the new state")
+	t.apply_state(previous)
+	_check(Package.state(t.data) == web.state, "Undo restores everything")
 
-	_strich(p, t.daten, Vector2(15, -5)) # In Godot weitergemalt.
-	var hier := t.daten.hoehen.duplicate()
-	a = await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
-	_pruefe(a.code == 200 and fragen.size() == 1 and t.daten.hoehen == hier, "Hat sich Godot geaendert, fragt es erst nach")
-	_pruefe((await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))).code == 409, "Solange die Frage offen ist, geht nichts Zweites")
-	fragen[0][1].call(false)
-	_pruefe(t.daten.hoehen == hier, "Abgelehnt aendert nichts")
-	await _hole(basis + "/godot/karte", mit, _antwort(web.daten, web.karte, web.stand))
-	fragen[1][1].call(true)
-	_pruefe(t.daten.hoehen == web.daten.hoehen, "Angenommen ersetzt die Karte")
-	await _hole(basis + "/godot/karte", mit, _antwort(TerrainDaten.neu(64), web.karte, Paket.stand(t.daten), true))
-	_pruefe(fragen.size() == 3 and fragen[2][0].contains("andere Karte"), "Eine ganz andere Karte fragt immer nach")
-	fragen[2][1].call(false)
-	_pruefe((await _hole(basis + "/godot/karte", mit, _antwort(web.daten, "woanders|.", web.stand))).code == 409, "Die Karte einer anderen Szene wird abgelehnt")
-	_pruefe((await _hole(basis + "/godot/karte", mit, "Unsinn, kein Paket".to_utf8_buffer())).code == 409, "Unsinn wird abgelehnt")
-	var modelle := Paket.entpacke((await _hole(basis + "/godot/karte/modelle", mit)).inhalt)
-	_pruefe(modelle.fehler == "" and modelle.karten[0].daten.typen[0].szenen[0] is PackedScene and (await _hole(basis + "/godot/karte/modelle")).code == 403 and (await _hole(basis + "/godot/sonstwas/modelle", mit)).code == 404, "Mit echten Modellen holt es der Browser an einer eigenen Adresse")
-	await _pruefe_mehrere(tablet, t, basis + "/godot/karte", mit, fragen)
-	tablet.beende()
-	_pruefe((await _hole(basis + "/")).code == 0, "Nach dem Beenden antwortet niemand mehr")
+	_stroke(p, t.data, Vector2(15, -5)) # Painting continued in Godot.
+	var here := t.data.heights.duplicate()
+	a = await _fetch(basis + "/godot/map", with, _response(web.data, web.map, web.state))
+	_check(a.code == 200 and questions.size() == 1 and t.data.heights == here, "If Godot has changed, it asks first")
+	_check((await _fetch(basis + "/godot/map", with, _response(web.data, web.map, web.state))).code == 409, "While the question is open, nothing else gets through")
+	questions[0][1].call(false)
+	_check(t.data.heights == here, "Declining changes nothing")
+	await _fetch(basis + "/godot/map", with, _response(web.data, web.map, web.state))
+	questions[1][1].call(true)
+	_check(t.data.heights == web.data.heights, "Accepting replaces the map")
+	await _fetch(basis + "/godot/map", with, _response(TerrainData.create_new(64), web.map, Package.state(t.data), true))
+	_check(questions.size() == 3 and questions[2][0].contains("different map"), "A completely different map always asks")
+	questions[2][1].call(false)
+	_check((await _fetch(basis + "/godot/map", with, _response(web.data, "elsewhere|.", web.state))).code == 409, "The map of another scene is rejected")
+	_check((await _fetch(basis + "/godot/map", with, "Nonsense, not a package".to_utf8_buffer())).code == 409, "Nonsense is rejected")
+	var models := Package.unpack((await _fetch(basis + "/godot/map/models", with)).content)
+	_check(models.error == "" and models.maps[0].data.types[0].scenes[0] is PackedScene and (await _fetch(basis + "/godot/map/models")).code == 403 and (await _fetch(basis + "/godot/sonstwas/models", with)).code == 404, "With real models the browser fetches it from a separate address")
+	await _check_several(tablet, t, basis + "/godot/map", with, questions)
+	tablet.finish()
+	_check((await _fetch(basis + "/")).code == 0, "After stopping, nobody answers anymore")
 	tablet.queue_free()
-	DirAccess.remove_absolute(SEITE)
+	DirAccess.remove_absolute(SIDE)
 
 
-## Zwei Nachbarn mit eigenem Aussehen und eigenen Typen reisen mit.
-func _pruefe_mehrere(tablet: Tablet, t: TerrainWelt, url: String, mit: PackedStringArray, fragen: Array) -> void:
-	print("Mehrere Karten")
-	var welten: Array[TerrainWelt] = [t]
-	for ort: Vector3 in [Vector3(64, 2, 0), Vector3(0, 0, 64)]:
-		var w := TerrainWelt.new()
-		w.name = "Nachbar%d" % welten.size()
-		w.aussehen = t.aussehen
-		w.daten = TerrainDaten.neu(64)
-		w.position = ort
+## Two neighbors with their own appearance and their own types travel along.
+func _check_several(tablet: Tablet, t: TerrainWorld, url: String, with: PackedStringArray, questions: Array) -> void:
+	print("Several maps")
+	var worlds: Array[TerrainWorld] = [t]
+	for pos: Vector3 in [Vector3(64, 2, 0), Vector3(0, 0, 64)]:
+		var w := TerrainWorld.new()
+		w.name = "Neighbor%d" % worlds.size()
+		w.appearance = t.appearance
+		w.data = TerrainData.create_new(64)
+		w.position = pos
 		t.add_child(w)
 		w.owner = t
-		welten.append(w)
-	var baum := TerrainObjektTyp.new()
-	baum.name = "Nur nebenan"
-	baum.szenen = [_szene(Vector3(1, 2, 1), Color.GREEN)]
-	welten[1].daten.typen = [baum]
-	welten[1].daten.objekte = [PackedFloat32Array(range(TerrainDaten.SCHRITT))]
-	welten[2].aussehen = TerrainAussehen.new()
-	welten[2].aussehen.wiese = Color.BLUE
-	for w in welten:
-		w.add_to_group(&"terrain_welt_editor") # Im Editor geschieht das von selbst.
-	fragen.clear()
-	var web := Paket.entpacke((await _hole(url, mit)).inhalt)
-	_pruefe(web.fehler == "" and web.karten.size() == 3, "Die Nachbarn kommen mit %s" % web.fehler)
-	_pruefe(range(3).all(func(i: int) -> bool: return web.karten[i].karte == Tablet.kennung(welten[i]) and web.karten[i].ort.is_equal_approx(welten[i].position)), "Jede steht an ihrem Platz")
-	_pruefe(web.karten[0].aussehen == web.karten[1].aussehen and web.karten[2].aussehen.wiese.is_equal_approx(Color.BLUE), "Gleiches Aussehen reist einmal, eigenes bleibt eigen")
-	_pruefe(web.karten[0].daten.typen[0].name == "Eigener Turm" and web.karten[1].daten.typen[0].name == "Nur nebenan", "Ungespeicherte Typen zweier Karten werden nicht verwechselt")
-	# Der eigene Baum von nebenan laesst sich auch auf die erste Karte setzen.
-	web.karten[0].daten.typen.append(web.karten[1].daten.typen[0])
-	web.karten[0].daten.objekte.append(PackedFloat32Array(range(TerrainDaten.SCHRITT)))
-	web.karten[1].daten.hoehen[500] = 7.0
-	var senden: Array[Dictionary] = []
+		worlds.append(w)
+	var tree := TerrainObjectType.new()
+	tree.name = "Nur next_door"
+	tree.scenes = [_scene(Vector3(1, 2, 1), Color.GREEN)]
+	worlds[1].data.types = [tree]
+	worlds[1].data.objects = [PackedFloat32Array(range(TerrainData.STEP_SIZE))]
+	worlds[2].appearance = TerrainAppearance.new()
+	worlds[2].appearance.meadow = Color.BLUE
+	for w in worlds:
+		w.add_to_group(&"terrain_world_editor") # In the editor this happens by itself.
+	questions.clear()
+	var web := Package.unpack((await _fetch(url, with)).content)
+	_check(web.error == "" and web.maps.size() == 3, "The neighbors come along %s" % web.error)
+	_check(range(3).all(func(i: int) -> bool: return web.maps[i].map == Tablet.ident(worlds[i]) and web.maps[i].pos.is_equal_approx(worlds[i].position)), "Each one is in its place")
+	_check(web.maps[0].appearance == web.maps[1].appearance and web.maps[2].appearance.meadow.is_equal_approx(Color.BLUE), "The same appearance travels once, a custom one stays its own")
+	_check(web.maps[0].data.types[0].name == "Eigener Turm" and web.maps[1].data.types[0].name == "Nur next_door", "Unsaved types of two maps are not mixed up")
+	# The custom tree from next door can also be placed on the first map.
+	web.maps[0].data.types.append(web.maps[1].data.types[0])
+	web.maps[0].data.objects.append(PackedFloat32Array(range(TerrainData.STEP_SIZE)))
+	web.maps[1].data.heights[500] = 7.0
+	var sending: Array[Dictionary] = []
 	for i in 2:
-		senden.append({ daten = web.karten[i].daten, karte = web.karten[i].karte, stand = web.karten[i].stand, ersetzt = false })
-	var alt := [Paket.stand(t.daten), Paket.stand(welten[2].daten)]
-	var schritte := []
-	var bisher := tablet.uebernimm
-	tablet.uebernimm = func(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
-		schritte.append(liste.size())
-		bisher.call(liste, objekte)
-	var a := await _hole(url, mit, Paket.packe_antwort(senden))
-	_pruefe(a.code == 200 and schritte == [2] and t.daten.typen[-1] == baum and welten[1].daten.hoehen[500] == 7.0, "Beide geaenderten Karten kommen in einem Schritt an %s" % a.inhalt.get_string_from_utf8().left(200))
-	_pruefe(Paket.stand(welten[2].daten) == alt[1], "Die dritte bleibt, wie sie ist")
-	var staende: Dictionary = JSON.parse_string(a.inhalt.get_string_from_utf8()).staende
-	_pruefe(staende == { senden[0].karte: Paket.stand(t.daten), senden[1].karte: Paket.stand(welten[1].daten) }, "Zu jeder kommt der neue Stand zurueck")
-	# Eine davon hat sich in Godot geaendert: Nur nach ihr wird gefragt.
-	for s in senden:
-		s.stand = staende[s.karte]
-		s.daten.hoehen[900] = 3.0
-	welten[1].daten.hoehen[1] = 5.0
-	a = await _hole(url, mit, Paket.packe_antwort(senden))
-	_pruefe(fragen.size() == 1 and fragen[0][0].contains("Nachbar1") and not fragen[0][0].contains(String(t.name) + "“"), "Gefragt wird nur nach der, die sich geaendert hat")
-	_pruefe(t.daten.hoehen[900] == 3.0 and welten[1].daten.hoehen[900] == 0.0, "Die andere ist schon da")
-	fragen[0][1].call(true)
-	_pruefe(welten[1].daten.hoehen[900] == 3.0, "Nach dem Ja auch sie")
-	senden[1].karte = "gibt es nicht"
-	senden[0].daten.hoehen[900] = 9.0
-	a = await _hole(url, mit, Paket.packe_antwort(senden))
-	_pruefe(a.code == 409 and t.daten.hoehen[900] == 3.0, "Fehlt eine in Godot, kommt keine an")
-	tablet.uebernimm = bisher
+		sending.append({ data = web.maps[i].data, map = web.maps[i].map, state = web.maps[i].state, replaced = false })
+	var old := [Package.state(t.data), Package.state(worlds[2].data)]
+	var steps := []
+	var so_far := tablet.adopt
+	tablet.adopt = func(list: Array[Dictionary], objects: Array[Dictionary]) -> void:
+		steps.append(list.size())
+		so_far.call(list, objects)
+	var a := await _fetch(url, with, Package.pack_response(sending))
+	_check(a.code == 200 and steps == [2] and t.data.types[-1] == tree and worlds[1].data.heights[500] == 7.0, "Both changed maps arrive in one step %s" % a.content.get_string_from_utf8().left(200))
+	_check(Package.state(worlds[2].data) == old[1], "The third stays as it is")
+	var states: Dictionary = JSON.parse_string(a.content.get_string_from_utf8()).states
+	_check(states == { sending[0].map: Package.state(t.data), sending[1].map: Package.state(worlds[1].data) }, "The new state comes back for each one")
+	# One of them has changed in Godot: only that one is asked about.
+	for s in sending:
+		s.state = states[s.map]
+		s.data.heights[900] = 3.0
+	worlds[1].data.heights[1] = 5.0
+	a = await _fetch(url, with, Package.pack_response(sending))
+	_check(questions.size() == 1 and questions[0][0].contains("Neighbor1") and not questions[0][0].contains(String(t.name) + "“"), "Only the one that has changed is asked about")
+	_check(t.data.heights[900] == 3.0 and worlds[1].data.heights[900] == 0.0, "The other is already there")
+	questions[0][1].call(true)
+	_check(worlds[1].data.heights[900] == 3.0, "After the yes, so is this one")
+	sending[1].map = "does not exist"
+	sending[0].data.heights[900] = 9.0
+	a = await _fetch(url, with, Package.pack_response(sending))
+	_check(a.code == 409 and t.data.heights[900] == 3.0, "If one is missing in Godot, none arrives")
+	tablet.adopt = so_far
 	for i in [1, 2]:
-		welten[i].free()
-	_pruefe(tablet.gruppe().size() == 1, "Geloeschte Nachbarn sind nicht mehr dabei")
+		worlds[i].free()
+	_check(tablet.group().size() == 1, "Deleted neighbors are no longer included")
 
 
-func _pruefe_download() -> void:
-	print("Seite im Entwicklungsprojekt")
-	var a := Aktualisierung.new()
+func _check_download() -> void:
+	print("Page in the development project")
+	var a := Updater.new()
 	root.add_child(a)
-	a.webseite_gebaut = "user://gibt_es_nicht.zip"
-	_pruefe((await a.lade_webseite()).fehler != "", "Ohne gebaute Seite gibt es einen Hinweis")
+	a.web_page_built = "user://does_not_exist.zip"
+	_check((await a.load_web_page()).error != "", "Without a built page there is a hint")
 	a.queue_free()
 
 #endregion

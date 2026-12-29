@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_uybay"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/flower_1.tscn" id="2_4fsw5"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/flower_2.tscn" id="3_a7gwy"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/flower_3.tscn" id="4_so3vv"]
+
+[resource]
+script = ExtResource("1_uybay")
+name = "Flowers"
+category = 6
+scenes = Array[PackedScene]([ExtResource("2_4fsw5"), ExtResource("3_a7gwy"), ExtResource("4_so3vv")])
+spacing = 1.1
+view_distance = 60.0
+auto_collision = false
+scale_min = 0.8
+scale_max = 1.25

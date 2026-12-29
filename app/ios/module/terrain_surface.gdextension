@@ -1,0 +1,8 @@
+; Kept here where Godot does not look: on a PC the module does not exist, and the editor would report an error at every
+; start. The workflow copies this file to app/ios before exporting.
+[configuration]
+entry_symbol = "terrain_surface_init"
+compatibility_minimum = "4.8"
+
+[libraries]
+ios.release = "res://app/ios/bin/libterrain_surface.ios.template_release.arm64.dylib"

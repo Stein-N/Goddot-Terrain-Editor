@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_jtq5y"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/ivy_1.tscn" id="2_d1m0w"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/ivy_2.tscn" id="3_ysij1"]
+
+[resource]
+script = ExtResource("1_jtq5y")
+name = "Ivy"
+category = 6
+scenes = Array[PackedScene]([ExtResource("2_d1m0w"), ExtResource("3_ysij1")])
+spacing = 1.5
+location = 2
+view_distance = 120.0
+auto_collision = false
+scale_min = 0.8
+scale_max = 1.35

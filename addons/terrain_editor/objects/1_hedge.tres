@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_vydod"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/hedge.tscn" id="2_x7b2x"]
+
+[resource]
+script = ExtResource("1_vydod")
+name = "Hedge"
+category = 5
+kind = 0
+scenes = Array[PackedScene]([ExtResource("2_x7b2x")])

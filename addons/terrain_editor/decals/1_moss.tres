@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainDecalType" format=3]
+
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/moss_1.res" id="1_0nsdx"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/moss_2.res" id="2_lyx02"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/moss_1_normal.res" id="3_cw8jk"]
+[ext_resource type="Texture2D" path="res://addons/terrain_editor/decals/moss_2_normal.res" id="4_bdgdn"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_decal_type.gd" id="5_dw3vt"]
+
+[resource]
+script = ExtResource("5_dw3vt")
+name = "Moss"
+images = Array[Texture2D]([ExtResource("1_0nsdx"), ExtResource("2_lyx02")])
+normal_images = Array[Texture2D]([ExtResource("3_cw8jk"), ExtResource("4_bdgdn")])
+size = 1.2
+spacing = 0.7

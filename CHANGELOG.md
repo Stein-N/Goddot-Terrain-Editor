@@ -1,6 +1,18 @@
-# Änderungen
+# Changes
 
-Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
+The section for a version becomes the text of its release on GitHub. Up to 2.1.0 they are in German.
+
+## 3.0.0
+
+**The add-on is now completely in English:** the toolbar, dialogs, tablet page and app, but also all files, classes, functions and properties. Older projects have to be converted once.
+
+- **Converting an older project:** After the update Godot restarts, and the add-on offers to do it for you. It renames `terrain_objekte/` to `terrain_objects/` and adjusts scenes, maps, types and your own scripts to the new names. Before that it copies every file it touches to `.godot/terrain_editor_update/before_english/`. Making your own backup first is still a good idea
+- **Rings and rectangles:** River, Road, Walls, Jetties, Bushes, Flowers and Objects can draw just an *Outline*, for example a hedge around a garden or a river around a castle. The inside stays empty
+- **Resizing shapes:** With *Edit line*, closed shapes get a frame. Its corners make them larger or smaller in proportion, its sides change only the width or the depth, and the cross in the middle moves them
+- **Roads with a hard edge:** *Hard edge* ends a road exactly at its edge or curb, without grass and stones blending into each other. Brushes no longer change such a road, neither its surface nor its height. Existing roads get it with *Edit line*
+- Rivers drawn by hand that end where they started close into a ring
+- All of this also works on the tablet, in the browser and in the app
+- App and add-on must both be version 3.0.0
 
 ## 2.1.0
 

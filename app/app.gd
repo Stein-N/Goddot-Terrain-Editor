@@ -1,178 +1,178 @@
 extends Node
-## Der Terrain-Editor als App fuer iPad und iPhone.
+## The terrain editor as an app for iPad and iPhone.
 ##
-## Gemalt wird mit web/web_editor.gd, hier aber nativ und mit Metal statt im Browser. Die Bedienung ist dieselbe Seite wie im
-## Web, web/huelle.html, durchsichtig ueber dem Bild. Sie weiss auch, ob ein Stift oder ein Finger das Glas beruehrt, das
-## sagt Godot auf iOS nicht. Das native Modul in app/ios zeigt sie an und reicht Nachrichten hin und her:
-##   starte(html), fuehre_aus(js), nimm() -> Zeilen, scanne(), teile(pfad)
-## Am PC tritt tools/app_bruecke_pc.gd an seine Stelle, dort laeuft die Bedienung in einem Browser.
+## Painting is done with web/web_editor.gd, but here natively and with Metal instead of in the browser. The interface is the same page as on
+## the web, web/huelle.html, transparent on top of the picture. It also knows whether a pen or a finger touches the glass, which
+## Godot does not tell on iOS. The native module in app/ios displays it and passes messages back and forth:
+##   start_up(html), execute(js), take() -> lines, scan(), share(path)
+## On a PC, tools/app_bridge_pc.gd takes its place; there the interface runs in a browser.
 
-const Verbindung := preload("app_verbindung.gd")
+const Link := preload("app_connection.gd")
 const Web := preload("app_web.gd")
-const Paket := preload("res://addons/terrain_editor/terrain_paket.gd")
-const Vorwaermen := preload("res://web/web_vorwaermen.gd")
-const HUELLE := "res://web/huelle.html"
-const SYMBOLE := "res://app/symbole.json" ## Alle SVGs des Addons, denn im Export stecken sonst nur kleine Bilder davon.
-const EINSTELLUNGEN := "user://app.cfg"
+const Package := preload("res://addons/terrain_editor/terrain_package.gd")
+const WarmUp := preload("res://web/web_warm_up.gd")
+const SHELL := "res://web/shell.html"
+const SYMBOLS := "res://app/symbols.json" ## All SVGs of the add-on, because an export otherwise only contains small images of them.
+const SETTINGS := "user://app.cfg"
 
-var verbindung := Verbindung.new()
+var link := Link.new()
 var web := Web.new()
-var bruecke: Object
+var bridge: Object
 var editor: Node3D
 
-var _namen := true ## Stehen beim Bewegen die Namen ueber den Objekten?
-var _arbeitet := false
+var _names := true ## Are the names shown above the objects while moving them?
+var _working := false
 
 
 func _ready() -> void:
-	add_child(verbindung)
-	verbindung.fortschritt.connect(web.fortschritt)
-	web.ruf = func(js: String) -> void: bruecke.fuehre_aus(js)
-	web.will_senden.connect(_sende)
-	web.will_teilen.connect(_teile)
+	add_child(link)
+	link.progress.connect(web.progress)
+	web.invocation = func(js: String) -> void: bridge.execute(js)
+	web.wants_send.connect(_send)
+	web.wants_share.connect(_share)
 	var c := ConfigFile.new()
-	if c.load(EINSTELLUNGEN) == OK:
-		verbindung.stelle_ein(String(c.get_value("godot", "adresse", "")))
-		verbindung.mit_modellen = bool(c.get_value("godot", "modelle", false))
-		_namen = bool(c.get_value("ansicht", "namen", true))
-	if bruecke == null: # Tests setzen ihre eigene ein.
-		if ClassDB.class_exists(&"TerrainOberflaeche"):
-			bruecke = ClassDB.instantiate(&"TerrainOberflaeche")
-		elif ResourceLoader.exists("res://tools/app_bruecke_pc.gd"):
-			bruecke = load("res://tools/app_bruecke_pc.gd").new()
-	if bruecke == null:
-		push_error("Das Modul fuer die Oberflaeche fehlt.")
+	if c.load(SETTINGS) == OK:
+		link.apply_settings(String(c.get_value("godot", "address", "")))
+		link.with_models = bool(c.get_value("godot", "models", false))
+		_names = bool(c.get_value("view", "names", true))
+	if bridge == null: # Tests put in their own.
+		if ClassDB.class_exists(&"TerrainSurface"):
+			bridge = ClassDB.instantiate(&"TerrainSurface")
+		elif ResourceLoader.exists("res://tools/app_bridge_pc.gd"):
+			bridge = load("res://tools/app_bridge_pc.gd").new()
+	if bridge == null:
+		push_error("The interface module is missing.")
 		return
-	bruecke.starte(seite(verbindung.adresse(), not verbindung.letztes().is_empty(), verbindung.mit_modellen, _namen))
+	bridge.start_up(side(link.address(), not link.last_package().is_empty(), link.with_models, _names))
 
 
 func _process(_delta: float) -> void:
-	if bruecke == null:
+	if bridge == null:
 		return
-	for zeile in String(bruecke.nimm()).split("\n", false):
-		if zeile.begins_with("a|"):
-			_befiehl(zeile.get_slice("|", 1), zeile.split("|", true, 2)[-1])
+	for text_row in String(bridge.take()).split("\n", false):
+		if text_row.begins_with("a|"):
+			_command(text_row.get_slice("|", 1), text_row.split("|", true, 2)[-1])
 		elif editor:
-			web.post.append(zeile)
+			web.post.append(text_row)
 
 
-## Die Seite aus dem Web, hergerichtet fuer die App: ohne Engine, dafuer mit den Symbolen darin.
-static func seite(adresse := "", mit_letzter := false, mit_modellen := false, namen := true) -> String:
+## The page from the web, prepared for the app: without the engine, but with the icons inside.
+static func side(address := "", with_last := false, with_models := false, names := true) -> String:
 	var icons := {}
-	var svgs: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SYMBOLE))
+	var svgs: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SYMBOLS))
 	for name_: String in svgs:
 		icons[name_] = "data:image/svg+xml;base64," + Marshalls.utf8_to_base64(svgs[name_])
-	var kopf := "<script>window.APP = %s;</script>" % Web.als_js({ icons = icons, adresse = adresse, letzte = mit_letzter, modelle = mit_modellen, namen = namen }).replace("</", "<\\/")
-	return FileAccess.get_file_as_string(HUELLE).replace("$GODOT_HEAD_INCLUDE", kopf).replace("<script src=\"$GODOT_URL\"></script>", "") \
+	var head := "<script>window.APP = %s;</script>" % Web.as_js({ icons = icons, address = address, latest = with_last, models = with_models, names = names }).replace("</", "<\\/")
+	return FileAccess.get_file_as_string(SHELL).replace("$GODOT_HEAD_INCLUDE", head).replace("<script src=\"$GODOT_URL\"></script>", "") \
 			.replace("$GODOT_CONFIG", "{}").replace("$GODOT_THREADS_ENABLED", "false").replace("$GODOT_PROJECT_NAME", "Terrain Editor")
 
 
-func _rufe(name_: String, werte := []) -> void:
-	bruecke.fuehre_aus("terrainApp.%s(%s)" % [name_, ",".join(werte.map(Web.als_js))])
+func _invoke(name_: String, values := []) -> void:
+	bridge.execute("terrainApp.%s(%s)" % [name_, ",".join(values.map(Web.as_js))])
 
 
-func _befiehl(was: String, wert: String) -> void:
-	match was:
-		"melde": print("Oberflaeche: " + wert)
-		"datei": web.datei = wert
-		"scanne": bruecke.scanne()
-		"modelle":
-			verbindung.mit_modellen = wert == "1"
-			_merke_einstellungen()
-		"namen":
-			_namen = wert == "1"
-			_merke_einstellungen()
-		"verbinde", "gescannt":
-			if not verbindung.stelle_ein(wert):
-				_rufe("fehler", ["Das ist kein Code aus dem Terrain Editor. In Godot findest du ihn unter „Auf dem Tablet bearbeiten“."])
+func _command(what: String, value: String) -> void:
+	match what:
+		"report": print("Surface: " + value)
+		"file": web.file = value
+		"scan": bridge.scan()
+		"models":
+			link.with_models = value == "1"
+			_remember_settings()
+		"names":
+			_names = value == "1"
+			_remember_settings()
+		"connect_to", "scanned":
+			if not link.apply_settings(value):
+				_invoke("error", ["This is not a code from the Terrain Editor. In Godot you find it under “Edit on tablet”."])
 				return
-			_hole()
-		"hole": _hole()
-		"letzte": _starte(verbindung.letztes())
-		"ohne": _starte(PackedByteArray())
-		"neu_geladen": # iOS hat die Oberflaeche neu gestartet, der Editor lief weiter.
+			_fetch()
+		"fetch_map": _fetch()
+		"latest": _start_up(link.last_package())
+		"without": _start_up(PackedByteArray())
+		"new_loaded": # iOS restarted the interface while the editor kept running.
 			if editor:
-				web.bereit(editor._katalog.als_json(), editor._w.name)
-				web.ungesendet(editor._ungesendet)
-				editor._melde_zustand()
-				editor._melde_karten()
+				web.ready(editor._catalog.as_json(), editor._w.name)
+				web.unsent(editor._unsent)
+				editor._report_status()
+				editor._report_maps()
 
 
-## Holt die Karten. Laeuft der Editor schon, tauscht er sie aus.
-func _hole() -> void:
-	if _arbeitet:
+## Fetches the maps. If the editor is already running, it swaps them.
+func _fetch() -> void:
+	if _working:
 		return
-	_arbeitet = true
-	var a := await verbindung.hole_karten()
-	_arbeitet = false
-	if a.fehler:
-		_rufe("fehler", [a.fehler])
+	_working = true
+	var a := await link.get_maps()
+	_working = false
+	if a.error:
+		_invoke("error", [a.error])
 		return
-	_merke_einstellungen()
-	_starte(a.inhalt)
+	_remember_settings()
+	_start_up(a.content)
 
 
-func _merke_einstellungen() -> void:
+func _remember_settings() -> void:
 	var c := ConfigFile.new()
-	c.set_value("godot", "adresse", verbindung.adresse())
-	c.set_value("godot", "modelle", verbindung.mit_modellen)
-	c.set_value("ansicht", "namen", _namen)
-	c.save(EINSTELLUNGEN)
+	c.set_value("godot", "address", link.address())
+	c.set_value("godot", "models", link.with_models)
+	c.set_value("view", "names", _names)
+	c.save(SETTINGS)
 
 
-func _starte(paket: PackedByteArray) -> void:
-	web.fortschritt("Packe Assets aus …", 0, 0)
-	for i in 4: # Der Text soll schon dastehen, wenn gleich alles steht.
+func _start_up(package: PackedByteArray) -> void:
+	web.progress("Unpacking assets …", 0, 0)
+	for i in 4: # The text should already be visible when everything is about to freeze.
 		await get_tree().process_frame
-	web.karten_paket = paket
-	if editor and paket:
-		web.post.append("b|geholt|")
+	web.map_package = package
+	if editor and package:
+		web.post.append("b|fetched_data|")
 		return
 	if editor:
 		return
-	# Was hier ausgepackt wird, benutzt der Editor gleich wieder. So steht dabei schon eine Anzeige im Bild.
-	var liste: Array[TerrainAussehen] = [null]
-	var p := Paket.entpacke(paket, verbindung.speicher.lies) if paket else { fehler = "leer" }
-	if p.fehler == "":
-		liste.assign(p.karten.map(func(k: Dictionary) -> TerrainAussehen: return k.aussehen))
-	await Vorwaermen.bereite_texturen_vor(get_tree(), liste, web.fortschritt)
+	# What is unpacked here is used by the editor right afterwards. This way a progress display is already on screen meanwhile.
+	var list: Array[TerrainAppearance] = [null]
+	var p := Package.unpack(package, link.storage.read) if package else { error = "empty" }
+	if p.error == "":
+		list.assign(p.maps.map(func(k: Dictionary) -> TerrainAppearance: return k.appearance))
+	await WarmUp.prepare_textures(get_tree(), list, web.progress)
 	editor = load("res://web/web_editor.tscn").instantiate()
 	editor._web = web
-	editor.get_node("TerrainWelt").alles_bereit = true # Lieber jetzt laenger laden als spaeter beim Malen haengen.
-	editor._teile = verbindung.speicher.lies
-	_stelle_licht_ein()
+	editor.get_node("TerrainWorld").everything_ready = true # Better to load longer now than to stutter later while painting.
+	editor._parts = link.storage.read
+	_apply_light()
 	add_child(editor)
 
 
-## Licht und Schatten der Szene sind auf den Browser abgestimmt, der mit OpenGL zeichnet. Mit Metal und Vulkan gelten
-## dieselben Werte wie in den Beispielszenen.
-func _stelle_licht_ein() -> void:
+## Light and shadows of the scene are tuned for the browser, which draws with OpenGL. With Metal and Vulkan the
+## same values apply as in the example scenes.
+func _apply_light() -> void:
 	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
 		return
-	var sonne: DirectionalLight3D = editor.get_node("Sonne")
-	sonne.light_energy = 1.15
-	sonne.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	var umgebung: Environment = editor.get_node("Umgebung").environment
-	umgebung.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	umgebung.ambient_light_energy = 1.0
+	var sun: DirectionalLight3D = editor.get_node("Sun")
+	sun.light_energy = 1.15
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	var surroundings: Environment = editor.get_node("Surroundings").environment
+	surroundings.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	surroundings.ambient_light_energy = 1.0
 
 
-func _sende(inhalt: PackedByteArray) -> void:
-	web._rufe("sendet", [true])
-	var a := await verbindung.sende(inhalt)
-	if a.fehler:
-		web._rufe("sendet", [false])
-		web.hinweis(a.fehler)
+func _send(content: PackedByteArray) -> void:
+	web._invoke("is_sending", [true])
+	var a := await link.send(content)
+	if a.error:
+		web._invoke("is_sending", [false])
+		web.hint(a.error)
 		return
-	web.post.append("b|gesendet|" + JSON.stringify(a.staende))
-	web._rufe("gesendet", [a.text])
+	web.post.append("b|sent|" + JSON.stringify(a.states))
+	web._invoke("sent", [a.text])
 
 
-func _teile(inhalt: PackedByteArray) -> void:
-	const PFAD := "user://terrain_karte.res"
-	var datei := FileAccess.open(PFAD, FileAccess.WRITE)
-	if datei == null or not datei.store_buffer(inhalt):
-		web.hinweis("Die Karte ließ sich nicht speichern.")
+func _share(content: PackedByteArray) -> void:
+	const PATH := "user://terrain_map.res"
+	var file := FileAccess.open(PATH, FileAccess.WRITE)
+	if file == null or not file.store_buffer(content):
+		web.hint("The map could not be saved.")
 		return
-	datei.close()
-	bruecke.teile(ProjectSettings.globalize_path(PFAD))
+	file.close()
+	bridge.share(ProjectSettings.globalize_path(PATH))

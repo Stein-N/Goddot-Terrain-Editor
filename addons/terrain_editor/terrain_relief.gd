@@ -1,86 +1,86 @@
 @tool
 extends Resource
-## Reliefkarten der Boeden. Je Bild stehen in Rot und Gruen die Neigung (wie eine Normal Map) und in Blau die Hoehe.
-## Gespeichert als WebP-Daten, damit sie ohne Import und ohne Grafikkarte lesbar sind.
+## Relief maps of the grounds. In each image, red and green hold the inclination (like a normal map) and blue the height.
+## Stored as WebP data, so that they can be read without import and without a graphics card.
 
 const N := 512
 
-@export_storage var bilder: Array[PackedByteArray] = []
+@export_storage var images: Array[PackedByteArray] = []
 
 
-func lies(nummer: int) -> Image:
-	return aus_bytes(bilder[nummer]) if nummer < bilder.size() else null
+func read(number_id: int) -> Image:
+	return from_bytes(images[number_id]) if number_id < images.size() else null
 
 
-static func aus_bytes(bytes: PackedByteArray) -> Image:
-	var bild := Image.new()
-	return _fertig(bild) if bild.load_webp_from_buffer(bytes) == OK else null
+static func from_bytes(bytes: PackedByteArray) -> Image:
+	var image := Image.new()
+	return _finished(image) if image.load_webp_from_buffer(bytes) == OK else null
 
 
-static func _fertig(bild: Image) -> Image:
-	if bild.get_size() != Vector2i(N, N):
-		bild.resize(N, N, Image.INTERPOLATE_LANCZOS)
-	bild.convert(Image.FORMAT_RGBA8)
-	bild.generate_mipmaps()
-	return bild
+static func _finished(image: Image) -> Image:
+	if image.get_size() != Vector2i(N, N):
+		image.resize(N, N, Image.INTERPOLATE_LANCZOS)
+	image.convert(Image.FORMAT_RGBA8)
+	image.generate_mipmaps()
+	return image
 
 
-## Baut eine Reliefkarte aus eigenen Bildern. Ohne Hoehenbild zaehlt die Helligkeit der Textur, ohne
-## Normal Map wird die Neigung aus der Hoehe berechnet.
-static func aus_bildern(textur: Texture2D, normalbild: Texture2D, hoehenbild: Texture2D) -> Image:
-	var quelle := _hole(hoehenbild if hoehenbild else textur)
-	if quelle == null:
+## Builds a relief map from custom images. Without a height map the brightness of the texture counts, without a
+## normal map the inclination is computed from the height.
+static func from_images(texture_image: Texture2D, normal_image: Texture2D, height_image: Texture2D) -> Image:
+	var source := _fetch(height_image if height_image else texture_image)
+	if source == null:
 		return null
-	quelle.convert(Image.FORMAT_L8)
-	# Leicht weichzeichnen, feines Korn ergaebe sonst ein kratziges Relief.
-	quelle.resize(N / 2, N / 2, Image.INTERPOLATE_LANCZOS)
-	quelle.resize(N, N, Image.INTERPOLATE_CUBIC)
-	var bytes := quelle.get_data()
-	var tief := 255
-	var hoch := 0
+	source.convert(Image.FORMAT_L8)
+	# Blur slightly, fine grain would otherwise give a scratchy relief.
+	source.resize(N / 2, N / 2, Image.INTERPOLATE_LANCZOS)
+	source.resize(N, N, Image.INTERPOLATE_CUBIC)
+	var bytes := source.get_data()
+	var deep := 255
+	var high := 0
 	for b in bytes:
-		tief = mini(tief, b)
-		hoch = maxi(hoch, b)
-	var hoehen := PackedFloat32Array()
-	hoehen.resize(N * N)
+		deep = mini(deep, b)
+		high = maxi(high, b)
+	var heights := PackedFloat32Array()
+	heights.resize(N * N)
 	for i in N * N:
-		hoehen[i] = (bytes[i] - tief) / maxf(hoch - tief, 1.0)
-	var bild := aus_hoehen(hoehen, 4.0)
-	var fertige := _hole(normalbild)
-	if fertige:
-		fertige.convert(Image.FORMAT_RGBA8)
-		var ziel := bild.get_data()
-		var n := fertige.get_data()
+		heights[i] = (bytes[i] - deep) / maxf(high - deep, 1.0)
+	var image := from_heights(heights, 4.0)
+	var finished_items := _fetch(normal_image)
+	if finished_items:
+		finished_items.convert(Image.FORMAT_RGBA8)
+		var target := image.get_data()
+		var n := finished_items.get_data()
 		for i in N * N:
-			ziel[i * 3] = n[i * 4]
-			ziel[i * 3 + 1] = n[i * 4 + 1]
-		bild = Image.create_from_data(N, N, false, Image.FORMAT_RGB8, ziel)
-	return _fertig(bild)
+			target[i * 3] = n[i * 4]
+			target[i * 3 + 1] = n[i * 4 + 1]
+		image = Image.create_from_data(N, N, false, Image.FORMAT_RGB8, target)
+	return _finished(image)
 
 
-static func _hole(textur: Texture2D) -> Image:
-	var bild: Image = textur.get_image().duplicate() if textur and textur.get_image() else null
-	if bild == null or (bild.is_compressed() and bild.decompress() != OK):
+static func _fetch(texture_image: Texture2D) -> Image:
+	var image: Image = texture_image.get_image().duplicate() if texture_image and texture_image.get_image() else null
+	if image == null or (image.is_compressed() and image.decompress() != OK):
 		return null
-	bild.clear_mipmaps()
-	bild.resize(N, N, Image.INTERPOLATE_LANCZOS)
-	return bild
+	image.clear_mipmaps()
+	image.resize(N, N, Image.INTERPOLATE_LANCZOS)
+	return image
 
 
-## Neigung aus Hoehen von 0 bis 1. "steil" ist die groesste Tiefe in Bildpunkten. Die Raender kacheln.
-static func aus_hoehen(hoehen: PackedFloat32Array, steil: float) -> Image:
-	var n := roundi(sqrt(hoehen.size()))
+## Inclination from heights of 0 to 1. "steep" is the greatest depth in pixels. The edges tile.
+static func from_heights(heights: PackedFloat32Array, steep: float) -> Image:
+	var n := roundi(sqrt(heights.size()))
 	var bytes := PackedByteArray()
 	bytes.resize(n * n * 3)
 	for y in n:
-		var oben := posmod(y - 1, n) * n
-		var unten := posmod(y + 1, n) * n
+		var top := posmod(y - 1, n) * n
+		var bottom := posmod(y + 1, n) * n
 		for x in n:
 			var i := y * n + x
-			var dx := (hoehen[y * n + posmod(x - 1, n)] - hoehen[y * n + posmod(x + 1, n)]) * 0.5 * steil
-			var dy := (hoehen[unten + x] - hoehen[oben + x]) * 0.5 * steil # Gruen zeigt nach oben, wie in Godot ueblich.
+			var dx := (heights[y * n + posmod(x - 1, n)] - heights[y * n + posmod(x + 1, n)]) * 0.5 * steep
+			var dy := (heights[bottom + x] - heights[top + x]) * 0.5 * steep # Green points up, as is usual in Godot.
 			var l := 1.0 / sqrt(dx * dx + dy * dy + 1.0)
 			bytes[i * 3] = clampi(roundi((dx * l * 0.5 + 0.5) * 255.0), 0, 255)
 			bytes[i * 3 + 1] = clampi(roundi((dy * l * 0.5 + 0.5) * 255.0), 0, 255)
-			bytes[i * 3 + 2] = clampi(roundi(hoehen[i] * 255.0), 0, 255)
+			bytes[i * 3 + 2] = clampi(roundi(heights[i] * 255.0), 0, 255)
 	return Image.create_from_data(n, n, false, Image.FORMAT_RGB8, bytes)

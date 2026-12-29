@@ -1,26 +1,26 @@
 @tool
 extends RefCounted
-## Kleiner QR-Code fuer die Adresse des Web-Editors: Bytes, Fehlerkorrektur M, Version 1 bis 6 (bis 106 Zeichen).
+## Small QR code for the address of the web editor: bytes, error correction M, version 1 to 6 (up to 106 characters).
 
-## Je Version: Codewoerter insgesamt, Korrekturwoerter je Block, Zahl der Bloecke.
-const BAU := [[26, 10, 1], [44, 16, 1], [70, 26, 1], [100, 18, 2], [134, 24, 2], [172, 16, 4]]
+## For each version: total codewords, correction words per block, number of blocks.
+const CONSTRUCTION := [[26, 10, 1], [44, 16, 1], [70, 26, 1], [100, 18, 2], [134, 24, 2], [172, 16, 4]]
 
 
-## Liefert die Felder zeilenweise, 1 ist schwarz. Leer, wenn der Text zu lang ist.
-static func felder(text: String) -> PackedByteArray:
-	var inhalt := text.to_utf8_buffer()
-	for version in range(1, BAU.size() + 1):
-		var bau: Array = BAU[version - 1]
-		var platz: int = bau[0] - bau[1] * bau[2]
-		if inhalt.size() + 2 <= platz:
-			return _zeichne(version, _woerter(inhalt, platz, bau))
+## Returns the modules row by row, 1 is black. Empty if the text is too long.
+static func fields(text: String) -> PackedByteArray:
+	var content := text.to_utf8_buffer()
+	for version in range(1, CONSTRUCTION.size() + 1):
+		var construction: Array = CONSTRUCTION[version - 1]
+		var slot: int = construction[0] - construction[1] * construction[2]
+		if content.size() + 2 <= slot:
+			return _render(version, _words(content, slot, construction))
 	return PackedByteArray()
 
 
-static func bild(text: String) -> Image:
-	var f := felder(text)
+static func image(text: String) -> Image:
+	var f := fields(text)
 	var n := roundi(sqrt(f.size()))
-	var b := Image.create_empty(n + 8, n + 8, false, Image.FORMAT_L8) # Ringsum gehoeren vier Felder Rand dazu.
+	var b := Image.create_empty(n + 8, n + 8, false, Image.FORMAT_L8) # A margin of four modules all around is part of it.
 	b.fill(Color.WHITE)
 	for i in f.size():
 		if f[i]:
@@ -28,129 +28,129 @@ static func bild(text: String) -> Image:
 	return b
 
 
-static func _woerter(inhalt: PackedByteArray, platz: int, bau: Array) -> PackedByteArray:
+static func _words(content: PackedByteArray, slot: int, construction: Array) -> PackedByteArray:
 	var bits := PackedByteArray()
-	_haenge_an(bits, 4, 4) # Bytes
-	_haenge_an(bits, inhalt.size(), 8)
-	for b in inhalt:
-		_haenge_an(bits, b, 8)
-	_haenge_an(bits, 0, mini(4, platz * 8 - bits.size()))
+	_attach_ends(bits, 4, 4) # Bytes
+	_attach_ends(bits, content.size(), 8)
+	for b in content:
+		_attach_ends(bits, b, 8)
+	_attach_ends(bits, 0, mini(4, slot * 8 - bits.size()))
 	while bits.size() % 8:
 		bits.append(0)
-	var daten := PackedByteArray()
+	var data := PackedByteArray()
 	for i in range(0, bits.size(), 8):
 		var w := 0
 		for k in 8:
 			w = w << 1 | bits[i + k]
-		daten.append(w)
-	var fuell := 0xEC
-	while daten.size() < platz:
-		daten.append(fuell)
-		fuell ^= 0xEC ^ 0x11
-	# In Stufe M sind bis Version 6 alle Bloecke gleich lang.
-	var zahl: int = bau[2]
-	var laenge := platz / zahl
-	var bloecke: Array[PackedByteArray] = []
-	var pruef: Array[PackedByteArray] = []
-	for k in zahl:
-		bloecke.append(daten.slice(k * laenge, (k + 1) * laenge))
-		pruef.append(korrektur(bloecke[k], bau[1]))
-	var aus := PackedByteArray()
-	for i in laenge:
-		for b in bloecke:
-			aus.append(b[i])
-	for i: int in bau[1]:
-		for p in pruef:
-			aus.append(p[i])
-	return aus
+		data.append(w)
+	var fill := 0xEC
+	while data.size() < slot:
+		data.append(fill)
+		fill ^= 0xEC ^ 0x11
+	# At level M all blocks have the same length up to version 6.
+	var amount: int = construction[2]
+	var length_m := slot / amount
+	var blocks: Array[PackedByteArray] = []
+	var verification: Array[PackedByteArray] = []
+	for k in amount:
+		blocks.append(data.slice(k * length_m, (k + 1) * length_m))
+		verification.append(correction(blocks[k], construction[1]))
+	var out := PackedByteArray()
+	for i in length_m:
+		for b in blocks:
+			out.append(b[i])
+	for i: int in construction[1]:
+		for p in verification:
+			out.append(p[i])
+	return out
 
 
-static func _haenge_an(bits: PackedByteArray, wert: int, zahl: int) -> void:
-	for i in range(zahl - 1, -1, -1):
-		bits.append(wert >> i & 1)
+static func _attach_ends(bits: PackedByteArray, value: int, amount: int) -> void:
+	for i in range(amount - 1, -1, -1):
+		bits.append(value >> i & 1)
 
 
-## Malnehmen im Koerper mit 256 Elementen, Polynom 0x11D.
-static func mal(a: int, b: int) -> int:
-	var aus := 0
+## Multiplication in the field with 256 elements, polynomial 0x11D.
+static func times(a: int, b: int) -> int:
+	var out := 0
 	while b:
 		if b & 1:
-			aus ^= a
+			out ^= a
 		a <<= 1
 		if a & 0x100:
 			a ^= 0x11D
 		b >>= 1
-	return aus
+	return out
 
 
-## Reed-Solomon-Korrekturwoerter.
-static func korrektur(daten: PackedByteArray, zahl: int) -> PackedByteArray:
-	var teiler := PackedByteArray([1])
-	var wurzel := 1
-	for i in zahl:
-		var neu := PackedByteArray()
-		neu.resize(teiler.size() + 1)
-		for k in teiler.size():
-			neu[k] ^= teiler[k]
-			neu[k + 1] ^= mal(teiler[k], wurzel)
-		teiler = neu
-		wurzel = mal(wurzel, 2)
-	var rest := daten.duplicate()
-	rest.resize(daten.size() + zahl)
-	for i in daten.size():
+## Reed-Solomon correction words.
+static func correction(data: PackedByteArray, amount: int) -> PackedByteArray:
+	var divisor := PackedByteArray([1])
+	var root_node := 1
+	for i in amount:
+		var create_new := PackedByteArray()
+		create_new.resize(divisor.size() + 1)
+		for k in divisor.size():
+			create_new[k] ^= divisor[k]
+			create_new[k + 1] ^= times(divisor[k], root_node)
+		divisor = create_new
+		root_node = times(root_node, 2)
+	var rest := data.duplicate()
+	rest.resize(data.size() + amount)
+	for i in data.size():
 		var f := rest[i]
 		if f:
-			for k in teiler.size():
-				rest[i + k] ^= mal(teiler[k], f)
-	return rest.slice(daten.size())
+			for k in divisor.size():
+				rest[i + k] ^= times(divisor[k], f)
+	return rest.slice(data.size())
 
 
-static func _zeichne(version: int, woerter: PackedByteArray) -> PackedByteArray:
+static func _render(version: int, words: PackedByteArray) -> PackedByteArray:
 	var n := 17 + version * 4
 	var f := PackedByteArray()
 	f.resize(n * n)
-	var fest := f.duplicate()
-	var setze := func(x: int, y: int, an: bool) -> void:
+	var is_fixed := f.duplicate()
+	var assign := func(x: int, y: int, on: bool) -> void:
 		if x >= 0 and y >= 0 and x < n and y < n:
-			f[y * n + x] = int(an)
-			fest[y * n + x] = 1
-	for ecke: Vector2i in [Vector2i(3, 3), Vector2i(n - 4, 3), Vector2i(3, n - 4)]:
+			f[y * n + x] = int(on)
+			is_fixed[y * n + x] = 1
+	for corner: Vector2i in [Vector2i(3, 3), Vector2i(n - 4, 3), Vector2i(3, n - 4)]:
 		for y in range(-4, 5):
 			for x in range(-4, 5):
-				var weg := maxi(absi(x), absi(y))
-				setze.call(ecke.x + x, ecke.y + y, weg != 2 and weg != 4)
+				var way := maxi(absi(x), absi(y))
+				assign.call(corner.x + x, corner.y + y, way != 2 and way != 4)
 	if version > 1:
 		for y in range(-2, 3):
 			for x in range(-2, 3):
-				setze.call(n - 7 + x, n - 7 + y, maxi(absi(x), absi(y)) != 1)
+				assign.call(n - 7 + x, n - 7 + y, maxi(absi(x), absi(y)) != 1)
 	for i in range(8, n - 8):
-		setze.call(i, 6, i % 2 == 0)
-		setze.call(6, i, i % 2 == 0)
-	# Stufe M ist 00, dazu immer Maske 0. Eine schoenere Maske zu suchen lohnt bei so kurzen Texten nicht.
+		assign.call(i, 6, i % 2 == 0)
+		assign.call(6, i, i % 2 == 0)
+	# Level M is 00, always with mask 0. Looking for a nicer mask is not worth it for texts this short.
 	const FORMAT := 0x5412
 	for i in 15:
-		var an := bool(FORMAT >> i & 1)
-		if i < 6: setze.call(8, i, an)
-		elif i < 8: setze.call(8, i + 1, an)
-		elif i == 8: setze.call(7, 8, an)
-		else: setze.call(14 - i, 8, an)
-		if i < 8: setze.call(n - 1 - i, 8, an)
-		else: setze.call(8, n - 15 + i, an)
-	setze.call(8, n - 8, true)
-	var nr := 0
+		var on := bool(FORMAT >> i & 1)
+		if i < 6: assign.call(8, i, on)
+		elif i < 8: assign.call(8, i + 1, on)
+		elif i == 8: assign.call(7, 8, on)
+		else: assign.call(14 - i, 8, on)
+		if i < 8: assign.call(n - 1 - i, 8, on)
+		else: assign.call(8, n - 15 + i, on)
+	assign.call(8, n - 8, true)
+	var index := 0
 	var x := n - 1
-	var hinauf := true
+	var up := true
 	while x > 0:
-		if x == 6: # Hier laeuft die Taktlinie.
+		if x == 6: # The timing pattern runs here.
 			x -= 1
 		for i in n:
-			var y := n - 1 - i if hinauf else i
+			var y := n - 1 - i if up else i
 			for k: int in [x, x - 1]:
-				if fest[y * n + k]:
+				if is_fixed[y * n + k]:
 					continue
-				var an := nr < woerter.size() * 8 and woerter[nr >> 3] >> (7 - (nr & 7)) & 1
-				f[y * n + k] = int(bool(an) != ((y + k) % 2 == 0))
-				nr += 1
-		hinauf = not hinauf
+				var on := index < words.size() * 8 and words[index >> 3] >> (7 - (index & 7)) & 1
+				f[y * n + k] = int(bool(on) != ((y + k) % 2 == 0))
+				index += 1
+		up = not up
 		x -= 2
 	return f

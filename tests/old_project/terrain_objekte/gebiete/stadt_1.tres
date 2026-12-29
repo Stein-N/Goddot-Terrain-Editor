@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainGebiet" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_gebiet.gd" id="1_ss051"]
+
+[resource]
+script = ExtResource("1_ss051")
+name = "Heimatdorf"
+lautstaerke = -4.0
+eigenschaften = {
+"farbe": "rot"
+}

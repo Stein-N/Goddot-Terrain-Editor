@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_ajy8w"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/slope_flowers_1.tscn" id="2_gqxep"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/slope_flowers_2.tscn" id="3_2w5q5"]
+
+[resource]
+script = ExtResource("1_ajy8w")
+name = "Cushion flowers"
+category = 6
+scenes = Array[PackedScene]([ExtResource("2_gqxep"), ExtResource("3_2w5q5")])
+spacing = 0.9
+location = 2
+view_distance = 70.0
+auto_collision = false
+scale_min = 0.75
+scale_max = 1.4

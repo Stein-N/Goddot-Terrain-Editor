@@ -1,63 +1,63 @@
 extends RefCounted
-## Steht fuer web_editor.gd dort, wo im Browser "terrainWeb" aus huelle.html steht: dieselben Namen, dieselben Werte.
-## Was nur die Oberflaeche angeht, reicht er an sie weiter. Netz und Dateien uebernimmt die App selbst.
+## Stands in for web_editor.gd where "terrainWeb" from huelle.html is in the browser: same names, same values.
+## It passes on to the interface whatever only concerns the interface. The app itself handles network and files.
 
-signal will_senden(inhalt: PackedByteArray)
-signal will_teilen(inhalt: PackedByteArray)
+signal wants_send(content: PackedByteArray)
+signal wants_share(content: PackedByteArray)
 
-var ruf: Callable ## Bekommt JavaScript fuer die Oberflaeche.
-var post := PackedStringArray() ## Zeilen aus der Oberflaeche fuer den Editor.
-var karten_paket := PackedByteArray()
-var datei := "" ## Base64, zuletzt geoeffnet.
-
-
-func _rufe(name_: String, werte := []) -> void:
-	ruf.call("terrainWeb.%s(%s)" % [name_, ",".join(werte.map(als_js))])
+var invocation: Callable ## Receives JavaScript for the interface.
+var post := PackedStringArray() ## Lines from the interface for the editor.
+var map_package := PackedByteArray()
+var file := "" ## Base64, opened most recently.
 
 
-## JSON ist gueltiges JavaScript. Nur zwei Zeilentrenner sind in alten Fassungen verboten.
-static func als_js(wert: Variant) -> String:
-	return JSON.stringify(wert).replace(char(0x2028), "\\u2028").replace(char(0x2029), "\\u2029")
+func _invoke(name_: String, values := []) -> void:
+	invocation.call("terrainWeb.%s(%s)" % [name_, ",".join(values.map(as_js))])
 
 
-func nimm() -> String:
-	var aus := "\n".join(post)
+## JSON is valid JavaScript. Only two line separators are forbidden in old versions.
+static func as_js(value: Variant) -> String:
+	return JSON.stringify(value).replace(char(0x2028), "\\u2028").replace(char(0x2029), "\\u2029")
+
+
+func take() -> String:
+	var out := "\n".join(post)
 	post.clear()
-	return aus
+	return out
 
 
-func paket() -> String:
-	var aus := Marshalls.raw_to_base64(karten_paket) if karten_paket else ""
-	karten_paket = PackedByteArray()
-	return aus
+func package() -> String:
+	var out := Marshalls.raw_to_base64(map_package) if map_package else ""
+	map_package = PackedByteArray()
+	return out
 
 
-func geoeffnet() -> String:
-	var aus := datei
-	datei = ""
-	return aus
+func opened() -> String:
+	var out := file
+	file = ""
+	return out
 
 
-func an_godot(base64: String) -> void: will_senden.emit(Marshalls.base64_to_raw(base64))
-func exportiert(base64: String) -> void: will_teilen.emit(Marshalls.base64_to_raw(base64))
+func at_godot(base64: String) -> void: wants_send.emit(Marshalls.base64_to_raw(base64))
+func exported(base64: String) -> void: wants_share.emit(Marshalls.base64_to_raw(base64))
 
-## Wie weit die Vorbereitung ist, siehe web_vorwaermen.gd.
-func fortschritt(text: String, da: int, alles: int, mehr := "") -> void: _rufe("fortschritt", [text, da, alles, mehr])
-func bereit(katalog: String, name_: String) -> void: _rufe("bereit", [katalog, name_])
-func zustand(zurueck: bool, vor: bool, groesse: int) -> void: _rufe("zustand", [zurueck, vor, groesse])
-func karten(json: String) -> void: _rufe("karten", [json])
-func haenge(json: String) -> void: _rufe("haenge", [json])
-func angeglichen(zahl: int) -> void: _rufe("angeglichen", [zahl])
-func stand(bilder: float, text: String) -> void: _rufe("stand", [bilder, text])
-func ungesendet(da: bool) -> void: _rufe("ungesendet", [da])
-func frage_fassung() -> void: _rufe("frage_fassung")
-func hinweis(text: String) -> void: _rufe("hinweis", [text])
-func wert(was: String, neu: Variant) -> void: _rufe("wert", [was, neu])
-func hoehe_genommen(hoehe: float) -> void: _rufe("hoehe_genommen", [hoehe])
-func tiefe(text: String, warnt: bool) -> void: _rufe("tiefe", [text, warnt])
-func form(json: String) -> void: _rufe("form", [json])
-func toenungsform(da: bool) -> void: _rufe("toenungsform", [da])
-func objekte(json: String) -> void: _rufe("objekte", [json])
-func linie(json: String) -> void: _rufe("linie", [json])
-func ueberzug(form: String, breit: float, hoch: float, weg: bool) -> void: _rufe("ueberzug", [form, breit, hoch, weg])
-func spur(pfad: String, breit: float, hoch: float, art: String) -> void: _rufe("spur", [pfad, breit, hoch, art])
+## How far the preparation has got, see web_warm_up.gd.
+func progress(text: String, there: int, everything: int, more := "") -> void: _invoke("progress", [text, there, everything, more])
+func ready(catalog: String, name_: String) -> void: _invoke("ready", [catalog, name_])
+func status(back: bool, ahead: bool, size: int) -> void: _invoke("status", [back, ahead, size])
+func maps(json: String) -> void: _invoke("maps", [json])
+func slopes(json: String) -> void: _invoke("slopes", [json])
+func matched(amount: int) -> void: _invoke("matched", [amount])
+func state(images: float, text: String) -> void: _invoke("state", [images, text])
+func unsent(there: bool) -> void: _invoke("unsent", [there])
+func ask_revision() -> void: _invoke("ask_revision")
+func hint(text: String) -> void: _invoke("hint", [text])
+func value(what: String, create_new: Variant) -> void: _invoke("value", [what, create_new])
+func height_picked(height: float) -> void: _invoke("height_picked", [height])
+func depth(text: String, warns: bool) -> void: _invoke("depth", [text, warns])
+func shape(json: String) -> void: _invoke("shape", [json])
+func tint_shape(there: bool) -> void: _invoke("tint_shape", [there])
+func objects(json: String) -> void: _invoke("objects", [json])
+func line(json: String) -> void: _invoke("line", [json])
+func coating(shape: String, wide: float, high: float, way: bool) -> void: _invoke("coating", [shape, wide, high, way])
+func trace(path: String, wide: float, high: float, kind: String) -> void: _invoke("trace", [path, wide, high, kind])

@@ -1,253 +1,255 @@
 shader_type spatial;
-// Formt ein flaches Gitter nach der Hoehenkarte und mischt acht eingebaute und sechzehn eigene Boeden.
+// Shapes a flat mesh by the height map and blends eight built-in and sixteen custom grounds.
 
-// terrain_welt.gd setzt hier ein, was die Karte wirklich braucht. Jeder Platz mehr kostet auf der ganzen Karte Zeit.
-#define PLAETZE 24
-#define HANGKARTE 1
-// 1: Alle Bodentexturen liegen in "hangtexturen". Browser und manche Tablets erlauben nur 16 Texturen je Shader.
-#define STAPEL 0
-// 1: die schlanke Fassung fuer Handys, siehe unten. Sie braucht STAPEL 1.
-#define SCHNELL 0
-// 0 laesst Pinselkreis, Zonen und Hoehenlinien weg. Das gilt nur fuer die schlanke Fassung im Spiel.
-#define ANZEIGEN 1
-// Nur schlanke Fassung: 0, wenn die Karte nirgends eingefaerbt ist.
-#define TOENUNG 1
-// Nur schlanke Fassung: 1 nimmt das Licht des Himmels aus zwei festen Farben, statt es je Bildpunkt nachzuschlagen.
-#define LICHTFEST 0
-// 1: Am Meer wird der Strand nass, wo Wellen hinkommen. Nur in der vollen Fassung, die Karte dafuer ist eine Textur mehr.
-#define MEER 0
-#if SCHNELL == 1 && LICHTFEST == 1
+// terrain_world.gd fills in here what the map really needs. Every additional slot costs time across the whole map.
+#define SLOTS 24
+#define SLOPE_MAP 1
+// 1: All ground textures are in "slope_textures". Browsers and some tablets allow only 16 textures per shader.
+#define STACK 0
+// 1: the lean version for phones, see below. It needs STACK 1.
+#define FAST 0
+// 0 leaves out the brush circle, zones and contour lines. This only applies to the lean version in the game.
+#define DISPLAYS 1
+// Lean version only: 0 if the map is not tinted anywhere.
+#define TINT 1
+// Lean version only: 1 takes the sky light from two fixed colors instead of looking it up for every pixel.
+#define LIGHTPROOF 0
+// 1: By the sea the beach gets wet where waves reach it. Only in the full version, the map for it is one more texture.
+#define SEA 0
+// 1: There are roads with a hard edge. "slope_map" then holds them in blue and alpha.
+#define HARD 0
+#if FAST == 1 && LIGHTPROOF == 1
 render_mode specular_disabled, diffuse_lambert, ambient_light_disabled;
-#elif SCHNELL == 1
+#elif FAST == 1
 render_mode specular_disabled, diffuse_lambert;
 #endif
-#if SCHNELL == 1
+#if FAST == 1
 #define FILTER filter_linear_mipmap
 #else
 #define FILTER filter_linear_mipmap_anisotropic
 #endif
 
-const float RAND = 0.14; // Haerte der Uebergaenge zwischen zwei Boeden.
-const float RAND_FELS = 0.6; // Dasselbe zwischen Fels und dem Boden darunter und darueber.
+const float EDGE = 0.14; // Hardness of the transitions between two grounds.
+const float EDGE_ROCK = 0.6; // The same between rock and the ground below and above it.
 
-#include "res://addons/terrain_editor/shader/farbraum.gdshaderinc"
+#include "res://addons/terrain_editor/shader/color_space.gdshaderinc"
 
-#if MEER == 1
-#include "res://addons/terrain_editor/shader/meer.gdshaderinc"
-uniform sampler2D feuchte : filter_linear, repeat_disable, hint_default_white; // Wie hoch eine Welle sein muss, um hier anzukommen.
+#if SEA == 1
+#include "res://addons/terrain_editor/shader/sea.gdshaderinc"
+uniform sampler2D dampness : filter_linear, repeat_disable, hint_default_white; // How high a wave has to be to get here.
 #endif
-uniform sampler2D hoehenkarte : filter_nearest, repeat_disable;
-uniform sampler2D boden_a : filter_linear, repeat_disable;
-uniform sampler2D boden_b : filter_linear, repeat_disable;
-#if PLAETZE > 8
-uniform sampler2D boden_c : filter_linear, repeat_disable, hint_default_transparent;
-uniform sampler2D boden_d : filter_linear, repeat_disable, hint_default_transparent;
-uniform sampler2DArray boden_mehr : filter_linear, repeat_disable, hint_default_transparent; // Anteile von 16 bis 23.
-uniform bool mit_boden_mehr = false;
+uniform sampler2D heightmap : filter_nearest, repeat_disable;
+uniform sampler2D ground_a : filter_linear, repeat_disable;
+uniform sampler2D ground_b : filter_linear, repeat_disable;
+#if SLOTS > 8
+uniform sampler2D ground_c : filter_linear, repeat_disable, hint_default_transparent;
+uniform sampler2D ground_d : filter_linear, repeat_disable, hint_default_transparent;
+uniform sampler2DArray ground_more : filter_linear, repeat_disable, hint_default_transparent; // Shares of 16 to 23.
+uniform bool with_more_grounds = false;
 #endif
-uniform sampler2D toenung : filter_linear, repeat_disable, hint_default_transparent;
-uniform sampler2D rauschen : FILTER, repeat_enable;
-#if STAPEL == 0
-uniform sampler2D texturen[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D tint : filter_linear, repeat_disable, hint_default_transparent;
+uniform sampler2D noise : FILTER, repeat_enable;
+#if STACK == 0
+uniform sampler2D textures[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 #endif
-uniform vec3 farben[24] : source_color; // Mittlere Farbe je Boden.
-uniform vec3 faktoren[24]; // Zieht die mitgelieferten Texturen auf die eingestellte Farbe.
-// Relief: Rot und Gruen sind die Neigung, Blau die Hoehe. Lage -1 heisst glatt.
+uniform vec3 colors[24] : source_color; // Average color of each ground.
+uniform vec3 factors[24]; // Shifts the included textures to the color that is set.
+// Relief: red and green are the slope, blue the height. Layer -1 means smooth.
 uniform sampler2DArray relief : FILTER, repeat_enable, hint_default_black;
-uniform int relief_lagen[24];
-uniform float relief_tiefen[24]; // In Metern.
-uniform float relief_staerken[24];
-uniform float parallax_weite = 0.0; // 0 schaltet den Parallax-Effekt aus.
-// Texturen fuer Abhaenge. Die Karte nennt je Punkt in Rot eine Nummer, 0 ist der Standard. Gruen sagt, wie dicht dort
-// gemalter Boden den Fels bedeckt.
-#if HANGKARTE == 1
-uniform sampler2D hangkarte : filter_nearest, repeat_disable, hint_default_black;
+uniform int relief_layers[24];
+uniform float relief_depths[24]; // In meters.
+uniform float relief_strengths[24];
+uniform float parallax_range = 0.0; // 0 turns off the parallax effect.
+// Textures for slopes. For each point the map gives a number in red, 0 is the default. Green says how densely
+// painted ground covers the rock there.
+#if SLOPE_MAP == 1
+uniform sampler2D slope_map : filter_nearest, repeat_disable, hint_default_black;
 #endif
-uniform sampler2DArray hangtexturen : source_color, FILTER, repeat_enable, hint_default_white;
-// Welcher eigene Boden auf den Plaetzen ab 8 sitzt. Leere Plaetze gibt es nicht, darum weichen die Nummern ab.
-uniform int quellen[24];
-uniform int boden_lagen[24]; // Boeden auf Plaetzen ab 16 liegen ebenfalls in "hangtexturen", mit STAPEL alle.
-uniform int hang_lagen[33]; // -1 ist der Boden "Fels" aus "texturen", -2 nur Farbe.
-uniform vec3 hang_farben[33] : source_color;
-uniform float hang_kacheln[33];
-uniform int hang_relief_lagen[33];
-uniform float hang_relief_tiefen[33];
-uniform float hang_relief_staerken[33];
-uniform bool mit_textur[24];
-uniform float textur_groessen[24];
-uniform bool mit_randstein[24];
-uniform bool lose[24]; // Ausgefranster statt glatter Rand.
-uniform bool vorhanden[24]; // Geloeschte eigene Boeden werden zu Wiese.
-#if SCHNELL == 1
-// Dasselbe wie "mit_randstein" fuer die Boeden 1 bis 8, so angeordnet wie in boden_a und boden_b.
-uniform vec4 randstein_a = vec4(0.0);
-uniform vec4 randstein_b = vec4(0.0);
+uniform sampler2DArray slope_textures : source_color, FILTER, repeat_enable, hint_default_white;
+// Which custom ground sits in the slots from 8 on. There are no empty slots, so the numbers differ.
+uniform int sources[24];
+uniform int ground_layers[24]; // Grounds in slots from 16 on are also in "slope_textures", with STACK all of them are.
+uniform int slope_layers[33]; // -1 is the ground "Rock" from "textures", -2 color only.
+uniform vec3 slope_colors[33] : source_color;
+uniform float slope_tiles[33];
+uniform int slope_relief_layers[33];
+uniform float slope_relief_depths[33];
+uniform float slope_relief_strengths[33];
+uniform bool with_texture[24];
+uniform float texture_sizes[24];
+uniform bool with_curb[24];
+uniform bool loose[24]; // Frayed instead of smooth edge.
+uniform bool present[24]; // Deleted custom grounds become meadow.
+#if FAST == 1
+// The same as "with_curb" for grounds 1 to 8, arranged as in ground_a and ground_b.
+uniform vec4 curb_a = vec4(0.0);
+uniform vec4 curb_b = vec4(0.0);
 #endif
-#if LICHTFEST == 1
-uniform vec3 himmel_oben; // Licht des Himmels auf ebenen Boden und auf senkrechte Waende.
-uniform vec3 himmel_seite;
+#if LIGHTPROOF == 1
+uniform vec3 sky_top; // Sky light on level ground and on vertical walls.
+uniform vec3 sky_side;
 #endif
-uniform float zelle = 0.5;
-uniform int punkte = 257;
-uniform float fels_ab = 0.7; // Kosinus des Winkels, ab dem Fels erscheint.
+uniform float cell = 0.5;
+uniform int points = 257;
+uniform float rock_from = 0.7; // Cosine of the angle from which rock appears.
 
-uniform vec2 versatz; // Lage der Karte in der Welt, damit Muster ueber Kartengrenzen weiterlaufen.
+uniform vec2 offset; // Position of the map in the world, so that patterns continue across map borders.
 
-// Spawn-Zonen, nur im Editor sichtbar.
-uniform bool zeige_zonen = false;
-uniform sampler2D zonenkarte : filter_nearest, repeat_disable, hint_default_transparent;
-uniform vec3 zonen_farben[32] : source_color;
+// Spawn zones, only visible in the editor.
+uniform bool show_zones = false;
+uniform sampler2D zone_map : filter_nearest, repeat_disable, hint_default_transparent;
+uniform vec3 zone_colors[32] : source_color;
 
-// Pinselkreis im Editor: Mitte, Radius, eckig. Radius 0 blendet ihn aus.
-uniform vec4 pinsel = vec4(0.0);
-uniform vec2 pinsel_halb = vec2(0.0); // Halbe Kantenlaengen einer Flaeche. 0: Es ist ein Pinsel.
-uniform vec3 pinsel_farbe : source_color = vec3(1.0);
-uniform vec2 pinsel_neigung = vec2(0.0, 90.0); // Nur Boden mit dieser Neigung in Grad wird im Kreis eingefaerbt.
+// Brush circle in the editor: center, radius, square. Radius 0 hides it.
+uniform vec4 brush = vec4(0.0);
+uniform vec2 brush_half_size = vec2(0.0); // Half the side lengths of an area. 0: It is a brush.
+uniform vec3 brush_color : source_color = vec3(1.0);
+uniform vec2 brush_steepness = vec2(0.0, 90.0); // Only ground with this steepness in degrees is colored inside the circle.
 
-// Abstand der Hoehenlinien im Editor in Metern, 0 blendet sie aus. Jede fuenfte ist kraeftiger.
-uniform float hoehenlinien = 0.0;
+// Spacing of the contour lines in the editor in meters, 0 hides them. Every fifth one is stronger.
+uniform float contour_lines = 0.0;
 
-// Zwischen diesen Entfernungen verformt sich das feine Gitter stufenlos in das grobe.
-uniform float grob_von = 45.0;
-uniform float grob_ab = 70.0;
+// Between these distances the fine mesh morphs seamlessly into the coarse one.
+uniform float coarse_from = 45.0;
+uniform float coarse_beyond = 70.0;
 
-// Welt -> Karte. Daraus ergibt sich, welche Kachel gerade dran ist. Eigene Werte je Kachel gaebe Godot nur begrenzt her.
-uniform mat4 zur_karte = mat4(1.0);
+// World -> map. This tells which tile is being drawn. Godot offers only a limited number of per-tile values.
+uniform mat4 to_map = mat4(1.0);
 
-varying vec2 ort;
-varying float hoehe;
-varying vec3 steigung;
+varying vec2 pos;
+varying float height;
+varying vec3 incline;
 
-float lies_hoehe(ivec2 p) {
-	return texelFetch(hoehenkarte, clamp(p, ivec2(0), ivec2(punkte - 1)), 0).r;
+float read_height(ivec2 p) {
+	return texelFetch(heightmap, clamp(p, ivec2(0), ivec2(points - 1)), 0).r;
 }
 
-// Halbes Gefaelle ueber zwei Zellen, daraus wird die Normale an einem Rasterpunkt.
-vec2 lies_gefaelle(ivec2 p) {
+// Half the gradient across two cells, from which the normal at a grid point is made.
+vec2 read_gradient(ivec2 p) {
 	vec2 g = vec2(
-			lies_hoehe(p - ivec2(1, 0)) - lies_hoehe(p + ivec2(1, 0)),
-			lies_hoehe(p - ivec2(0, 1)) - lies_hoehe(p + ivec2(0, 1)));
-	// Am Kartenrand fehlt ein Nachbar, die halbe Strecke zaehlt dort doppelt.
-	return g * vec2(p.x == 0 || p.x == punkte - 1 ? 2.0 : 1.0, p.y == 0 || p.y == punkte - 1 ? 2.0 : 1.0);
+			read_height(p - ivec2(1, 0)) - read_height(p + ivec2(1, 0)),
+			read_height(p - ivec2(0, 1)) - read_height(p + ivec2(0, 1)));
+	// At the map edge one neighbor is missing, half the distance counts double there.
+	return g * vec2(p.x == 0 || p.x == points - 1 ? 2.0 : 1.0, p.y == 0 || p.y == points - 1 ? 2.0 : 1.0);
 }
 
-vec3 lies_normale(ivec2 p) {
-	vec2 g = lies_gefaelle(p);
-	return normalize(vec3(g.x, 2.0 * zelle, g.y));
+vec3 read_normal(ivec2 p) {
+	vec2 g = read_gradient(p);
+	return normalize(vec3(g.x, 2.0 * cell, g.y));
 }
 
 void vertex() {
-	ort = VERTEX.xz + round((zur_karte * MODEL_MATRIX[3]).xz + float(punkte - 1) * zelle * 0.5);
-	ivec2 p = ivec2(floor(ort / zelle + 0.25));
-	vec2 gefaelle;
-	if (ort.x / zelle - float(p.x) > 0.25) {
-		// Mitte einer Zelle: Sie liegt auf der Diagonale mit dem kleineren Hoehenunterschied und teilt die Zelle dort.
-		float a = lies_hoehe(p);
-		float b = lies_hoehe(p + ivec2(1, 0));
-		float c = lies_hoehe(p + ivec2(0, 1));
-		float d = lies_hoehe(p + ivec2(1, 1));
-		hoehe = abs(a - d) < abs(b - c) ? (a + d) * 0.5 : (b + c) * 0.5;
-		gefaelle = vec2(a + c - b - d, a + b - c - d);
+	pos = VERTEX.xz + round((to_map * MODEL_MATRIX[3]).xz + float(points - 1) * cell * 0.5);
+	ivec2 p = ivec2(floor(pos / cell + 0.25));
+	vec2 gradient;
+	if (pos.x / cell - float(p.x) > 0.25) {
+		// Center of a cell: It lies on the diagonal with the smaller height difference and splits the cell there.
+		float a = read_height(p);
+		float b = read_height(p + ivec2(1, 0));
+		float c = read_height(p + ivec2(0, 1));
+		float d = read_height(p + ivec2(1, 1));
+		height = abs(a - d) < abs(b - c) ? (a + d) * 0.5 : (b + c) * 0.5;
+		gradient = vec2(a + c - b - d, a + b - c - d);
 	} else {
-		hoehe = lies_hoehe(p);
-		gefaelle = lies_gefaelle(p);
+		height = read_height(p);
+		gradient = read_gradient(p);
 	}
-	NORMAL = normalize(vec3(gefaelle.x, 2.0 * zelle, gefaelle.y));
-	// Auch im Schatten zaehlt die Entfernung zur Kamera und nicht zum Licht.
-	vec3 welt = (MODEL_MATRIX * vec4(VERTEX.x, hoehe, VERTEX.z, 1.0)).xyz;
-	float anteil = smoothstep(grob_von, grob_ab, distance(welt, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
-	if (anteil > 0.0) {
-		// Dieselbe Flaeche wie im groben Gitter: doppelte Zellen, geteilt von rechts oben nach links unten.
-		ivec2 e = clamp(ivec2(floor(ort / (2.0 * zelle) + 0.01)) * 2, ivec2(0), ivec2(punkte - 3));
-		vec2 f = ort / (2.0 * zelle) - vec2(e) * 0.5;
-		bool vorn = f.x + f.y <= 1.0;
-		ivec2 ecke = vorn ? e : e + ivec2(2, 2);
-		vec2 g = vorn ? f : 1.0 - f.yx;
-		ivec2 rechts = e + ivec2(2, 0);
-		ivec2 unten = e + ivec2(0, 2);
-		vec3 teil = vec3(1.0 - g.x - g.y, g.x, g.y);
-		hoehe = mix(hoehe, dot(teil, vec3(lies_hoehe(ecke), lies_hoehe(rechts), lies_hoehe(unten))), anteil);
-		NORMAL = normalize(mix(NORMAL, mat3(lies_normale(ecke), lies_normale(rechts), lies_normale(unten)) * teil, anteil));
+	NORMAL = normalize(vec3(gradient.x, 2.0 * cell, gradient.y));
+	// In the shadow pass, too, the distance to the camera counts and not the one to the light.
+	vec3 world = (MODEL_MATRIX * vec4(VERTEX.x, height, VERTEX.z, 1.0)).xyz;
+	float share = smoothstep(coarse_from, coarse_beyond, distance(world, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
+	if (share > 0.0) {
+		// The same surface as in the coarse mesh: double cells, split from top right to bottom left.
+		ivec2 e = clamp(ivec2(floor(pos / (2.0 * cell) + 0.01)) * 2, ivec2(0), ivec2(points - 3));
+		vec2 f = pos / (2.0 * cell) - vec2(e) * 0.5;
+		bool front_side = f.x + f.y <= 1.0;
+		ivec2 corner = front_side ? e : e + ivec2(2, 2);
+		vec2 g = front_side ? f : 1.0 - f.yx;
+		ivec2 right = e + ivec2(2, 0);
+		ivec2 bottom = e + ivec2(0, 2);
+		vec3 part = vec3(1.0 - g.x - g.y, g.x, g.y);
+		height = mix(height, dot(part, vec3(read_height(corner), read_height(right), read_height(bottom))), share);
+		NORMAL = normalize(mix(NORMAL, mat3(read_normal(corner), read_normal(right), read_normal(bottom)) * part, share));
 	}
-	steigung = NORMAL;
-	VERTEX.y += hoehe; // Der Rand des Gitters haengt mit y < 0 als Schuerze herab.
+	incline = NORMAL;
+	VERTEX.y += height; // The rim of the mesh hangs down as a skirt with y < 0.
 }
 
-#if ANZEIGEN == 1
-// Zonen, Hoehenlinien und Pinselkreis des Editors.
-vec3 male_anzeigen(vec3 farbe, vec3 n, out vec3 leuchten) {
-	leuchten = vec3(0.0);
-	if (zeige_zonen) {
-		// Rot ist die Zone, Gruen eine zweite, die darunter liegt.
-		ivec2 zonen = ivec2(round(texelFetch(zonenkarte, clamp(ivec2(round(ort / zelle)), ivec2(0), ivec2(punkte - 1)), 0).rg * 255.0));
-		int zone = zonen.r;
+#if DISPLAYS == 1
+// Zones, contour lines and brush circle of the editor.
+vec3 paint_overlays(vec3 color, vec3 n, out vec3 glowing) {
+	glowing = vec3(0.0);
+	if (show_zones) {
+		// Red is the zone, green a second one lying below it.
+		ivec2 zones = ivec2(round(texelFetch(zone_map, clamp(ivec2(round(pos / cell)), ivec2(0), ivec2(points - 1)), 0).rg * 255.0));
+		int zone = zones.r;
 		if (zone > 0) {
-			float streifen = step(0.5, fract((ort.x + ort.y) * 0.5));
-			vec3 ton_zone = zonen.g > 0 && streifen > 0.5 ? ins_lineare(zonen_farben[zonen.g]) : ins_lineare(zonen_farben[zone]);
-			farbe = mix(farbe, ton_zone, 0.45 + 0.15 * streifen);
+			float stripe = step(0.5, fract((pos.x + pos.y) * 0.5));
+			vec3 tone_zone = zones.g > 0 && stripe > 0.5 ? to_linear(zone_colors[zones.g]) : to_linear(zone_colors[zone]);
+			color = mix(color, tone_zone, 0.45 + 0.15 * stripe);
 		}
 	}
 
-	if (hoehenlinien > 0.0) {
-		// 3 cm versetzt, denn Ebenen liegen oft genau auf einer runden Hoehe. Ihr Rand bekaeme sonst Zacken.
-		float stufe = (hoehe - 0.03) / hoehenlinien;
-		float breit = fwidth(stufe);
-		// Auf ganz ebenem Boden gibt es keine Linie, sonst waere ein Plateau auf glatter Hoehe komplett eingefaerbt.
-		if (breit > 0.00002) {
-			float duenn = 1.0 - smoothstep(0.5, 1.3, abs(fract(stufe + 0.5) - 0.5) / breit);
-			float dick = 1.0 - smoothstep(1.0, 2.0, abs(fract(stufe * 0.2 + 0.5) - 0.5) * 5.0 / breit);
-			// Wo die Linien zu eng liegen, bleiben nur die kraeftigen und dann gar keine.
-			duenn *= 0.45 * (1.0 - smoothstep(0.15, 0.4, breit));
-			dick *= 0.8 * (1.0 - smoothstep(0.7, 2.0, breit));
-			farbe = mix(farbe, vec3(0.05, 0.03, 0.02), max(duenn, dick));
+	if (contour_lines > 0.0) {
+		// Offset by 3 cm because flat areas often lie exactly at a round height. Their edge would get jagged otherwise.
+		float step_height = (height - 0.03) / contour_lines;
+		float wide = fwidth(step_height);
+		// There is no line on completely level ground, otherwise a plateau at a round height would be colored entirely.
+		if (wide > 0.00002) {
+			float thin = 1.0 - smoothstep(0.5, 1.3, abs(fract(step_height + 0.5) - 0.5) / wide);
+			float thick = 1.0 - smoothstep(1.0, 2.0, abs(fract(step_height * 0.2 + 0.5) - 0.5) * 5.0 / wide);
+			// Where the lines get too close together, only the strong ones remain and then none at all.
+			thin *= 0.45 * (1.0 - smoothstep(0.15, 0.4, wide));
+			thick *= 0.8 * (1.0 - smoothstep(0.7, 2.0, wide));
+			color = mix(color, vec3(0.05, 0.03, 0.02), max(thin, thick));
 		}
 	}
 
-	if (pinsel.z > 0.0) {
-		vec2 ab = abs(ort - pinsel.xy);
-		float e = pinsel.w > 0.5 ? max(ab.x, ab.y) : length(ab);
-		if (pinsel_halb.x > 0.0) {
-			// Dieselbe Rechnung wie _innen() in terrain_pinsel.gd.
-			vec2 k = ab / pinsel_halb;
-			e = pinsel.w > 0.5 ? max(ab.x - pinsel_halb.x, ab.y - pinsel_halb.y) : length(k) * (length(k) - 1.0) / max(length(k / pinsel_halb), 0.0001);
-			e += pinsel.z;
+	if (brush.z > 0.0) {
+		vec2 dist = abs(pos - brush.xy);
+		float e = brush.w > 0.5 ? max(dist.x, dist.y) : length(dist);
+		if (brush_half_size.x > 0.0) {
+			// The same calculation as _inner() in terrain_brush.gd.
+			vec2 k = dist / brush_half_size;
+			e = brush.w > 0.5 ? max(dist.x - brush_half_size.x, dist.y - brush_half_size.y) : length(k) * (length(k) - 1.0) / max(length(k / brush_half_size), 0.0001);
+			e += brush.z;
 		}
-		float dicke = max(fwidth(e) * 1.6, 0.03);
-		float ring = 1.0 - smoothstep(dicke * 0.6, dicke, abs(e - pinsel.z));
-		float flaeche = 0.16;
-		if (pinsel_neigung.x > 0.0 || pinsel_neigung.y < 90.0) {
-			float grad = degrees(acos(clamp(n.y, 0.0, 1.0)));
-			flaeche = grad >= pinsel_neigung.x && grad <= pinsel_neigung.y ? 0.45 : 0.0;
+		float thickness = max(fwidth(e) * 1.6, 0.03);
+		float ring = 1.0 - smoothstep(thickness * 0.6, thickness, abs(e - brush.z));
+		float patch_area = 0.16;
+		if (brush_steepness.x > 0.0 || brush_steepness.y < 90.0) {
+			float degree_value = degrees(acos(clamp(n.y, 0.0, 1.0)));
+			patch_area = degree_value >= brush_steepness.x && degree_value <= brush_steepness.y ? 0.45 : 0.0;
 		}
-		farbe = mix(farbe, ins_lineare(pinsel_farbe), e < pinsel.z ? flaeche : 0.0);
-		farbe = mix(farbe, ins_lineare(pinsel_farbe), ring);
-		leuchten = ins_lineare(pinsel_farbe) * ring * 0.6;
+		color = mix(color, to_linear(brush_color), e < brush.z ? patch_area : 0.0);
+		color = mix(color, to_linear(brush_color), ring);
+		glowing = to_linear(brush_color) * ring * 0.6;
 	}
-	return farbe;
+	return color;
 }
 #endif
 
-// Klippen sind nur ein, zwei Zellen breit. Die Neigung kommt deshalb aus den Hoehen rund um diesen Punkt und nicht vom
-// einzelnen Dreieck, sonst saehe man dessen Zacken an der Grenze zur Wiese. Zwoelf Hoehen genuegen fuer alle Seiten.
-// "saum" ist knapp neben einer Klippe 1, auf der Wiese und mitten im Hang 0.
-void miss_hang(vec2 p, out float neigung, out float klippe, out float saum) {
+// Cliffs are only a cell or two wide. The steepness therefore comes from the heights around this point and not from the
+// single triangle, otherwise its jags would show at the border to the meadow. Twelve heights are enough for all sides.
+// "fringe" is 1 right next to a cliff, 0 on the meadow and in the middle of the slope.
+void measure_slope(vec2 p, out float steepness, out float cliff, out float fringe) {
 	ivec2 i = ivec2(floor(p));
 	vec2 f = fract(p);
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	vec2 m0 = vec2(lies_hoehe(i), lies_hoehe(i + ivec2(1, 0)));
-	vec2 m1 = vec2(lies_hoehe(i + ivec2(0, 1)), lies_hoehe(i + ivec2(1, 1)));
-	vec2 l = vec2(lies_hoehe(i + ivec2(-1, 0)), lies_hoehe(i + ivec2(-1, 1)));
-	vec2 r = vec2(lies_hoehe(i + ivec2(2, 0)), lies_hoehe(i + ivec2(2, 1)));
-	vec2 o = vec2(lies_hoehe(i + ivec2(0, -1)), lies_hoehe(i + ivec2(1, -1)));
-	vec2 u = vec2(lies_hoehe(i + ivec2(0, 2)), lies_hoehe(i + ivec2(1, 2)));
+	vec2 m0 = vec2(read_height(i), read_height(i + ivec2(1, 0)));
+	vec2 m1 = vec2(read_height(i + ivec2(0, 1)), read_height(i + ivec2(1, 1)));
+	vec2 l = vec2(read_height(i + ivec2(-1, 0)), read_height(i + ivec2(-1, 1)));
+	vec2 r = vec2(read_height(i + ivec2(2, 0)), read_height(i + ivec2(2, 1)));
+	vec2 o = vec2(read_height(i + ivec2(0, -1)), read_height(i + ivec2(1, -1)));
+	vec2 u = vec2(read_height(i + ivec2(0, 2)), read_height(i + ivec2(1, 2)));
 #else
-	// Dieselben Hoehen, je vier auf einmal gelesen.
-	vec2 ecke = vec2(i) / float(punkte);
-	float weiter = 2.0 / float(punkte);
-	vec4 lo = textureGather(hoehenkarte, ecke);
-	vec4 ro = textureGather(hoehenkarte, ecke + vec2(weiter, 0.0));
-	vec4 lu = textureGather(hoehenkarte, ecke + vec2(0.0, weiter));
-	vec4 ru = textureGather(hoehenkarte, ecke + vec2(weiter));
+	// The same heights, read four at a time.
+	vec2 corner = vec2(i) / float(points);
+	float further = 2.0 / float(points);
+	vec4 lo = textureGather(heightmap, corner);
+	vec4 ro = textureGather(heightmap, corner + vec2(further, 0.0));
+	vec4 lu = textureGather(heightmap, corner + vec2(0.0, further));
+	vec4 ru = textureGather(heightmap, corner + vec2(further));
 	vec2 m0 = vec2(lo.y, ro.x);
 	vec2 m1 = vec2(lu.z, ru.w);
 	vec2 l = vec2(lo.x, lu.w);
@@ -255,671 +257,795 @@ void miss_hang(vec2 p, out float neigung, out float klippe, out float saum) {
 	vec2 o = vec2(lo.z, ro.w);
 	vec2 u = vec2(lu.y, ru.x);
 #endif
-	float hier = mix(mix(m0.x, m0.y, f.x), mix(m1.x, m1.y, f.x), f.y);
-	vec4 rundum = vec4(
+	float here = mix(mix(m0.x, m0.y, f.x), mix(m1.x, m1.y, f.x), f.y);
+	vec4 surrounding = vec4(
 			mix(mix(l.x, m0.x, f.x), mix(l.y, m1.x, f.x), f.y), mix(mix(m0.y, r.x, f.x), mix(m1.y, r.y, f.x), f.y),
-			mix(mix(o.x, o.y, f.x), mix(m0.x, m0.y, f.x), f.y), mix(mix(m1.x, m1.y, f.x), mix(u.x, u.y, f.x), f.y)) - hier;
-	// Knapp neben hohen Klippen zaehlt die steilere Seite: Der Fels greift ueber die Kante und deckt ihre Knicke zu.
-	vec2 steilste = max(abs(rundum.xz), abs(rundum.yw)) / zelle;
-	vec2 mitte = (rundum.xz - rundum.yw) / (2.0 * zelle);
-	klippe = 1.0 / sqrt(1.0 + dot(steilste, steilste));
-	neigung = 1.0 / sqrt(1.0 + dot(mitte, mitte));
-	saum = smoothstep(0.1, 0.9, length(steilste) - length(mitte));
+			mix(mix(o.x, o.y, f.x), mix(m0.x, m0.y, f.x), f.y), mix(mix(m1.x, m1.y, f.x), mix(u.x, u.y, f.x), f.y)) - here;
+	// Right next to high cliffs the steeper side counts: The rock reaches over the edge and covers its creases.
+	vec2 steepest = max(abs(surrounding.xz), abs(surrounding.yw)) / cell;
+	vec2 center = (surrounding.xz - surrounding.yw) / (2.0 * cell);
+	cliff = 1.0 / sqrt(1.0 + dot(steepest, steepest));
+	steepness = 1.0 / sqrt(1.0 + dot(center, center));
+	fringe = smoothstep(0.1, 0.9, length(steepest) - length(center));
 }
 
-#if HANGKARTE == 1
-// Wie dicht gemalter Boden den Fels bedeckt, weich zwischen den Rasterpunkten.
-float lies_deckung(vec2 p) {
-	ivec2 i = clamp(ivec2(floor(p)), ivec2(0), ivec2(punkte - 2));
+#if SLOPE_MAP == 1
+// How densely painted ground covers the rock, smooth between the grid points.
+float read_coverage(vec2 p) {
+	ivec2 i = clamp(ivec2(floor(p)), ivec2(0), ivec2(points - 2));
 	vec2 f = clamp(p - vec2(i), 0.0, 1.0);
-	return mix(mix(texelFetch(hangkarte, i, 0).g, texelFetch(hangkarte, i + ivec2(1, 0), 0).g, f.x),
-			mix(texelFetch(hangkarte, i + ivec2(0, 1), 0).g, texelFetch(hangkarte, i + ivec2(1, 1), 0).g, f.x), f.y);
+	return mix(mix(texelFetch(slope_map, i, 0).g, texelFetch(slope_map, i + ivec2(1, 0), 0).g, f.x),
+			mix(texelFetch(slope_map, i + ivec2(0, 1), 0).g, texelFetch(slope_map, i + ivec2(1, 1), 0).g, f.x), f.y);
 }
 #endif
 
-// Wie stark Fels von der Seite, von oben und von vorn aufgetragen wird, meist zaehlt nur eine Richtung.
-// Die Normale ist zwischen Klippe und Wiese gemittelt, an steilen Stellen zaehlt die Richtung von oben darum weniger.
-vec3 fels_seiten(vec3 n) {
-	vec3 seiten = pow(abs(normalize(n * vec3(1.0, mix(1.0, 0.45, smoothstep(0.92, 0.75, n.y)), 1.0))), vec3(4.0));
-	seiten = max(seiten / (seiten.x + seiten.y + seiten.z) - 0.15, 0.0);
-	return seiten / (seiten.x + seiten.y + seiten.z);
+#if HARD == 1
+const float EDGE_RANGE = 1.25; // As in terrain_data.gd.
+
+// The road with a hard edge at this spot: its slot, or 0 if there is none. "inside" is how many meters the spot lies within
+// the edge, "soft" half the width of a pixel across it. Between two different roads the edge stays soft.
+int read_hard_edge(vec2 p, vec2 dx, vec2 dy, out float inside, out float soft) {
+	inside = -EDGE_RANGE;
+	soft = 0.001;
+	ivec2 i = clamp(ivec2(floor(p)), ivec2(0), ivec2(points - 2));
+	vec2 a = texelFetch(slope_map, i, 0).ba;
+	if (a.x == 0.0) {
+		return 0; // Farther away than the diagonal of a cell.
+	}
+	vec2 b = texelFetch(slope_map, i + ivec2(1, 0), 0).ba;
+	vec2 c = texelFetch(slope_map, i + ivec2(0, 1), 0).ba;
+	vec2 d = texelFetch(slope_map, i + ivec2(1, 1), 0).ba;
+	if ((b.x != 0.0 && b.x != a.x) || (c.x != 0.0 && c.x != a.x) || (d.x != 0.0 && d.x != a.x)) {
+		return 0;
+	}
+	vec2 f = clamp(p - vec2(i), 0.0, 1.0);
+	inside = (mix(mix(a.y, b.y, f.x), mix(c.y, d.y, f.x), f.y) - 0.5) * 2.0 * EDGE_RANGE;
+	vec2 steepness = vec2(mix(b.y - a.y, d.y - c.y, f.y), mix(c.y - a.y, d.y - b.y, f.x)) * 2.0 * EDGE_RANGE / cell;
+	soft = max(0.5 * (abs(dot(steepness, dx)) + abs(dot(steepness, dy))), 0.001);
+	int ground = int(round(a.x * 255.0));
+#if SLOTS > 8
+	if (ground >= 8) {
+		for (int k = 8; k < SLOTS; k++) {
+			if (sources[k] == ground) {
+				return present[k] ? k : 0;
+			}
+		}
+		return 0;
+	}
+#endif
+	return ground < 8 && present[ground] ? ground : 0;
+}
+#endif
+
+// How strongly rock is projected from the side, from above and from the front, usually only one direction counts.
+// The normal is averaged between cliff and meadow, so in steep places the direction from above counts less.
+vec3 rock_sides(vec3 n) {
+	vec3 sides = pow(abs(normalize(n * vec3(1.0, mix(1.0, 0.45, smoothstep(0.92, 0.75, n.y)), 1.0))), vec3(4.0));
+	sides = max(sides / (sides.x + sides.y + sides.z) - 0.15, 0.0);
+	return sides / (sides.x + sides.y + sides.z);
 }
 
-#if SCHNELL == 0
-vec4 lies_textur(int i, vec2 uv, vec2 dx, vec2 dy) {
-#if STAPEL == 1
-	return textureGrad(hangtexturen, vec3(uv, float(max(boden_lagen[i], 0))), dx, dy);
+#if FAST == 0
+vec4 read_texture(int i, vec2 uv, vec2 dx, vec2 dy) {
+#if STACK == 1
+	return textureGrad(slope_textures, vec3(uv, float(max(ground_layers[i], 0))), dx, dy);
 #else
-	// Texturfelder duerfen nur mit festem Index gelesen werden.
+	// Texture arrays may only be read with a constant index.
 	switch (i) {
-		case 0: return textureGrad(texturen[0], uv, dx, dy);
-		case 1: return textureGrad(texturen[1], uv, dx, dy);
-		case 2: return textureGrad(texturen[2], uv, dx, dy);
-		case 3: return textureGrad(texturen[3], uv, dx, dy);
-		case 4: return textureGrad(texturen[4], uv, dx, dy);
-		case 5: return textureGrad(texturen[5], uv, dx, dy);
-		case 6: return textureGrad(texturen[6], uv, dx, dy);
-		case 7: return textureGrad(texturen[7], uv, dx, dy);
-		case 8: return textureGrad(texturen[8], uv, dx, dy);
-		case 9: return textureGrad(texturen[9], uv, dx, dy);
-		case 10: return textureGrad(texturen[10], uv, dx, dy);
-		case 11: return textureGrad(texturen[11], uv, dx, dy);
-		case 12: return textureGrad(texturen[12], uv, dx, dy);
-		case 13: return textureGrad(texturen[13], uv, dx, dy);
-		case 14: return textureGrad(texturen[14], uv, dx, dy);
-		case 15: return textureGrad(texturen[15], uv, dx, dy);
-		default: return textureGrad(hangtexturen, vec3(uv, float(max(boden_lagen[i], 0))), dx, dy);
+		case 0: return textureGrad(textures[0], uv, dx, dy);
+		case 1: return textureGrad(textures[1], uv, dx, dy);
+		case 2: return textureGrad(textures[2], uv, dx, dy);
+		case 3: return textureGrad(textures[3], uv, dx, dy);
+		case 4: return textureGrad(textures[4], uv, dx, dy);
+		case 5: return textureGrad(textures[5], uv, dx, dy);
+		case 6: return textureGrad(textures[6], uv, dx, dy);
+		case 7: return textureGrad(textures[7], uv, dx, dy);
+		case 8: return textureGrad(textures[8], uv, dx, dy);
+		case 9: return textureGrad(textures[9], uv, dx, dy);
+		case 10: return textureGrad(textures[10], uv, dx, dy);
+		case 11: return textureGrad(textures[11], uv, dx, dy);
+		case 12: return textureGrad(textures[12], uv, dx, dy);
+		case 13: return textureGrad(textures[13], uv, dx, dy);
+		case 14: return textureGrad(textures[14], uv, dx, dy);
+		case 15: return textureGrad(textures[15], uv, dx, dy);
+		default: return textureGrad(slope_textures, vec3(uv, float(max(ground_layers[i], 0))), dx, dy);
 	}
 #endif
 }
 
-// Sucht entlang des Blicks die Stelle, an der er auf das Relief trifft. "weg" ist der Versatz bei voller Tiefe.
-vec2 verschiebe(int lage, vec2 uv, vec2 weg, vec2 dx, vec2 dy) {
-	// So viele Schritte, dass keiner mehr als anderthalb Bildpunkte der Reliefkarte (512 breit) weit ist, sonst
-	// bekommen steile Stufen Streifen. Bei flachem
-	// Relief wie Gras oder Asphalt und dort, wo der Effekt schon ausblendet, genuegen wenige.
-	int schritte = clamp(int(ceil(length(weg) * 512.0 / 1.5)), 3, 14);
-	float schritt = 1.0 / float(schritte);
+// Searches along the view for the spot where it hits the relief. "way" is the offset at full depth.
+vec2 shift_by(int pose, vec2 uv, vec2 way, vec2 dx, vec2 dy) {
+	// Enough steps that none is longer than one and a half pixels of the relief map (512 wide), otherwise
+	// steep steps get streaks. With shallow
+	// relief such as grass or asphalt, and where the effect is already fading out, a few are enough.
+	int steps = clamp(int(ceil(length(way) * 512.0 / 1.5)), 3, 14);
+	float step_size = 1.0 / float(steps);
 	float t = 0.0;
-	float tief = 1.0 - textureGrad(relief, vec3(uv, float(lage)), dx, dy).b;
-	float davor = tief;
-	for (int k = 0; k < schritte && t < tief; k++) {
-		davor = tief - t;
-		t += schritt;
-		tief = 1.0 - textureGrad(relief, vec3(uv - weg * t, float(lage)), dx, dy).b;
+	float deep = 1.0 - textureGrad(relief, vec3(uv, float(pose)), dx, dy).b;
+	float before = deep;
+	for (int k = 0; k < steps && t < deep; k++) {
+		before = deep - t;
+		t += step_size;
+		deep = 1.0 - textureGrad(relief, vec3(uv - way * t, float(pose)), dx, dy).b;
 	}
-	float danach = t - tief;
-	return uv - weg * (t - schritt * clamp(danach / max(danach + davor, 0.0001), 0.0, 1.0) * step(0.0001, t));
+	float afterwards = t - deep;
+	return uv - way * (t - step_size * clamp(afterwards / max(afterwards + before, 0.0001), 0.0, 1.0) * step(0.0001, t));
 }
 
-vec3 lies_fels(int art, vec2 uv, vec2 dx, vec2 dy) {
-	int lage = hang_lagen[art];
-	if (lage == -2) {
-		return ins_lineare(hang_farben[art]);
+vec3 read_rock(int kind, vec2 uv, vec2 dx, vec2 dy) {
+	int pose = slope_layers[kind];
+	if (pose == -2) {
+		return to_linear(slope_colors[kind]);
 	}
-	return lage < 0 ? ins_lineare(lies_textur(3, uv, dx, dy).rgb) * faktoren[3] : ins_lineare(textureGrad(hangtexturen, vec3(uv, float(lage)), dx, dy).rgb);
+	return pose < 0 ? to_linear(read_texture(3, uv, dx, dy).rgb) * factors[3] : to_linear(textureGrad(slope_textures, vec3(uv, float(pose)), dx, dy).rgb);
 }
 
-// Wie weit der Fels an dieser Stelle vorsteht, gelesen auf der Wand selbst. Danach richtet sich, wo Gras ihn bedeckt.
-float lies_fels_hoehe(int lage, vec3 p, vec3 seiten, vec3 ddx, vec3 ddy) {
+// How far the rock protrudes at this spot, read on the wall itself. This decides where grass covers it.
+float read_rock_height(int pose, vec3 p, vec3 sides, vec3 ddx, vec3 ddy) {
 	float h = 0.0;
-	if (seiten.y > 0.0) {
-		h += textureGrad(relief, vec3(p.xz, float(lage)), ddx.xz, ddy.xz).b * seiten.y;
+	if (sides.y > 0.0) {
+		h += textureGrad(relief, vec3(p.xz, float(pose)), ddx.xz, ddy.xz).b * sides.y;
 	}
-	if (seiten.x > 0.0) {
-		h += textureGrad(relief, vec3(p.zy, float(lage)), ddx.zy, ddy.zy).b * seiten.x;
+	if (sides.x > 0.0) {
+		h += textureGrad(relief, vec3(p.zy, float(pose)), ddx.zy, ddy.zy).b * sides.x;
 	}
-	if (seiten.z > 0.0) {
-		h += textureGrad(relief, vec3(p.xy, float(lage)), ddx.xy, ddy.xy).b * seiten.z;
+	if (sides.z > 0.0) {
+		h += textureGrad(relief, vec3(p.xy, float(pose)), ddx.xy, ddy.xy).b * sides.z;
 	}
 	return h;
 }
 
-// Traegt eine Hangtextur aus drei Richtungen auf, damit sie an Klippen nicht verzerrt.
-vec3 male_fels(int art, vec2 weltort, float hoch, vec3 seiten, vec3 ddx, vec3 ddy, vec3 blick, float nah, out vec3 neigung) {
-	float g = hang_lagen[art] == -1 ? textur_groessen[3] : hang_kacheln[art];
-	int lage = hang_relief_lagen[art];
-	vec2 uv_oben = weltort / g;
-	vec2 uv_x = vec2(weltort.y, -hoch) / g;
-	vec2 uv_z = vec2(weltort.x, -hoch) / g;
-	vec2 oben_dx = ddx.xz / g;
-	vec2 oben_dy = ddy.xz / g;
+// Projects a slope texture from three directions so that it does not get distorted on cliffs.
+vec3 paint_rock(int kind, vec2 world_place, float high, vec3 sides, vec3 ddx, vec3 ddy, vec3 look, float near, out vec3 steepness) {
+	float g = slope_layers[kind] == -1 ? texture_sizes[3] : slope_tiles[kind];
+	int pose = slope_relief_layers[kind];
+	vec2 uv_top = world_place / g;
+	vec2 uv_x = vec2(world_place.y, -high) / g;
+	vec2 uv_z = vec2(world_place.x, -high) / g;
+	vec2 top_dx = ddx.xz / g;
+	vec2 top_dy = ddy.xz / g;
 	vec2 x_dx = ddx.zy * vec2(1.0, -1.0) / g;
 	vec2 x_dy = ddy.zy * vec2(1.0, -1.0) / g;
 	vec2 z_dx = ddx.xy * vec2(1.0, -1.0) / g;
 	vec2 z_dy = ddy.xy * vec2(1.0, -1.0) / g;
-	if (lage >= 0 && nah > 0.01) {
-		// Bei flachem Blick begrenzen, sonst verschmiert der Effekt.
-		float tiefe = hang_relief_tiefen[art] * nah / g;
-		if (seiten.y > 0.5) {
-			uv_oben = verschiebe(lage, uv_oben, blick.xz / max(abs(blick.y), 0.28) * tiefe, oben_dx, oben_dy);
-		} else if (seiten.x > seiten.z) {
-			uv_x = verschiebe(lage, uv_x, vec2(blick.z, -blick.y) / max(abs(blick.x), 0.28) * tiefe, x_dx, x_dy);
+	if (pose >= 0 && near > 0.01) {
+		// Limit it at shallow viewing angles, otherwise the effect smears.
+		float depth = slope_relief_depths[kind] * near / g;
+		if (sides.y > 0.5) {
+			uv_top = shift_by(pose, uv_top, look.xz / max(abs(look.y), 0.28) * depth, top_dx, top_dy);
+		} else if (sides.x > sides.z) {
+			uv_x = shift_by(pose, uv_x, vec2(look.z, -look.y) / max(abs(look.x), 0.28) * depth, x_dx, x_dy);
 		} else {
-			uv_z = verschiebe(lage, uv_z, vec2(blick.x, -blick.y) / max(abs(blick.z), 0.28) * tiefe, z_dx, z_dy);
+			uv_z = shift_by(pose, uv_z, vec2(look.x, -look.y) / max(abs(look.z), 0.28) * depth, z_dx, z_dy);
 		}
 	}
 	vec3 f = vec3(0.0);
-	neigung = vec3(0.0);
-	// Richtungen, die kaum etwas beitragen, kosten auch nichts.
-	if (seiten.y > 0.01) {
-		f += lies_fels(art, uv_oben, oben_dx, oben_dy) * seiten.y;
-		if (lage >= 0) {
-			vec2 o = textureGrad(relief, vec3(uv_oben, float(lage)), oben_dx, oben_dy).rg * 2.0 - 1.0;
-			neigung += vec3(o.x, 0.0, -o.y) * seiten.y;
+	steepness = vec3(0.0);
+	// Directions that contribute next to nothing cost nothing either.
+	if (sides.y > 0.01) {
+		f += read_rock(kind, uv_top, top_dx, top_dy) * sides.y;
+		if (pose >= 0) {
+			vec2 o = textureGrad(relief, vec3(uv_top, float(pose)), top_dx, top_dy).rg * 2.0 - 1.0;
+			steepness += vec3(o.x, 0.0, -o.y) * sides.y;
 		}
 	}
-	if (seiten.x > 0.01) {
-		f += lies_fels(art, uv_x, x_dx, x_dy) * seiten.x;
-		if (lage >= 0) {
-			vec2 x = textureGrad(relief, vec3(uv_x, float(lage)), x_dx, x_dy).rg * 2.0 - 1.0;
-			neigung += vec3(0.0, x.y, x.x) * seiten.x;
+	if (sides.x > 0.01) {
+		f += read_rock(kind, uv_x, x_dx, x_dy) * sides.x;
+		if (pose >= 0) {
+			vec2 x = textureGrad(relief, vec3(uv_x, float(pose)), x_dx, x_dy).rg * 2.0 - 1.0;
+			steepness += vec3(0.0, x.y, x.x) * sides.x;
 		}
 	}
-	if (seiten.z > 0.01) {
-		f += lies_fels(art, uv_z, z_dx, z_dy) * seiten.z;
-		if (lage >= 0) {
-			vec2 z = textureGrad(relief, vec3(uv_z, float(lage)), z_dx, z_dy).rg * 2.0 - 1.0;
-			neigung += vec3(z.x, z.y, 0.0) * seiten.z;
+	if (sides.z > 0.01) {
+		f += read_rock(kind, uv_z, z_dx, z_dy) * sides.z;
+		if (pose >= 0) {
+			vec2 z = textureGrad(relief, vec3(uv_z, float(pose)), z_dx, z_dy).rg * 2.0 - 1.0;
+			steepness += vec3(z.x, z.y, 0.0) * sides.z;
 		}
 	}
-	neigung *= hang_relief_staerken[art];
-	return f / (seiten.x * step(0.01, seiten.x) + seiten.y * step(0.01, seiten.y) + seiten.z * step(0.01, seiten.z));
+	steepness *= slope_relief_strengths[kind];
+	return f / (sides.x * step(0.01, sides.x) + sides.y * step(0.01, sides.y) + sides.z * step(0.01, sides.z));
 }
 
-#if HANGKARTE == 1
-// Die zwei wichtigsten Hangtexturen rund um eine Stelle und wie stark die zweite durchkommt.
-void waehle_fels(vec2 p, float unruhe, out int erste, out int zweite, out float anteil) {
+#if SLOPE_MAP == 1
+// The two most important slope textures around a spot and how strongly the second one shows through.
+void choose_rock(vec2 p, float unrest, out int first_item, out int second_item, out float share) {
 	ivec2 e = ivec2(floor(p));
 	vec2 t = fract(p);
-	int arten[4];
-	float gewichte[4] = float[]((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
+	int kinds[4];
+	float weights[4] = float[]((1.0 - t.x) * (1.0 - t.y), t.x * (1.0 - t.y), (1.0 - t.x) * t.y, t.x * t.y);
 	for (int k = 0; k < 4; k++) {
-		arten[k] = int(round(texelFetch(hangkarte, clamp(e + ivec2(k % 2, k / 2), ivec2(0), ivec2(punkte - 1)), 0).r * 255.0));
+		kinds[k] = int(round(texelFetch(slope_map, clamp(e + ivec2(k % 2, k / 2), ivec2(0), ivec2(points - 1)), 0).r * 255.0));
 	}
 	float a = -1.0;
 	float b = 0.0;
-	erste = arten[0];
-	zweite = arten[0];
+	first_item = kinds[0];
+	second_item = kinds[0];
 	for (int k = 0; k < 4; k++) {
-		float summe = 0.0;
+		float sum_total = 0.0;
 		for (int j = 0; j < 4; j++) {
-			summe += arten[j] == arten[k] ? gewichte[j] : 0.0;
+			sum_total += kinds[j] == kinds[k] ? weights[j] : 0.0;
 		}
-		if (arten[k] == erste) {
-			a = max(a, summe);
-		} else if (summe > a) {
-			zweite = erste;
+		if (kinds[k] == first_item) {
+			a = max(a, sum_total);
+		} else if (sum_total > a) {
+			second_item = first_item;
 			b = a;
-			erste = arten[k];
-			a = summe;
-		} else if (summe > b) {
-			zweite = arten[k];
-			b = summe;
+			first_item = kinds[k];
+			a = sum_total;
+		} else if (sum_total > b) {
+			second_item = kinds[k];
+			b = sum_total;
 		}
 	}
-	// Die Grenze franst aus. Das Vorzeichen haengt an den Nummern, sonst spraenge es dort, wo beide die Rollen tauschen.
-	anteil = zweite == erste ? 0.0 : smoothstep(0.38, 0.62, b / max(a + b, 0.001) + unruhe * (erste < zweite ? 1.0 : -1.0));
+	// The border is frayed. The sign depends on the numbers, otherwise it would jump where the two swap roles.
+	share = second_item == first_item ? 0.0 : smoothstep(0.38, 0.62, b / max(a + b, 0.001) + unrest * (first_item < second_item ? 1.0 : -1.0));
 }
 #endif
 
 void fragment() {
-	vec2 uv = (ort / zelle + 0.5) / float(punkte);
-	vec2 weltort = ort + versatz;
-	vec4 a = texture(boden_a, uv);
-	vec4 b = texture(boden_b, uv);
-	vec3 n = normalize(steigung);
-	float grob = texture(rauschen, weltort * 0.013).r;
-	float mittel = texture(rauschen, weltort * 0.071).r;
-	float fein = texture(rauschen, weltort * 0.37).r;
+	vec2 uv = (pos / cell + 0.5) / float(points);
+	vec2 world_place = pos + offset;
+	vec4 a = texture(ground_a, uv);
+	vec4 b = texture(ground_b, uv);
+	vec3 n = normalize(incline);
+	float coarse = texture(noise, world_place * 0.013).r;
+	float average = texture(noise, world_place * 0.071).r;
+	float fine = texture(noise, world_place * 0.37).r;
 
-	float w[PLAETZE];
+	float w[SLOTS];
 	w[1] = a.r; w[2] = a.g; w[3] = a.b; w[4] = a.a;
 	w[5] = b.r; w[6] = b.g; w[7] = b.b;
-#if PLAETZE > 8
-	vec4 eigene[4];
-	eigene[0] = texture(boden_c, uv);
-	eigene[1] = texture(boden_d, uv);
-	eigene[2] = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 0.0)) : vec4(0.0);
-	eigene[3] = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 1.0)) : vec4(0.0);
-	for (int i = 8; i < PLAETZE; i++) {
-		int nr = quellen[i] - 8;
-		w[i] = nr < 0 ? 0.0 : eigene[nr / 4][nr % 4];
+#if SLOTS > 8
+	vec4 custom_items[4];
+	custom_items[0] = texture(ground_c, uv);
+	custom_items[1] = texture(ground_d, uv);
+	custom_items[2] = with_more_grounds ? texture(ground_more, vec3(uv, 0.0)) : vec4(0.0);
+	custom_items[3] = with_more_grounds ? texture(ground_more, vec3(uv, 1.0)) : vec4(0.0);
+	for (int i = 8; i < SLOTS; i++) {
+		int index = sources[i] - 8;
+		w[i] = index < 0 ? 0.0 : custom_items[index / 4][index % 4];
 	}
 #endif
-	float belegt = 0.0;
-	float weg = 0.0;
-	for (int i = 1; i < PLAETZE; i++) {
-		w[i] = vorhanden[i] ? w[i] : 0.0;
-		belegt += w[i];
-		weg += mit_randstein[i] ? w[i] : 0.0;
+	float occupied = 0.0;
+	float way = 0.0;
+	for (int i = 1; i < SLOTS; i++) {
+		w[i] = present[i] ? w[i] : 0.0;
+		occupied += w[i];
+		way += with_curb[i] ? w[i] : 0.0;
 	}
-	w[0] = max(0.0, 1.0 - belegt);
+	w[0] = max(0.0, 1.0 - occupied);
+	float curb = 0.0;
+#if HARD == 1
+	// At a hard edge the road stops instead of blending. Beside it only the other grounds count, as if it were not there.
+	float inside;
+	float soft;
+	float hard = 0.0;
+	int road = read_hard_edge(pos / cell, dFdx(pos), dFdy(pos), inside, soft);
+	if (road > 0) {
+		float part = clamp(inside + 0.5, 0.0, 1.0);
+		float left = max(1.0 - part, 0.02);
+		float beside = 0.0;
+		hard = smoothstep(-soft, soft, inside);
+		way = max(way - (with_curb[road] ? part : 0.0), 0.0) / left;
+		for (int i = 0; i < SLOTS; i++) {
+			w[i] = max(w[i] - (i == road ? part : 0.0), 0.0) / left;
+			beside += w[i];
+		}
+		// Where another road of the same kind joins, the curb is interrupted.
+		curb = with_curb[road] ? hard * (1.0 - smoothstep(0.64, 0.67, part)) * (1.0 - smoothstep(0.3, 0.6, w[road] / max(beside, 0.01))) : 0.0;
+		hard = beside < 0.05 ? 1.0 : hard;
+		if (hard >= 1.0) {
+			for (int i = 0; i < SLOTS; i++) {
+				w[i] = i == road ? 1.0 : 0.0;
+			}
+			way = 0.0;
+		}
+	}
+#endif
 
-	// Steile Haenge werden zu Fels.
-	float neigung = n.y;
-	float klippe = n.y;
-	float saum = 0.0;
+	// Steep slopes become rock.
+	float steepness = n.y;
+	float cliff = n.y;
+	float fringe = 0.0;
 	if (n.y < 0.985) {
-		miss_hang(ort / zelle, neigung, klippe, saum);
+		measure_slope(pos / cell, steepness, cliff, fringe);
 	}
-	float unruhe = (mittel - 0.5) * 0.12;
-	// An den Kanten waechst das Gras ein Stueck in den Fels, und einzelne Steine liegen davor.
-	float steil = smoothstep(fels_ab + 0.05, fels_ab - mix(0.05, 0.16, saum), neigung + unruhe);
-	steil = max(steil, smoothstep(0.50, mix(0.40, 0.34, saum), klippe + unruhe));
-	steil = fels_ab > 0.0 ? max(steil, saum * smoothstep(0.25, 0.75, fein * 0.6 + mittel * 0.4) * 0.45) : 0.0;
-	float deckt = 0.0;
-#if HANGKARTE == 1
-	if (steil > 0.0) {
-		deckt = lies_deckung(ort / zelle);
-		steil *= 1.0 - deckt;
+	float unrest = (average - 0.5) * 0.12;
+	// At the edges the grass grows a little way into the rock, and single stones lie in front of it.
+	float steep = smoothstep(rock_from + 0.05, rock_from - mix(0.05, 0.16, fringe), steepness + unrest);
+	steep = max(steep, smoothstep(0.50, mix(0.40, 0.34, fringe), cliff + unrest));
+	steep = rock_from > 0.0 ? max(steep, fringe * smoothstep(0.25, 0.75, fine * 0.6 + average * 0.4) * 0.45) : 0.0;
+	float covers = 0.0;
+#if SLOPE_MAP == 1
+	if (steep > 0.0) {
+		covers = read_coverage(pos / cell);
+		steep *= 1.0 - covers;
 	}
 #endif
-	float mischt = smoothstep(0.0, 0.25, steil) * smoothstep(1.0, 0.75, steil);
-	for (int i = 0; i < PLAETZE; i++) {
-		w[i] *= 1.0 - steil;
+	float mixes = smoothstep(0.0, 0.25, steep) * smoothstep(1.0, 0.75, steep);
+	for (int i = 0; i < SLOTS; i++) {
+		w[i] *= 1.0 - steep;
 	}
-	w[3] += steil;
+	w[3] += steep;
 
-	int fels_a = 0;
-	int fels_b = 0;
-	float fels_anteil = 0.0;
-#if HANGKARTE == 1
+	int rock_a = 0;
+	int rock_b = 0;
+	float rock_share = 0.0;
+#if SLOPE_MAP == 1
 	if (w[3] > 0.0) {
-		waehle_fels(ort / zelle + (vec2(mittel, texture(rauschen, weltort.yx * 0.083).r) - 0.5) * 6.0, (fein - 0.5) * 0.5, fels_a, fels_b, fels_anteil);
+		choose_rock(pos / cell + (vec2(average, texture(noise, world_place.yx * 0.083).r) - 0.5) * 6.0, (fine - 0.5) * 0.5, rock_a, rock_b, rock_share);
 	}
 #endif
-	vec3 fels_farbe = mix(hang_lagen[fels_a] == -1 ? ins_lineare(farben[3]) : ins_lineare(hang_farben[fels_a]), hang_lagen[fels_b] == -1 ? ins_lineare(farben[3]) : ins_lineare(hang_farben[fels_b]), fels_anteil);
+	vec3 rock_color = mix(slope_layers[rock_a] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_a]), slope_layers[rock_b] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_b]), rock_share);
 
-	// Fels wird aus drei Richtungen aufgetragen, damit er an Klippen nicht verzerrt.
-	vec3 seiten = fels_seiten(n);
-	vec3 ddx = dFdx(vec3(ort.x, hoehe, ort.y));
-	vec3 ddy = dFdy(vec3(ort.x, hoehe, ort.y));
+	// Rock is projected from three directions so that it does not get distorted on cliffs.
+	vec3 sides = rock_sides(n);
+	vec3 ddx = dFdx(vec3(pos.x, height, pos.y));
+	vec3 ddy = dFdy(vec3(pos.x, height, pos.y));
 
-	// Nur der staerkste Boden setzt sich durch, die Kante franst bei losen Boeden aus.
-	int liegen = 0;
-	for (int i = 0; i < PLAETZE; i++) {
-		liegen += w[i] > 0.0 ? 1 : 0;
+	// Only the strongest ground wins, and with loose grounds the edge is frayed.
+	int lying = 0;
+	for (int i = 0; i < SLOTS; i++) {
+		lying += w[i] > 0.0 ? 1 : 0;
 	}
-	float hoch[PLAETZE];
-	hoch[0] = fein; hoch[1] = 1.0 - mittel; hoch[2] = mittel; hoch[3] = 1.0 - fein;
-	hoch[4] = mittel; hoch[5] = 0.5; hoch[6] = 0.5; hoch[7] = 1.0 - fein;
-	for (int i = 8; i < PLAETZE; i++) {
-		hoch[i] = lose[i] ? 1.0 - fein : 0.5;
+	float high[SLOTS];
+	high[0] = fine; high[1] = 1.0 - average; high[2] = average; high[3] = 1.0 - fine;
+	high[4] = average; high[5] = 0.5; high[6] = 0.5; high[7] = 1.0 - fine;
+	for (int i = 8; i < SLOTS; i++) {
+		high[i] = loose[i] ? 1.0 - fine : 0.5;
 	}
-	for (int i = 0; i < PLAETZE; i++) {
-		if (liegen < 2) {
-			break; // Liegt nur ein Boden, gibt es nichts zu mischen. Das gilt fuer die meisten Bildpunkte.
+	for (int i = 0; i < SLOTS; i++) {
+		if (lying < 2) {
+			break; // If there is only one ground, there is nothing to blend. That is true for most pixels.
 		}
-		if (i == 3 && w[3] > 0.02 && hang_relief_lagen[fels_a] >= 0) {
-			float g = hang_lagen[fels_a] == -1 ? textur_groessen[3] : hang_kacheln[fels_a];
-			hoch[3] = mix(hoch[3], lies_fels_hoehe(hang_relief_lagen[fels_a], vec3(weltort.x, -hoehe, weltort.y) / g, seiten, ddx * vec3(1.0, -1.0, 1.0) / g, ddy * vec3(1.0, -1.0, 1.0) / g), 0.7);
-		} else if (w[i] > 0.02 && relief_lagen[i] >= 0 && textur_groessen[i] > 0.0) {
-			// Mit echtem Relief waechst Gras aus den Fugen, bevor es die Steine bedeckt.
-			hoch[i] = mix(hoch[i], texture(relief, vec3(weltort / textur_groessen[i], float(relief_lagen[i]))).b, 0.7);
+		if (i == 3 && w[3] > 0.02 && slope_relief_layers[rock_a] >= 0) {
+			float g = slope_layers[rock_a] == -1 ? texture_sizes[3] : slope_tiles[rock_a];
+			high[3] = mix(high[3], read_rock_height(slope_relief_layers[rock_a], vec3(world_place.x, -height, world_place.y) / g, sides, ddx * vec3(1.0, -1.0, 1.0) / g, ddy * vec3(1.0, -1.0, 1.0) / g), 0.7);
+		} else if (w[i] > 0.02 && relief_layers[i] >= 0 && texture_sizes[i] > 0.0) {
+			// With a real relief, grass grows out of the gaps before it covers the stones.
+			high[i] = mix(high[i], texture(relief, vec3(world_place / texture_sizes[i], float(relief_layers[i]))).b, 0.7);
 		}
 	}
-	float groesster = 0.0;
-	for (int i = 0; i < PLAETZE; i++) {
-		hoch[i] = w[i] > 0.0 ? w[i] + (hoch[i] - 0.5) * mix(0.35, 0.8, mischt) * min(w[i] * 4.0, 1.0) : 0.0;
-		groesster = max(groesster, hoch[i]);
+	float largest_item = 0.0;
+	for (int i = 0; i < SLOTS; i++) {
+		high[i] = w[i] > 0.0 ? w[i] + (high[i] - 0.5) * mix(0.35, 0.8, mixes) * min(w[i] * 4.0, 1.0) : 0.0;
+		largest_item = max(largest_item, high[i]);
 	}
-	float rand = mix(RAND, RAND_FELS, mischt);
-	float summe = 0.0;
-	for (int i = 0; i < PLAETZE; i++) {
-		w[i] = w[i] > 0.0 ? max(hoch[i] - groesster + rand, 0.0) : 0.0;
-		summe += w[i];
+	float edge = mix(EDGE, EDGE_ROCK, mixes);
+	float sum_total = 0.0;
+	for (int i = 0; i < SLOTS; i++) {
+		w[i] = w[i] > 0.0 ? max(high[i] - largest_item + edge, 0.0) : 0.0;
+		sum_total += w[i];
 	}
+#if HARD == 1
+	if (hard > 0.0 && hard < 1.0) { // The pixels exactly on the edge show some of both, otherwise it would be jagged.
+		float share = hard * (1.0 - steep);
+		for (int i = 0; i < SLOTS; i++) {
+			w[i] = w[i] / sum_total * (1.0 - share) + (i == road ? share : 0.0);
+		}
+		sum_total = 1.0;
+	}
+#endif
 
-	vec3 farbe = vec3(0.0);
-	vec3 grundfarbe = vec3(0.0);
-	float rau = 0.0;
-	vec2 dx = dFdx(ort);
-	vec2 dy = dFdy(ort);
+	vec3 color = vec3(0.0);
+	vec3 base_color = vec3(0.0);
+	float rough = 0.0;
+	vec2 dx = dFdx(pos);
+	vec2 dy = dFdy(pos);
 
-	// Blickrichtung zur Kamera im Raum der Karte.
-	vec3 blick = transpose(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
-	float entfernung = length(blick);
-	blick /= max(entfernung, 0.001);
-	float nah = parallax_weite > 0.0 ? 1.0 - smoothstep(0.6, 1.0, entfernung / parallax_weite) : 0.0;
-	vec3 beule = vec3(0.0);
+	// Direction to the camera in map space.
+	vec3 look = transpose(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
+	float remote_distance = length(look);
+	look /= max(remote_distance, 0.001);
+	float near = parallax_range > 0.0 ? 1.0 - smoothstep(0.6, 1.0, remote_distance / parallax_range) : 0.0;
+	vec3 bulge = vec3(0.0);
 
-	for (int i = 0; i < PLAETZE; i++) {
+	for (int i = 0; i < SLOTS; i++) {
 		if (w[i] <= 0.0) {
 			continue;
 		}
-		vec3 f = ins_lineare(farben[i]);
+		vec3 f = to_linear(colors[i]);
 		float r = i >= 5 && i <= 6 ? 0.86 : 0.95;
-		vec3 grund = ins_lineare(farben[i]);
+		vec3 bed = to_linear(colors[i]);
 		if (i == 3) {
-			vec3 neigung;
-			f = male_fels(fels_a, weltort, hoehe, seiten, ddx, ddy, blick, nah, neigung);
-#if HANGKARTE == 1
-			if (fels_anteil > 0.01) {
-				vec3 andere;
-				f = mix(f, male_fels(fels_b, weltort, hoehe, seiten, ddx, ddy, blick, nah, andere), fels_anteil);
-				neigung = mix(neigung, andere, fels_anteil);
+			vec3 steepness;
+			f = paint_rock(rock_a, world_place, height, sides, ddx, ddy, look, near, steepness);
+#if SLOPE_MAP == 1
+			if (rock_share > 0.01) {
+				vec3 other;
+				f = mix(f, paint_rock(rock_b, world_place, height, sides, ddx, ddy, look, near, other), rock_share);
+				steepness = mix(steepness, other, rock_share);
 			}
 #endif
-			beule += neigung * w[3];
-			grund = fels_farbe;
-		} else if (mit_textur[i]) {
-			float g = textur_groessen[i];
-			int lage = relief_lagen[i];
-			vec2 uv_oben = weltort / g;
-			if (lage >= 0 && nah > 0.01) {
-				float tiefe = relief_tiefen[i] * nah / g;
-				// Bei flachem Blick begrenzen, sonst verschmiert der Effekt.
-				uv_oben = verschiebe(lage, uv_oben, blick.xz / max(abs(blick.y), 0.28) * tiefe, dx / g, dy / g);
+			bulge += steepness * w[3];
+			bed = rock_color;
+		} else if (with_texture[i]) {
+			float g = texture_sizes[i];
+			int pose = relief_layers[i];
+			vec2 uv_top = world_place / g;
+			if (pose >= 0 && near > 0.01) {
+				float depth = relief_depths[i] * near / g;
+				// Limit it at shallow viewing angles, otherwise the effect smears.
+				uv_top = shift_by(pose, uv_top, look.xz / max(abs(look.y), 0.28) * depth, dx / g, dy / g);
 			}
-			vec3 neigung = vec3(0.0);
-			f = ins_lineare(lies_textur(i, uv_oben, dx / g, dy / g).rgb);
-			if (lage >= 0) {
-				vec2 o = textureGrad(relief, vec3(uv_oben, float(lage)), dx / g, dy / g).rg * 2.0 - 1.0;
-				neigung = vec3(o.x, 0.0, -o.y);
+			vec3 steepness = vec3(0.0);
+			f = to_linear(read_texture(i, uv_top, dx / g, dy / g).rgb);
+			if (pose >= 0) {
+				vec2 o = textureGrad(relief, vec3(uv_top, float(pose)), dx / g, dy / g).rg * 2.0 - 1.0;
+				steepness = vec3(o.x, 0.0, -o.y);
 			}
-			if (deckt > 0.0 && seiten.y < 0.95) {
-				// Auf einen Abhang gemalt: Von oben aufgetragen zoege sich die Textur in Streifen die Wand hinab.
-				f *= seiten.y;
-				neigung *= seiten.y;
-				if (seiten.x > 0.0) {
-					f += ins_lineare(lies_textur(i, vec2(weltort.y, -hoehe) / g, ddx.zy * vec2(1.0, -1.0) / g, ddy.zy * vec2(1.0, -1.0) / g).rgb) * seiten.x;
+			if (covers > 0.0 && sides.y < 0.95) {
+				// Painted onto a slope: Projected from above, the texture would be drawn down the wall in streaks.
+				f *= sides.y;
+				steepness *= sides.y;
+				if (sides.x > 0.0) {
+					f += to_linear(read_texture(i, vec2(world_place.y, -height) / g, ddx.zy * vec2(1.0, -1.0) / g, ddy.zy * vec2(1.0, -1.0) / g).rgb) * sides.x;
 				}
-				if (seiten.z > 0.0) {
-					f += ins_lineare(lies_textur(i, vec2(weltort.x, -hoehe) / g, ddx.xy * vec2(1.0, -1.0) / g, ddy.xy * vec2(1.0, -1.0) / g).rgb) * seiten.z;
+				if (sides.z > 0.0) {
+					f += to_linear(read_texture(i, vec2(world_place.x, -height) / g, ddx.xy * vec2(1.0, -1.0) / g, ddy.xy * vec2(1.0, -1.0) / g).rgb) * sides.z;
 				}
 			}
-			beule += neigung * relief_staerken[i] * w[i];
-			f *= faktoren[i];
+			bulge += steepness * relief_strengths[i] * w[i];
+			f *= factors[i];
 		} else {
-			f *= mix(0.85, 1.14, mittel) * mix(0.92, 1.07, fein);
+			f *= mix(0.85, 1.14, average) * mix(0.92, 1.07, fine);
 		}
-		// Weite Helligkeitsflecken, damit sich die Kacheln nicht sichtbar wiederholen.
-		f *= mix(0.90, 1.09, smoothstep(0.3, 0.7, grob));
-		farbe += f * w[i];
-		grundfarbe += grund * w[i];
-		rau += r * w[i];
+		// Large patches of varying brightness so that the tiles do not repeat visibly.
+		f *= mix(0.90, 1.09, smoothstep(0.3, 0.7, coarse));
+		color += f * w[i];
+		base_color += bed * w[i];
+		rough += r * w[i];
 	}
-	farbe /= summe;
-	rau /= summe;
+	color /= sum_total;
+	rough /= sum_total;
 
-	// Randstein, ab Werk an Pflaster und Asphalt.
-	float stein = smoothstep(0.49, 0.52, weg) * (1.0 - smoothstep(0.64, 0.67, weg)) * (1.0 - steil);
-	farbe = mix(farbe, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fein), stein);
-
-	// Farbtoenung: Der Ton wechselt, das Muster des Bodens bleibt.
-	vec4 ton = texture(toenung, uv);
-	if (ton.a > 0.004) {
-		const vec3 HELL = vec3(0.2126, 0.7152, 0.0722);
-		float muster = clamp(dot(farbe, HELL) / max(dot(grundfarbe / summe, HELL), 0.01), 0.4, 1.7);
-		farbe = mix(farbe, pow(ton.rgb / ton.a, vec3(2.2)) * muster, ton.a);
-	}
-
-	vec3 leuchten;
-	farbe = male_anzeigen(farbe, n, leuchten);
-	EMISSION = fuers_bild(leuchten);
-
-	// Randsteine sind glatt.
-	vec3 gebeult = normalize(n + beule / summe * (1.0 - stein));
-#if MEER == 1
-	float glatt = 0.0;
-	float noetig = texture(feuchte, uv).r * 2.0;
-	if (noetig < 1.9 && meer_hoehe > 0.0) {
-		// Wo die letzte Welle war, ist der Sand dunkel und trocknet, bis die naechste kommt.
-		float t = meer_takt + meer_versatz(weltort);
-		float u = t - floor(t);
-		float weich = 0.03 + (fein - 0.5) * 0.05;
-		float jetzt = 1.0 - smoothstep(-weich, weich, noetig - meer_auflauf(weltort));
-		float diese = 1.0 - smoothstep(-weich, weich, noetig - meer_hoehe * MEER_GIPFEL * meer_staerke(floor(t), weltort));
-		float letzte = 1.0 - smoothstep(-weich, weich, noetig - meer_hoehe * MEER_GIPFEL * meer_staerke(floor(t) - 1.0, weltort));
-		glatt = max(jetzt, max(letzte * mix(0.45, 0.0, u), u < 0.3 ? 0.0 : diese * mix(1.0, 0.45, (u - 0.3) / 0.7)));
-		farbe *= mix(1.0, 0.42, glatt);
-		gebeult = normalize(mix(gebeult, n, glatt * 0.6));
-	}
-	rau = mix(rau, 0.42, glatt);
+	// Curb, on paving and asphalt by default.
+	float stone = smoothstep(0.49, 0.52, way) * (1.0 - smoothstep(0.64, 0.67, way));
+#if HARD == 1
+	stone = stone * (1.0 - hard) + curb;
 #endif
-	NORMAL = normalize((VIEW_MATRIX * vec4(mat3(MODEL_MATRIX) * gebeult, 0.0)).xyz);
-	ALBEDO = fuers_bild(farbe);
-	ROUGHNESS = rau;
+	stone *= 1.0 - steep;
+	color = mix(color, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fine), stone);
+
+	// Tint: The hue changes, the pattern of the ground stays.
+	vec4 tone = texture(tint, uv);
+	if (tone.a > 0.004) {
+		const vec3 BRIGHT = vec3(0.2126, 0.7152, 0.0722);
+		float pattern = clamp(dot(color, BRIGHT) / max(dot(base_color / sum_total, BRIGHT), 0.01), 0.4, 1.7);
+		color = mix(color, pow(tone.rgb / tone.a, vec3(2.2)) * pattern, tone.a);
+	}
+
+	vec3 glowing;
+	color = paint_overlays(color, n, glowing);
+	EMISSION = for_image(glowing);
+
+	// Curbs are smooth.
+	vec3 bulged = normalize(n + bulge / sum_total * (1.0 - stone));
+#if SEA == 1
+	float smooth_surface = 0.0;
+	float required = texture(dampness, uv).r * 2.0;
+	if (required < 1.9 && sea_height > 0.0) {
+		// Where the last wave was, the sand is dark and dries until the next one comes.
+		float t = sea_beat + sea_offset(world_place);
+		float u = t - floor(t);
+		float soft = 0.03 + (fine - 0.5) * 0.05;
+		float now = 1.0 - smoothstep(-soft, soft, required - sea_runout(world_place));
+		float these = 1.0 - smoothstep(-soft, soft, required - sea_height * SEA_PEAK * sea_strength(floor(t), world_place));
+		float latest = 1.0 - smoothstep(-soft, soft, required - sea_height * SEA_PEAK * sea_strength(floor(t) - 1.0, world_place));
+		smooth_surface = max(now, max(latest * mix(0.45, 0.0, u), u < 0.3 ? 0.0 : these * mix(1.0, 0.45, (u - 0.3) / 0.7)));
+		color *= mix(1.0, 0.42, smooth_surface);
+		bulged = normalize(mix(bulged, n, smooth_surface * 0.6));
+	}
+	rough = mix(rough, 0.42, smooth_surface);
+#endif
+	NORMAL = normalize((VIEW_MATRIX * vec4(mat3(MODEL_MATRIX) * bulged, 0.0)).xyz);
+	ALBEDO = for_image(color);
+	ROUGHNESS = rough;
 	SPECULAR = 0.25;
 }
 
 #else
 
-// Fuer Handys: dasselbe Bild mit einem Bruchteil der Arbeit. Hoechstens zwei Boeden je Bildpunkt, eine Hangtextur, kein
-// Parallax. Felder wie float w[PLAETZE] meidet dieser Teil ganz: Handys legen sie im
-// Hauptspeicher ab, allein das machte den Boden um ein Vielfaches langsamer.
+// For phones: the same picture with a fraction of the work. At most two grounds per pixel, one slope texture, no
+// parallax. This part avoids arrays such as float w[SLOTS] altogether: Phones put them in
+// main memory, and that alone made the ground many times slower.
 
-const float RELIEF_VON = 14.0; // In dieser Entfernung in Metern blendet das Relief aus.
-const float RELIEF_BIS = 22.0;
-const float RELIEF_AB = 0.029; // Flacheres faellt weg: Gras, Erde und Asphalt sehen ohne fast gleich aus, Pflaster nicht.
+const float RELIEF_FROM = 14.0; // The relief fades out at this distance in meters.
+const float RELIEF_TO = 22.0;
+const float RELIEF_BEYOND = 0.029; // Anything shallower is dropped: Grass, dirt and asphalt look almost the same without it, paving does not.
 
-// Mipmap-Stufe je Bild in "hangtexturen" (1024 Bildpunkte breit), das Relief ist halb so gross und liegt eine darunter.
-// Handys lesen mit fertiger Stufe deutlich schneller als mit textureGrad().
-float stufe_fuer(vec2 dx, vec2 dy) {
+// Mipmap level per image in "slope_textures" (1024 pixels wide), the relief is half as large and lies one level below.
+// Phones read much faster with a precomputed level than with textureGrad().
+float tier_for(vec2 dx, vec2 dy) {
 	return 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12)) + 10.0;
 }
 
-// Merkt sich die beiden staerksten Boeden.
-void nimm(int i, float anteil, inout ivec2 nr, inout vec2 w) {
-	if (anteil > w.x) {
-		nr = ivec2(i, nr.x);
-		w = vec2(anteil, w.x);
-	} else if (anteil > w.y) {
-		nr.y = i;
-		w.y = anteil;
+// Remembers the two strongest grounds.
+void take(int i, float share, inout ivec2 index, inout vec2 w) {
+	if (share > w.x) {
+		index = ivec2(i, index.x);
+		w = vec2(share, w.x);
+	} else if (share > w.y) {
+		index.y = i;
+		w.y = share;
 	}
 }
 
-float unebenheit(int i, float mittel, float fein) {
+float unevenness(int i, float average, float fine) {
 	if (i >= 8) {
-		return lose[i] ? 1.0 - fein : 0.5;
+		return loose[i] ? 1.0 - fine : 0.5;
 	}
-	return i == 0 ? fein : (i == 1 ? 1.0 - mittel : (i == 2 || i == 4 ? mittel : (i == 3 || i == 7 ? 1.0 - fein : 0.5)));
+	return i == 0 ? fine : (i == 1 ? 1.0 - average : (i == 2 || i == 4 ? average : (i == 3 || i == 7 ? 1.0 - fine : 0.5)));
 }
 
-// Farbe eines Bodens. "neigung" und "hoch" kommen aus dem Relief, "nah" blendet es aus.
-vec3 hole_boden(int i, vec2 weltort, vec2 dx, vec2 dy, float mittel, float fein, float nah, out vec3 neigung, inout float hoch) {
-	neigung = vec3(0.0);
-	if (!mit_textur[i]) {
-		return ins_lineare(farben[i]) * mix(0.85, 1.14, mittel) * mix(0.92, 1.07, fein);
+// Color of a ground. "steepness" and "high" come from the relief, "near" fades it out.
+vec3 get_ground(int i, vec2 world_place, vec2 dx, vec2 dy, float average, float fine, float near, out vec3 steepness, inout float high) {
+	steepness = vec3(0.0);
+	if (!with_texture[i]) {
+		return to_linear(colors[i]) * mix(0.85, 1.14, average) * mix(0.92, 1.07, fine);
 	}
-	float g = 1.0 / textur_groessen[i];
-	float stufe = stufe_fuer(dx * g, dy * g);
-	int lage = relief_lagen[i];
-	if (lage >= 0 && nah > 0.0 && relief_tiefen[i] >= RELIEF_AB) {
-		vec3 r = textureLod(relief, vec3(weltort * g, float(lage)), stufe - 1.0).rgb;
-		neigung = vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * relief_staerken[i] * nah;
-		hoch = mix(hoch, r.b, 0.7 * nah);
+	float g = 1.0 / texture_sizes[i];
+	float step_height = tier_for(dx * g, dy * g);
+	int pose = relief_layers[i];
+	if (pose >= 0 && near > 0.0 && relief_depths[i] >= RELIEF_BEYOND) {
+		vec3 r = textureLod(relief, vec3(world_place * g, float(pose)), step_height - 1.0).rgb;
+		steepness = vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * relief_strengths[i] * near;
+		high = mix(high, r.b, 0.7 * near);
 	}
-	return ins_lineare(textureLod(hangtexturen, vec3(weltort * g, float(max(boden_lagen[i], 0))), stufe).rgb) * faktoren[i];
+	return to_linear(textureLod(slope_textures, vec3(world_place * g, float(max(ground_layers[i], 0))), step_height).rgb) * factors[i];
 }
 
-// Fels aus den Richtungen, die hier wirklich zaehlen, meist ist es nur eine.
-vec3 hole_fels(int art, vec3 p, vec3 ddx, vec3 ddy, vec3 n, float nah, out vec3 neigung, inout float hoch) {
-	int lage = hang_lagen[art];
-	int tiefe = nah > 0.0 ? hang_relief_lagen[art] : -1;
-	float g = 1.0 / (lage == -1 ? textur_groessen[3] : hang_kacheln[art]);
-	float ebene = float(lage == -1 ? max(boden_lagen[3], 0) : max(lage, 0));
-	vec3 seiten = fels_seiten(n);
+// Rock from the directions that really count here, usually it is only one.
+vec3 get_rock(int kind, vec3 p, vec3 ddx, vec3 ddy, vec3 n, float near, out vec3 steepness, inout float high) {
+	int pose = slope_layers[kind];
+	int depth = near > 0.0 ? slope_relief_layers[kind] : -1;
+	float g = 1.0 / (pose == -1 ? texture_sizes[3] : slope_tiles[kind]);
+	float plane = float(pose == -1 ? max(ground_layers[3], 0) : max(pose, 0));
+	vec3 sides = rock_sides(n);
 	vec3 f = vec3(0.0);
 	float b = 0.0;
-	neigung = vec3(0.0);
+	steepness = vec3(0.0);
 	p *= g;
 	ddx *= g;
 	ddy *= g;
-	if (seiten.y > 0.0) {
-		float stufe = stufe_fuer(ddx.xz, ddy.xz);
-		f += ins_lineare(textureLod(hangtexturen, vec3(p.xz, ebene), stufe).rgb) * seiten.y;
-		if (tiefe >= 0) {
-			vec3 r = textureLod(relief, vec3(p.xz, float(tiefe)), stufe - 1.0).rgb;
-			neigung += vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * seiten.y;
-			b += r.b * seiten.y;
+	if (sides.y > 0.0) {
+		float step_height = tier_for(ddx.xz, ddy.xz);
+		f += to_linear(textureLod(slope_textures, vec3(p.xz, plane), step_height).rgb) * sides.y;
+		if (depth >= 0) {
+			vec3 r = textureLod(relief, vec3(p.xz, float(depth)), step_height - 1.0).rgb;
+			steepness += vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * sides.y;
+			b += r.b * sides.y;
 		}
 	}
-	if (seiten.x > 0.0) {
-		float stufe = stufe_fuer(ddx.zy, ddy.zy);
-		f += ins_lineare(textureLod(hangtexturen, vec3(p.zy, ebene), stufe).rgb) * seiten.x;
-		if (tiefe >= 0) {
-			vec3 r = textureLod(relief, vec3(p.zy, float(tiefe)), stufe - 1.0).rgb;
-			neigung += vec3(0.0, r.g * 2.0 - 1.0, r.r * 2.0 - 1.0) * seiten.x;
-			b += r.b * seiten.x;
+	if (sides.x > 0.0) {
+		float step_height = tier_for(ddx.zy, ddy.zy);
+		f += to_linear(textureLod(slope_textures, vec3(p.zy, plane), step_height).rgb) * sides.x;
+		if (depth >= 0) {
+			vec3 r = textureLod(relief, vec3(p.zy, float(depth)), step_height - 1.0).rgb;
+			steepness += vec3(0.0, r.g * 2.0 - 1.0, r.r * 2.0 - 1.0) * sides.x;
+			b += r.b * sides.x;
 		}
 	}
-	if (seiten.z > 0.0) {
-		float stufe = stufe_fuer(ddx.xy, ddy.xy);
-		f += ins_lineare(textureLod(hangtexturen, vec3(p.xy, ebene), stufe).rgb) * seiten.z;
-		if (tiefe >= 0) {
-			vec3 r = textureLod(relief, vec3(p.xy, float(tiefe)), stufe - 1.0).rgb;
-			neigung += vec3(r.r * 2.0 - 1.0, r.g * 2.0 - 1.0, 0.0) * seiten.z;
-			b += r.b * seiten.z;
+	if (sides.z > 0.0) {
+		float step_height = tier_for(ddx.xy, ddy.xy);
+		f += to_linear(textureLod(slope_textures, vec3(p.xy, plane), step_height).rgb) * sides.z;
+		if (depth >= 0) {
+			vec3 r = textureLod(relief, vec3(p.xy, float(depth)), step_height - 1.0).rgb;
+			steepness += vec3(r.r * 2.0 - 1.0, r.g * 2.0 - 1.0, 0.0) * sides.z;
+			b += r.b * sides.z;
 		}
 	}
-	if (tiefe >= 0) {
-		neigung *= hang_relief_staerken[art] * nah;
-		hoch = mix(hoch, b, 0.7 * nah);
+	if (depth >= 0) {
+		steepness *= slope_relief_strengths[kind] * near;
+		high = mix(high, b, 0.7 * near);
 	}
-	return lage == -2 ? ins_lineare(hang_farben[art]) : f * (lage == -1 ? faktoren[3] : vec3(1.0));
+	return pose == -2 ? to_linear(slope_colors[kind]) : f * (pose == -1 ? factors[3] : vec3(1.0));
 }
 
 void fragment() {
-	vec2 uv = (ort / zelle + 0.5) / float(punkte);
-	vec2 weltort = ort + versatz;
-	vec3 n = normalize(steigung);
-	float grob = texture(rauschen, weltort * 0.013).r;
-	float mittel = texture(rauschen, weltort * 0.071).r;
-	float fein = texture(rauschen, weltort * 0.37).r;
-	vec3 lage = vec3(ort.x, hoehe, ort.y);
-	vec3 ddx = dFdx(lage);
-	vec3 ddy = dFdy(lage);
+	vec2 uv = (pos / cell + 0.5) / float(points);
+	vec2 world_place = pos + offset;
+	vec3 n = normalize(incline);
+	float coarse = texture(noise, world_place * 0.013).r;
+	float average = texture(noise, world_place * 0.071).r;
+	float fine = texture(noise, world_place * 0.37).r;
+	vec3 pose = vec3(pos.x, height, pos.y);
+	vec3 ddx = dFdx(pose);
+	vec3 ddy = dFdy(pose);
 
-	// Steile Haenge werden zu Fels.
-	float neigung = n.y;
-	float klippe = n.y;
-	float saum = 0.0;
+	// Steep slopes become rock.
+	float steepness = n.y;
+	float cliff = n.y;
+	float fringe = 0.0;
 	if (n.y < 0.985) {
-		miss_hang(ort / zelle, neigung, klippe, saum);
+		measure_slope(pos / cell, steepness, cliff, fringe);
 	}
-	float unruhe = (mittel - 0.5) * 0.12;
-	float steil = smoothstep(fels_ab + 0.05, fels_ab - mix(0.05, 0.16, saum), neigung + unruhe);
-	steil = max(steil, smoothstep(0.50, mix(0.40, 0.34, saum), klippe + unruhe));
-	steil = fels_ab > 0.0 ? max(steil, saum * smoothstep(0.25, 0.75, fein * 0.6 + mittel * 0.4) * 0.45) : 0.0;
-	float deckt = 0.0;
-#if HANGKARTE == 1
-	if (steil > 0.0) {
-		deckt = lies_deckung(ort / zelle);
-		steil *= 1.0 - deckt;
+	float unrest = (average - 0.5) * 0.12;
+	float steep = smoothstep(rock_from + 0.05, rock_from - mix(0.05, 0.16, fringe), steepness + unrest);
+	steep = max(steep, smoothstep(0.50, mix(0.40, 0.34, fringe), cliff + unrest));
+	steep = rock_from > 0.0 ? max(steep, fringe * smoothstep(0.25, 0.75, fine * 0.6 + average * 0.4) * 0.45) : 0.0;
+	float covers = 0.0;
+#if SLOPE_MAP == 1
+	if (steep > 0.0) {
+		covers = read_coverage(pos / cell);
+		steep *= 1.0 - covers;
 	}
 #endif
-	float mischt = smoothstep(0.0, 0.25, steil) * smoothstep(1.0, 0.75, steil);
+	float mixes = smoothstep(0.0, 0.25, steep) * smoothstep(1.0, 0.75, steep);
 
-	vec4 a = texture(boden_a, uv);
-	vec4 b = texture(boden_b, uv);
-	ivec2 nr = ivec2(0);
+	vec4 a = texture(ground_a, uv);
+	vec4 b = texture(ground_b, uv);
+	ivec2 index = ivec2(0);
 	vec2 w = vec2(0.0);
-	float belegt = dot(a, vec4(1.0)) + dot(b.rgb, vec3(1.0)); // Die acht mitgelieferten Boeden gibt es immer.
-	float weg = dot(a, randstein_a) + dot(b, randstein_b);
-	float rest = 1.0 - steil;
-	nimm(1, a.r, nr, w);
-	nimm(2, a.g, nr, w);
-	nimm(4, a.a, nr, w);
-	nimm(5, b.r, nr, w);
-	nimm(6, b.g, nr, w);
-	nimm(7, b.b, nr, w);
-#if PLAETZE > 8
-	vec4 c = texture(boden_c, uv);
-	vec4 d = texture(boden_d, uv);
-	vec4 e = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 0.0)) : vec4(0.0);
-	vec4 f = mit_boden_mehr ? texture(boden_mehr, vec3(uv, 1.0)) : vec4(0.0);
-	// Meist liegt hier keiner von ihnen, dann lohnt es nicht, sie einzeln durchzugehen.
-	bool weitere = dot(c + d + e + f, vec4(1.0)) > 0.0;
-	for (int i = 8; i < PLAETZE && weitere; i++) {
-		int k = quellen[i] - 8;
-		if (k >= 0 && vorhanden[i]) {
-			vec4 vier = k < 4 ? c : (k < 8 ? d : (k < 12 ? e : f));
-			float anteil = dot(vier, vec4(equal(ivec4(k % 4), ivec4(0, 1, 2, 3))));
-			belegt += anteil;
-			weg += mit_randstein[i] ? anteil : 0.0;
-			nimm(i, anteil, nr, w);
+	float occupied = dot(a, vec4(1.0)) + dot(b.rgb, vec3(1.0)); // The eight included grounds always exist.
+	float way = dot(a, curb_a) + dot(b, curb_b);
+	float rest = 1.0 - steep;
+	float curb = 0.0;
+#if HARD == 1
+	// As in the full version: Beside a hard edge only the other grounds count.
+	float inside;
+	float soft;
+	float hard = 0.0;
+	float part = 0.0;
+	int road = read_hard_edge(pos / cell, ddx.xz, ddy.xz, inside, soft);
+	if (road > 0) {
+		part = clamp(inside + 0.5, 0.0, 1.0);
+		hard = smoothstep(-soft, soft, inside);
+	}
+	float left = max(1.0 - part, 0.02);
+#define BESIDE(i, share) (max((share) - ((i) == road ? part : 0.0), 0.0) / left)
+#else
+#define BESIDE(i, share) (share)
+#endif
+	take(1, BESIDE(1, a.r), index, w);
+	take(2, BESIDE(2, a.g), index, w);
+	take(4, BESIDE(4, a.a), index, w);
+	take(5, BESIDE(5, b.r), index, w);
+	take(6, BESIDE(6, b.g), index, w);
+	take(7, BESIDE(7, b.b), index, w);
+#if SLOTS > 8
+	vec4 c = texture(ground_c, uv);
+	vec4 d = texture(ground_d, uv);
+	vec4 e = with_more_grounds ? texture(ground_more, vec3(uv, 0.0)) : vec4(0.0);
+	vec4 f = with_more_grounds ? texture(ground_more, vec3(uv, 1.0)) : vec4(0.0);
+	// Usually none of them is here, then going through them one by one is not worth it.
+	bool further_items = dot(c + d + e + f, vec4(1.0)) > 0.0;
+	for (int i = 8; i < SLOTS && further_items; i++) {
+		int k = sources[i] - 8;
+		if (k >= 0 && present[i]) {
+			vec4 four = k < 4 ? c : (k < 8 ? d : (k < 12 ? e : f));
+			float share = dot(four, vec4(equal(ivec4(k % 4), ivec4(0, 1, 2, 3))));
+			occupied += share;
+			way += with_curb[i] ? share : 0.0;
+			take(i, BESIDE(i, share), index, w);
 		}
 	}
 #endif
-	nimm(0, max(0.0, 1.0 - belegt), nr, w);
+	take(0, BESIDE(0, max(0.0, 1.0 - occupied)), index, w);
+	float stones = BESIDE(3, a.b);
+#if HARD == 1
+	if (road > 0) {
+		way = max(way - (with_curb[road] ? part : 0.0), 0.0) / left;
+		curb = with_curb[road] ? hard * (1.0 - smoothstep(0.64, 0.67, part)) * (index.x == road ? 1.0 - smoothstep(0.3, 0.6, w.x) : 1.0) : 0.0;
+		hard = max(w.x, stones) < 0.05 ? 1.0 : hard;
+		if (hard >= 1.0) {
+			index = ivec2(road);
+			w = vec2(1.0, 0.0);
+			stones = 0.0;
+			way = 0.0;
+		}
+	}
+#endif
 	w *= rest;
-	// Fels zaehlt auch, wo ihn nur die Neigung hervorbringt.
-	float fels = a.b * rest + steil;
-	if (fels > w.x) {
-		nr = ivec2(3, nr.x);
-		w = vec2(fels, w.x);
-	} else if (fels > w.y) {
-		nr.y = 3;
-		w.y = fels;
+	// Rock also counts where only the steepness brings it out.
+	float rock = stones * rest + steep;
+	if (rock > w.x) {
+		index = ivec2(3, index.x);
+		w = vec2(rock, w.x);
+	} else if (rock > w.y) {
+		index.y = 3;
+		w.y = rock;
 	}
 
-	float rand = mix(RAND, RAND_FELS, mischt);
-	vec2 hub = mix(0.35, 0.8, mischt) * min(w * 4.0, 1.0);
-	// Kommt der zweite Boden hier auf keinen Fall durch, wird er gar nicht erst gelesen.
-	bool zwei = w.y > 0.0 && w.y + hub.y * 0.5 + rand > w.x - hub.x * 0.5;
-	float nah = 1.0 - smoothstep(RELIEF_VON, RELIEF_BIS, length(VERTEX));
-	vec2 hoch = vec2(unebenheit(nr.x, mittel, fein), unebenheit(nr.y, mittel, fein));
-
-	vec3 fels_farbe = vec3(0.0);
-	vec3 fels_grund = vec3(0.0);
-	vec3 fels_beule = vec3(0.0);
-	float fels_hoch = 1.0 - fein;
-	if (nr.x == 3 || (zwei && nr.y == 3)) {
-		int art = 0;
-#if HANGKARTE == 1
-		// Das Rauschen franst die Grenze zwischen zwei Hangtexturen aus.
-		vec2 p = ort / zelle + (vec2(mittel, fein) - 0.5) * 4.0;
-		art = int(round(texelFetch(hangkarte, clamp(ivec2(round(p)), ivec2(0), ivec2(punkte - 1)), 0).r * 255.0));
+	float edge = mix(EDGE, EDGE_ROCK, mixes);
+	vec2 lift = mix(0.35, 0.8, mixes) * min(w * 4.0, 1.0);
+	// If the second ground cannot show through here at all, it is not even read.
+	bool two = w.y > 0.0 && w.y + lift.y * 0.5 + edge > w.x - lift.x * 0.5;
+#if HARD == 1
+	bool on_edge = hard > 0.0 && hard < 1.0 && steep < 0.5;
+	if (on_edge) {
+		index.y = road;
+		two = true;
+	}
 #endif
-		fels_farbe = hole_fels(art, vec3(weltort.x, -hoehe, weltort.y), ddx * vec3(1.0, -1.0, 1.0), ddy * vec3(1.0, -1.0, 1.0), n, nah, fels_beule, fels_hoch);
-		fels_grund = hang_lagen[art] == -1 ? ins_lineare(farben[3]) : ins_lineare(hang_farben[art]);
+	float near = 1.0 - smoothstep(RELIEF_FROM, RELIEF_TO, length(VERTEX));
+	vec2 high = vec2(unevenness(index.x, average, fine), unevenness(index.y, average, fine));
+
+	vec3 rock_color = vec3(0.0);
+	vec3 rock_bed = vec3(0.0);
+	vec3 rock_bulge = vec3(0.0);
+	float rock_high = 1.0 - fine;
+	if (index.x == 3 || (two && index.y == 3)) {
+		int kind = 0;
+#if SLOPE_MAP == 1
+		// The noise frays the border between two slope textures.
+		vec2 p = pos / cell + (vec2(average, fine) - 0.5) * 4.0;
+		kind = int(round(texelFetch(slope_map, clamp(ivec2(round(p)), ivec2(0), ivec2(points - 1)), 0).r * 255.0));
+#endif
+		rock_color = get_rock(kind, vec3(world_place.x, -height, world_place.y), ddx * vec3(1.0, -1.0, 1.0), ddy * vec3(1.0, -1.0, 1.0), n, near, rock_bulge, rock_high);
+		rock_bed = slope_layers[kind] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[kind]);
 	}
-	// Auf einen Abhang gemalter Boden liegt auf der Wand, nicht von oben, sonst zoege sich seine Textur in Streifen hinab.
-	vec2 flach = weltort;
-	vec2 flach_dx = ddx.xz;
-	vec2 flach_dy = ddy.xz;
-	if (deckt > 0.0) {
-		vec3 seiten = fels_seiten(n);
-		if (max(seiten.x, seiten.z) > seiten.y) {
-			bool von_x = seiten.x > seiten.z;
-			flach = vec2(von_x ? weltort.y : weltort.x, -hoehe);
-			flach_dx = vec2(von_x ? ddx.z : ddx.x, -ddx.y);
-			flach_dy = vec2(von_x ? ddy.z : ddy.x, -ddy.y);
+	// Ground painted onto a slope lies on the wall, not projected from above, otherwise its texture would be drawn down it in streaks.
+	vec2 flat_amount = world_place;
+	vec2 flat_dx = ddx.xz;
+	vec2 flat_dy = ddy.xz;
+	if (covers > 0.0) {
+		vec3 sides = rock_sides(n);
+		if (max(sides.x, sides.z) > sides.y) {
+			bool from_x = sides.x > sides.z;
+			flat_amount = vec2(from_x ? world_place.y : world_place.x, -height);
+			flat_dx = vec2(from_x ? ddx.z : ddx.x, -ddx.y);
+			flat_dy = vec2(from_x ? ddy.z : ddy.x, -ddy.y);
 		}
 	}
-	vec3 farbe = fels_farbe;
-	vec3 grund = fels_grund;
-	vec3 beule = fels_beule;
-	if (nr.x == 3) {
-		hoch.x = fels_hoch;
+	vec3 color = rock_color;
+	vec3 bed = rock_bed;
+	vec3 bulge = rock_bulge;
+	if (index.x == 3) {
+		high.x = rock_high;
 	} else {
-		farbe = hole_boden(nr.x, flach, flach_dx, flach_dy, mittel, fein, nah, beule, hoch.x);
-		grund = ins_lineare(farben[nr.x]);
+		color = get_ground(index.x, flat_amount, flat_dx, flat_dy, average, fine, near, bulge, high.x);
+		bed = to_linear(colors[index.x]);
 	}
-	if (zwei) {
-		vec3 farbe_b = fels_farbe;
-		vec3 grund_b = fels_grund;
-		vec3 beule_b = fels_beule;
-		if (nr.y == 3) {
-			hoch.y = fels_hoch;
+	if (two) {
+		vec3 color_b = rock_color;
+		vec3 bed_b = rock_bed;
+		vec3 bulge_b = rock_bulge;
+		if (index.y == 3) {
+			high.y = rock_high;
 		} else {
-			farbe_b = hole_boden(nr.y, flach, flach_dx, flach_dy, mittel, fein, nah, beule_b, hoch.y);
-			grund_b = ins_lineare(farben[nr.y]);
+			color_b = get_ground(index.y, flat_amount, flat_dx, flat_dy, average, fine, near, bulge_b, high.y);
+			bed_b = to_linear(colors[index.y]);
 		}
-		vec2 h = w + (hoch - 0.5) * hub;
-		h = max(h - max(h.x, h.y) + rand, 0.0);
-		float anteil = h.y / (h.x + h.y);
-		farbe = mix(farbe, farbe_b, anteil);
-		grund = mix(grund, grund_b, anteil);
-		beule = mix(beule, beule_b, anteil);
+		vec2 h = w + (high - 0.5) * lift;
+		h = max(h - max(h.x, h.y) + edge, 0.0);
+		float share = h.y / (h.x + h.y);
+#if HARD == 1
+		share = on_edge ? hard : share;
+#endif
+		color = mix(color, color_b, share);
+		bed = mix(bed, bed_b, share);
+		bulge = mix(bulge, bulge_b, share);
 	}
-	farbe *= mix(0.90, 1.09, smoothstep(0.3, 0.7, grob));
+	color *= mix(0.90, 1.09, smoothstep(0.3, 0.7, coarse));
 
-	float stein = smoothstep(0.49, 0.52, weg) * (1.0 - smoothstep(0.64, 0.67, weg)) * rest;
-	farbe = mix(farbe, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fein), stein);
-#if TOENUNG == 1
-	vec4 ton = texture(toenung, uv);
-	if (ton.a > 0.004) {
-		const vec3 HELL = vec3(0.2126, 0.7152, 0.0722);
-		float muster = clamp(dot(farbe, HELL) / max(dot(grund, HELL), 0.01), 0.4, 1.7);
-		farbe = mix(farbe, pow(ton.rgb / ton.a, vec3(2.2)) * muster, ton.a);
+	float stone = smoothstep(0.49, 0.52, way) * (1.0 - smoothstep(0.64, 0.67, way));
+#if HARD == 1
+	stone = stone * (1.0 - hard) + curb;
+#endif
+	stone *= rest;
+	color = mix(color, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fine), stone);
+#if TINT == 1
+	vec4 tone = texture(tint, uv);
+	if (tone.a > 0.004) {
+		const vec3 BRIGHT = vec3(0.2126, 0.7152, 0.0722);
+		float pattern = clamp(dot(color, BRIGHT) / max(dot(bed, BRIGHT), 0.01), 0.4, 1.7);
+		color = mix(color, pow(tone.rgb / tone.a, vec3(2.2)) * pattern, tone.a);
 	}
 #endif
-#if ANZEIGEN == 1
-	vec3 leuchten;
-	farbe = male_anzeigen(farbe, n, leuchten);
-	EMISSION = fuers_bild(leuchten);
+#if DISPLAYS == 1
+	vec3 glowing;
+	color = paint_overlays(color, n, glowing);
+	EMISSION = for_image(glowing);
 #endif
-	vec3 gebeult = mat3(MODEL_MATRIX) * normalize(n + beule * (1.0 - stein));
-#if LICHTFEST == 1
-	// 0.018 ist der schwache Glanz des Himmels, den Godot auf ganz rauen Flaechen sonst selbst dazurechnet.
-	EMISSION = (farbe + 0.018) * mix(himmel_seite, himmel_oben, clamp(gebeult.y, 0.0, 1.0));
+	vec3 bulged = mat3(MODEL_MATRIX) * normalize(n + bulge * (1.0 - stone));
+#if LIGHTPROOF == 1
+	// 0.018 is the faint sheen of the sky that Godot otherwise adds to fully rough surfaces by itself.
+	EMISSION = (color + 0.018) * mix(sky_side, sky_top, clamp(bulged.y, 0.0, 1.0));
 #endif
-	NORMAL = normalize((VIEW_MATRIX * vec4(gebeult, 0.0)).xyz);
-	ALBEDO = fuers_bild(farbe);
+	NORMAL = normalize((VIEW_MATRIX * vec4(bulged, 0.0)).xyz);
+	ALBEDO = for_image(color);
 	ROUGHNESS = 1.0;
 }
 #endif

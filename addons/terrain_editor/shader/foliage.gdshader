@@ -1,52 +1,52 @@
 shader_type spatial;
 render_mode cull_disabled, diffuse_lambert_wrap, specular_disabled, world_vertex_coords;
-// Dichter Bewuchs: wiegt sich ab dem Fuss aufwaerts im Wind und weicht der Spielfigur aus.
+// Dense growth: sways in the wind from the foot upwards and bends away from the character.
 
-#include "res://addons/terrain_editor/shader/farbraum.gdshaderinc"
+#include "res://addons/terrain_editor/shader/color_space.gdshaderinc"
 
-uniform sampler2D textur : source_color, hint_default_white, filter_linear_mipmap;
-uniform vec4 farbe : source_color = vec4(1.0);
-uniform bool mit_punktfarben = false;
-uniform bool punktfarben_srgb = false;
-uniform float ausschnitt = 0.0; // Alpha-Grenze, 0 fuer deckende Modelle.
-uniform float hoehe = 0.5;
+uniform sampler2D texture_image : source_color, hint_default_white, filter_linear_mipmap;
+uniform vec4 color : source_color = vec4(1.0);
+uniform bool with_point_colors = false;
+uniform bool point_colors_srgb = false;
+uniform float crop = 0.0; // Alpha threshold, 0 for opaque models.
+uniform float height = 0.5;
 uniform float wind = 0.4;
 uniform float variation = 0.15;
-uniform bool weicht_aus = true;
-uniform vec3 spieler = vec3(0.0, -10000.0, 0.0);
-uniform float sichtweite = 50.0; // Bis dahin schrumpft es weich weg.
+uniform bool bends_away = true;
+uniform vec3 player = vec3(0.0, -10000.0, 0.0);
+uniform float view_distance = 50.0; // It shrinks away smoothly up to this distance.
 
-varying float ton;
+varying float tone;
 
 void vertex() {
-	vec3 fuss = MODEL_MATRIX[3].xyz;
-	float gross = length(MODEL_MATRIX[1].xyz) * hoehe;
-	float spitze = clamp((VERTEX.y - fuss.y) / max(gross, 0.01), 0.0, 1.0);
-	ton = fract(sin(dot(fuss.xz, vec2(12.9898, 78.233))) * 43758.5453);
-	float biegung = spitze * spitze;
-	float welle = sin(TIME * 1.7 + fuss.x * 0.45 + fuss.z * 0.3) + 0.4 * sin(TIME * 4.1 + ton * 6.28);
-	VERTEX.xz += vec2(0.9, 0.45) * welle * wind * 0.25 * gross * biegung;
-	if (weicht_aus) {
-		vec2 weg = fuss.xz - spieler.xz;
-		float naehe = (1.0 - smoothstep(0.2, 0.8, length(weg))) * step(abs(fuss.y - spieler.y), 1.2);
-		VERTEX.xz += normalize(weg + vec2(0.0001)) * naehe * gross * 0.7 * biegung;
-		VERTEX.y -= naehe * gross * 0.5 * biegung;
+	vec3 foot = MODEL_MATRIX[3].xyz;
+	float big = length(MODEL_MATRIX[1].xyz) * height;
+	float tip = clamp((VERTEX.y - foot.y) / max(big, 0.01), 0.0, 1.0);
+	tone = fract(sin(dot(foot.xz, vec2(12.9898, 78.233))) * 43758.5453);
+	float bending = tip * tip;
+	float wave = sin(TIME * 1.7 + foot.x * 0.45 + foot.z * 0.3) + 0.4 * sin(TIME * 4.1 + tone * 6.28);
+	VERTEX.xz += vec2(0.9, 0.45) * wave * wind * 0.25 * big * bending;
+	if (bends_away) {
+		vec2 way = foot.xz - player.xz;
+		float proximity = (1.0 - smoothstep(0.2, 0.8, length(way))) * step(abs(foot.y - player.y), 1.2);
+		VERTEX.xz += normalize(way + vec2(0.0001)) * proximity * big * 0.7 * bending;
+		VERTEX.y -= proximity * big * 0.5 * bending;
 	}
-	float weit = distance(fuss, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) / sichtweite;
-	VERTEX = mix(fuss, VERTEX, 1.0 - smoothstep(0.65 + 0.15 * ton, 0.85 + 0.15 * ton, weit));
-	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8)); // Wie der Boden beleuchten, sonst wirkt es fleckig.
+	float broad = distance(foot, MAIN_CAM_INV_VIEW_MATRIX[3].xyz) / view_distance;
+	VERTEX = mix(foot, VERTEX, 1.0 - smoothstep(0.65 + 0.15 * tone, 0.85 + 0.15 * tone, broad));
+	NORMAL = normalize(mix(NORMAL, vec3(0.0, 1.0, 0.0), 0.8)); // Light it like the ground, otherwise it looks patchy.
 }
 
 void fragment() {
-	vec4 t = texture(textur, UV) * farbe;
-	if (mit_punktfarben) {
+	vec4 t = texture(texture_image, UV) * color;
+	if (with_point_colors) {
 		vec3 c = COLOR.rgb;
-		t.rgb *= punktfarben_srgb && !OUTPUT_IS_SRGB ? mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045))) : c;
+		t.rgb *= point_colors_srgb && !OUTPUT_IS_SRGB ? mix(pow((c + 0.055) / 1.055, vec3(2.4)), c / 12.92, lessThan(c, vec3(0.04045))) : c;
 	}
-	if (t.a < ausschnitt) {
+	if (t.a < crop) {
 		discard;
 	}
-	ALBEDO = fuers_bild(ins_lineare(t.rgb) * (1.0 + (ton - 0.5) * 2.0 * variation));
+	ALBEDO = for_image(to_linear(t.rgb) * (1.0 + (tone - 0.5) * 2.0 * variation));
 	ROUGHNESS = 1.0;
 	if (!FRONT_FACING) {
 		NORMAL = -NORMAL;

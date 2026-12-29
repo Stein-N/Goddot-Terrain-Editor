@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_usen3"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/bridge_stone.tscn" id="2_5kfjx"]
+
+[resource]
+script = ExtResource("1_usen3")
+name = "Stone bridge"
+category = 2
+kind = 0
+scenes = Array[PackedScene]([ExtResource("2_5kfjx")])
+spacing = 1.0
+long_axis = 1
+floats = true
+spans = true
+arch = 0.08

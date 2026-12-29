@@ -1,7 +1,7 @@
-// Zeigt den Web-Editor aus release/web im lokalen Netz, damit man ihn auf dem Tablet testen kann.
-// Aufruf: node web/server.mjs [Port]
-// Nur zum Testen zu Hause: Der Server gibt nur release/web und die Icons des Addons heraus und nimmt keine Dateien an.
-// Vorher bauen: godot --headless --path . --export-release Web release/web/index.html
+// Serves the web editor from release/web on the local network, so that it can be tested on the tablet.
+// Usage: node web/server.mjs [port]
+// Only for testing at home: the server only hands out release/web and the icons of the add-on and accepts no files.
+// Build first: godot --headless --path . --export-release Web release/web/index.html
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
@@ -9,56 +9,56 @@ import { dirname, extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
-const PROJEKT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const ORDNER = join(PROJEKT, 'release', 'web');
-const ICONS = join(PROJEKT, 'addons', 'terrain_editor', 'icons');
+const PROJECT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const FOLDER = join(PROJECT, 'release', 'web');
+const ICONS = join(PROJECT, 'addons', 'terrain_editor', 'icons');
 const PORT = Number(process.argv[2] || process.env.PORT || 8060);
-const ARTEN = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
-const gepackt = new Map(); // Datei -> [Kennung, Inhalt], denn die Engine ist 32 MB gross.
+const KINDS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const packed = new Map(); // File -> [ident, content], because the engine is 32 MB in size.
 
-createServer(async (frage, antwort) => {
-	let pfad;
+createServer(async (request, response) => {
+	let path;
 	try {
-		pfad = decodeURIComponent(new URL(frage.url, 'http://x').pathname);
+		path = decodeURIComponent(new URL(request.url, 'http://x').pathname);
 	} catch {
-		antwort.writeHead(400).end();
+		response.writeHead(400).end();
 		return;
 	}
-	if (frage.method === 'POST' && pfad === '/meldung') {
+	if (request.method === 'POST' && path === '/message') {
 		let text = '';
-		for await (const stueck of frage) {
-			text += stueck;
+		for await (const piece of request) {
+			text += piece;
 			if (text.length > 4000) break;
 		}
-		console.log(`[${new Date().toLocaleTimeString('de-DE')}] ${frage.socket.remoteAddress}: ${text.slice(0, 1600).replace(/[\x00-\x1f\x7f]+/g, ' ')}`);
-		antwort.writeHead(204).end();
+		console.log(`[${new Date().toLocaleTimeString('de-DE')}] ${request.socket.remoteAddress}: ${text.slice(0, 1600).replace(/[\x00-\x1f\x7f]+/g, ' ')}`);
+		response.writeHead(204).end();
 		return;
 	}
-	const icon = pfad.startsWith('/icons/') && pfad.endsWith('.svg');
-	const wurzel = icon ? ICONS : ORDNER;
-	const datei = normalize(join(wurzel, icon ? pfad.slice(7) : pfad === '/' ? 'index.html' : pfad));
-	if (!['GET', 'HEAD'].includes(frage.method) || !datei.startsWith(wurzel + sep)) {
-		antwort.writeHead(403).end();
+	const icon = path.startsWith('/icons/') && path.endsWith('.svg');
+	const root = icon ? ICONS : FOLDER;
+	const file = normalize(join(root, icon ? path.slice(7) : path === '/' ? 'index.html' : path));
+	if (!['GET', 'HEAD'].includes(request.method) || !file.startsWith(root + sep)) {
+		response.writeHead(403).end();
 		return;
 	}
 	try {
-		let inhalt = await readFile(datei);
-		const kopf = { 'Content-Type': ARTEN[extname(datei)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
-		if (/\bgzip\b/.test(frage.headers['accept-encoding'] || '') && /\.(html|js|wasm|svg)$/.test(datei)) {
-			const kennung = inhalt.length + ':' + inhalt.subarray(-64).toString('hex');
-			if (gepackt.get(datei)?.[0] !== kennung) gepackt.set(datei, [kennung, gzipSync(inhalt, { level: 6 })]);
-			if (extname(datei) === '.wasm' || extname(datei) === '.js') inhalt = gepackt.get(datei)[1];
-			else inhalt = gzipSync(inhalt);
-			kopf['Content-Encoding'] = 'gzip';
+		let content = await readFile(file);
+		const head = { 'Content-Type': KINDS[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' };
+		if (/\bgzip\b/.test(request.headers['accept-encoding'] || '') && /\.(html|js|wasm|svg)$/.test(file)) {
+			const ident = content.length + ':' + content.subarray(-64).toString('hex');
+			if (packed.get(file)?.[0] !== ident) packed.set(file, [ident, gzipSync(content, { level: 6 })]);
+			if (extname(file) === '.wasm' || extname(file) === '.js') content = packed.get(file)[1];
+			else content = gzipSync(content);
+			head['Content-Encoding'] = 'gzip';
 		}
-		kopf['Content-Length'] = inhalt.length;
-		antwort.writeHead(200, kopf).end(frage.method === 'HEAD' ? undefined : inhalt);
+		head['Content-Length'] = content.length;
+		response.writeHead(200, head).end(request.method === 'HEAD' ? undefined : content);
 	} catch {
-		antwort.writeHead(404).end('Nicht gefunden');
+		response.writeHead(404).end('Not found');
 	}
 }).listen(PORT, '0.0.0.0', () => {
-	console.log(`Hier:       http://localhost:${PORT}`);
-	for (const netz of Object.values(networkInterfaces()).flat()) {
-		if (netz.family === 'IPv4' && !netz.internal) console.log(`Im Netz:    http://${netz.address}:${PORT}`);
+	console.log(`Here:       http://localhost:${PORT}`);
+	for (const net of Object.values(networkInterfaces()).flat()) {
+		if (net.family === 'IPv4' && !net.internal) console.log(`Network:    http://${net.address}:${PORT}`);
 	}
 });

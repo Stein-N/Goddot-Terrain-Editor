@@ -1,217 +1,217 @@
 @tool
 extends Node
-## Schickt eine Karte und ihre Nachbarn an den Web-Editor oder die App auf dem Tablet und nimmt die Aenderungen wieder an.
-## Der Server laeuft erst, wenn jemand den Knopf drueckt, und endet mit dem Dialog-Knopf oder mit Godot.
+## Sends a map and its neighbors to the web editor or the app on the tablet and takes the changes back.
+## The server only starts when someone presses the button, and ends with the dialog button or with Godot.
 
-signal zustand_geaendert
+signal status_changed
 
 const Server := preload("terrain_server.gd")
-const Paket := preload("terrain_paket.gd")
+const Package := preload("terrain_package.gd")
 const Qr := preload("terrain_qr.gd")
-const Lager := preload("terrain_lager.gd")
-const Szene := preload("terrain_szene.gd")
+const Store := preload("terrain_store.gd")
+const Scene := preload("terrain_scene.gd")
 
 var server := Server.new()
-## Uebernimmt Karten, je { terrain, vorher, nachher }, und verschobene Objekte, je { knoten, vorher, nachher }. Das Plugin
-## haengt hier Rueckgaengig ein.
-var uebernimm := func(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
-	for e in liste:
-		e.terrain.wende_an(e.nachher)
-	for o in objekte:
-		o.knoten.transform = o.nachher
-## Fragt nach, bevor in Godot etwas verloren geht: Text und was bei Ja passiert.
-var frage := func(_text: String, _ja: Callable) -> void: pass
-var eigene_formen := func() -> Dictionary: return {} ## Name -> Bild
-var ist_offen := func(t: TerrainWelt) -> bool: return t.is_inside_tree() ## Nur die gerade offene Szene laesst sich aendern.
-var letzte := "" ## Was zuletzt passiert ist, fuer den Dialog.
+## Takes over maps, each { terrain, previous, following }, and moved objects, each { node_ref, previous, following }. The plugin
+## hooks undo in here.
+var adopt := func(list: Array[Dictionary], objects: Array[Dictionary]) -> void:
+	for e in list:
+		e.terrain.apply_state(e.following)
+	for o in objects:
+		o.node_ref.transform = o.following
+## Asks before anything is lost in Godot: text and what happens on Yes.
+var ask := func(_text: String, _yes: Callable) -> void: pass
+var custom_shapes := func() -> Dictionary: return {} ## Name -> image
+var is_open := func(t: TerrainWorld) -> bool: return t.is_inside_tree() ## Only the scene that is currently open can be changed.
+var latest := "" ## What happened last, for the dialog.
 
-var _terrain: TerrainWelt
-var _gruppe: Array[Dictionary] = [] ## Die freigegebene Karte und ihre Nachbarn, je { terrain, ort }.
-var _lager := Lager.new() ## Eigene Modelle und Bilder fuer die App.
-var _lager_web := _neues_lager_web()
-var _wartet := false ## Es ist schon eine Rueckfrage offen.
+var _terrain: TerrainWorld
+var _group: Array[Dictionary] = [] ## The shared map and its neighbors, each { terrain, pos }.
+var _store := Store.new() ## Custom models and images for the app.
+var _store_web := _new_store_web()
+var _waiting := false ## A confirmation prompt is already open.
 
 
 func _init() -> void:
-	server.beantworte = _beantworte
+	server.answer = _answer
 	add_child(server)
 
 
-## Gibt dieses Terrain frei und startet bei Bedarf den Server. Leerer Text heisst Erfolg.
-func teile(t: TerrainWelt, datei: String, schluessel: String, adresse := "*") -> String:
+## Shares this terrain and starts the server if needed. Empty text means success.
+func parts(t: TerrainWorld, file: String, key: String, address := "*") -> String:
 	_terrain = t
-	_gruppe.clear()
-	server.schluessel = schluessel
-	var fehler := "" if server.laeuft() else server.starte(datei, adresse)
-	_melde("Warte auf das Tablet." if fehler.is_empty() else fehler)
-	return fehler
+	_group.clear()
+	server.key = key
+	var error := "" if server.running() else server.start_up(file, address)
+	_report("Waiting for the tablet." if error.is_empty() else error)
+	return error
 
 
-func beende() -> void:
-	server.beende()
+func finish() -> void:
+	server.finish()
 	_terrain = null
-	_gruppe.clear()
-	_lager = Lager.new()
-	_lager_web = _neues_lager_web()
-	_melde("")
+	_group.clear()
+	_store = Store.new()
+	_store_web = _new_store_web()
+	_report("")
 
 
-## Das Terrain, das gerade freigegeben ist, oder null.
-func geteilt() -> TerrainWelt:
+## The terrain that is currently shared, or null.
+func shared_world() -> TerrainWorld:
 	return _terrain if is_instance_valid(_terrain) else null
 
 
-## Die freigegebene Karte und die, die an ihr haengen, je { terrain, ort }. "ort" zaehlt ab der freigegebenen.
-func gruppe() -> Array[Dictionary]:
-	var t := geteilt()
-	if t == null or t.daten == null:
+## The shared map and those connected to it, each { terrain, pos }. "pos" is relative to the shared one.
+func group() -> Array[Dictionary]:
+	var t := shared_world()
+	if t == null or t.data == null:
 		return []
-	if t.is_inside_tree(): # Ist in Godot eine andere Szene vorn, gilt, was zuletzt zusammenhing.
-		_gruppe.clear()
-		for w in t.zusammenhang(Paket.HOECHSTENS):
-			_gruppe.append({ terrain = w, ort = w.global_position - t.global_position })
-	elif _gruppe.is_empty():
-		_gruppe.append({ terrain = t, ort = Vector3.ZERO })
-	return _gruppe.filter(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and e.terrain.daten != null)
+	if t.is_inside_tree(): # If another scene is in front in Godot, whatever was last connected applies.
+		_group.clear()
+		for w in t.coherence(Package.MAX_COUNT):
+			_group.append({ terrain = w, pos = w.global_position - t.global_position })
+	elif _group.is_empty():
+		_group.append({ terrain = t, pos = Vector3.ZERO })
+	return _group.filter(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and e.terrain.data != null)
 
 
-func adresse(ip: String) -> String:
-	return "http://%s:%d/#k=%s" % [ip, server.port, server.schluessel]
+func address(ip: String) -> String:
+	return "http://%s:%d/#k=%s" % [ip, server.port, server.key]
 
 
-func _melde(text: String) -> void:
-	letzte = text
-	zustand_geaendert.emit()
+func _report(text: String) -> void:
+	latest = text
+	status_changed.emit()
 
 
-## Ein Browser auf dem Tablet hat viel weniger Speicher als die App.
-static func _neues_lager_web() -> Lager:
-	var aus := Lager.new()
-	aus.kante = 512
-	return aus
+## A browser on the tablet has much less memory than the app.
+static func _new_store_web() -> Store:
+	var out := Store.new()
+	out.rim = 512
+	return out
 
 
-static func _uhr() -> String:
+static func _clock() -> String:
 	return Time.get_time_string_from_system().left(5)
 
 
-## Szene und Platz darin. Damit findet eine Karte auch nach einem Neustart von Godot zurueck.
-static func kennung(t: TerrainWelt) -> String:
-	var wurzel: Node = t.owner if t.owner else t
-	return "%s|%s" % [wurzel.scene_file_path, wurzel.get_path_to(t)]
+## Scene and place within it. This lets a map find its way back even after Godot restarts.
+static func ident(t: TerrainWorld) -> String:
+	var root_node: Node = t.owner if t.owner else t
+	return "%s|%s" % [root_node.scene_file_path, root_node.get_path_to(t)]
 
 
-static func anzeigename(t: TerrainWelt) -> String:
-	var wurzel: Node = t.owner if t.owner else t
-	var szene := wurzel.scene_file_path.get_file().get_basename()
-	return "%s – %s" % [szene, t.name] if szene else String(t.name)
+static func display_name(t: TerrainWorld) -> String:
+	var root_node: Node = t.owner if t.owner else t
+	var scene := root_node.scene_file_path.get_file().get_basename()
+	return "%s – %s" % [scene, t.name] if scene else String(t.name)
 
 
-func _beantworte(art: String, weg: String, inhalt: PackedByteArray) -> Dictionary:
-	if weg == "/godot/app/teile" and art == "POST":
-		return { code = 200, inhalt = _lager.hole(inhalt.get_string_from_ascii().split("\n", false)) }
-	var mit_modellen := weg.ends_with("/modelle") # Auch die der Objekte, die in der Szene stehen.
-	var fuer_app := weg.begins_with("/godot/app/")
-	if not (art == "GET" and weg in ["/godot/karte", "/godot/karte/modelle", "/godot/app/karte", "/godot/app/karte/modelle"]) and not (art == "POST" and weg == "/godot/karte"):
-		return { code = 404, inhalt = PackedByteArray() }
-	var alle := gruppe()
-	if alle.is_empty():
-		return _fehler("In Godot ist gerade keine Karte freigegeben. Markiere dort die TerrainWelt und klicke auf „Auf dem Tablet bearbeiten“.")
-	if art == "GET":
-		var welten: Array[Dictionary] = []
-		for e in alle:
-			welten.append({ terrain = e.terrain, name = anzeigename(e.terrain), karte = kennung(e.terrain), ort = e.ort })
-		var lager: Lager = _lager if fuer_app else _lager_web if mit_modellen else null
-		var objekte := Szene.sammle(geteilt(), alle.map(func(e: Dictionary) -> TerrainWelt: return e.terrain))
-		for o: Dictionary in objekte:
-			if mit_modellen:
-				o.modell = lager.lege_knoten(o.knoten)
-			o.erase("knoten")
-		var paket := Paket.packe(welten, eigene_formen.call(), lager, objekte, not fuer_app)
-		_melde("%s: %s an das Tablet geschickt." % [_uhr(), "Karte" if alle.size() == 1 else "%d Karten" % alle.size()])
-		return { code = 200, inhalt = paket }
-	return _nimm(alle, inhalt)
+func _answer(kind: String, way: String, content: PackedByteArray) -> Dictionary:
+	if way == "/godot/app/parts" and kind == "POST":
+		return { code = 200, content = _store.fetch(content.get_string_from_ascii().split("\n", false)) }
+	var with_models := way.ends_with("/models") # Also those of the objects placed in the scene.
+	var for_app := way.begins_with("/godot/app/")
+	if not (kind == "GET" and way in ["/godot/map", "/godot/map/models", "/godot/app/map", "/godot/app/map/models"]) and not (kind == "POST" and way == "/godot/map"):
+		return { code = 404, content = PackedByteArray() }
+	var all := group()
+	if all.is_empty():
+		return _error("No map is currently shared in Godot. Select the TerrainWorld there and click “Edit on tablet”.")
+	if kind == "GET":
+		var worlds: Array[Dictionary] = []
+		for e in all:
+			worlds.append({ terrain = e.terrain, name = display_name(e.terrain), map = ident(e.terrain), pos = e.pos })
+		var store: Store = _store if for_app else _store_web if with_models else null
+		var objects := Scene.collect(shared_world(), all.map(func(e: Dictionary) -> TerrainWorld: return e.terrain))
+		for o: Dictionary in objects:
+			if with_models:
+				o.model = store.put_node(o.node_ref)
+			o.erase("node_ref")
+		var package := Package.pack(worlds, custom_shapes.call(), store, objects, not for_app)
+		_report("%s: %s sent to the tablet." % [_clock(), "Map" if all.size() == 1 else "%d maps" % all.size()])
+		return { code = 200, content = package }
+	return _take(all, content)
 
 
-func _nimm(alle: Array[Dictionary], inhalt: PackedByteArray) -> Dictionary:
-	var daten: Array[TerrainDaten] = []
-	for e in alle:
-		daten.append(e.terrain.daten)
-	var a := Paket.lies_antwort(inhalt, Paket.alle_typen(daten, true))
-	if a.fehler:
-		return _fehler(a.fehler)
-	if _wartet:
-		return _fehler("In Godot wartet noch eine Rückfrage. Beantworte sie zuerst.")
-	# Erst alles pruefen, dann aendern. So kommt nie nur ein Teil an, weil eine Karte fehlt.
-	var staende := {}
-	var sofort: Array[Dictionary] = []
-	var fraglich: Array[Dictionary] = []
-	var gruende := PackedStringArray()
-	for k: Dictionary in a.karten:
-		var wer := alle.filter(func(e: Dictionary) -> bool: return kennung(e.terrain) == k.karte)
-		if wer.is_empty():
-			return _fehler("In Godot sind gerade andere Karten freigegeben, nämlich „%s“%s. Gib dort wieder die Karten frei, die du hier bearbeitest, und sende noch einmal." % [anzeigename(alle[0].terrain), " und ihre Nachbarn" if alle.size() > 1 else ""])
-		var t: TerrainWelt = wer[0].terrain
-		if not ist_offen.call(t):
-			return _fehler("Die Szene mit „%s“ ist in Godot nicht im Vordergrund. Wechsle dort zu ihr und sende noch einmal." % anzeigename(t))
-		Paket.ergaenze_zonen(k.daten, t.daten)
-		var stand := Paket.stand(k.daten)
-		var hier := Paket.stand(t.daten)
-		staende[k.karte] = stand
-		if stand == hier:
+func _take(all: Array[Dictionary], content: PackedByteArray) -> Dictionary:
+	var data: Array[TerrainData] = []
+	for e in all:
+		data.append(e.terrain.data)
+	var a := Package.read_response(content, Package.all_types(data, true))
+	if a.error:
+		return _error(a.error)
+	if _waiting:
+		return _error("A question is still waiting in Godot. Answer it first.")
+	# Check everything first, then change it. This way it never arrives only partially because a map is missing.
+	var states := {}
+	var immediately: Array[Dictionary] = []
+	var doubtful: Array[Dictionary] = []
+	var reasons := PackedStringArray()
+	for k: Dictionary in a.maps:
+		var who := all.filter(func(e: Dictionary) -> bool: return ident(e.terrain) == k.map)
+		if who.is_empty():
+			return _error("Other maps are currently shared in Godot, namely “%s”%s. Share the maps you are editing here again and send once more." % [display_name(all[0].terrain), " and its neighbors" if all.size() > 1 else ""])
+		var t: TerrainWorld = who[0].terrain
+		if not is_open.call(t):
+			return _error("The scene with “%s” is not in the foreground in Godot. Switch to it there and send again." % display_name(t))
+		Package.supplement_zones(k.data, t.data)
+		var state := Package.state(k.data)
+		var here := Package.state(t.data)
+		states[k.map] = state
+		if state == here:
 			continue
-		if k.ersetzt:
-			gruende.append("Auf dem Tablet wurde eine andere Karte geöffnet oder neu angelegt. Soll sie „%s“ ersetzen?" % anzeigename(t))
-		elif k.stand != hier:
-			gruende.append("„%s“ wurde in Godot geändert, seit das Tablet sie geladen hat. Soll die Fassung vom Tablet alles ersetzen? Was du inzwischen in Godot gemalt hast, geht dabei verloren." % anzeigename(t))
-		(fraglich if k.ersetzt or k.stand != hier else sofort).append({ terrain = t, neu = k.daten })
-	if a.objekte and not ist_offen.call(geteilt()):
-		return _fehler("Die Szene mit „%s“ ist in Godot nicht im Vordergrund. Wechsle dort zu ihr und sende noch einmal." % anzeigename(geteilt()))
-	var verschoben := _lies_objekte(a.objekte)
-	if verschoben.anders:
-		gruende.append("%s wurde in Godot bewegt, seit das Tablet die Szene geladen hat. Soll die Lage vom Tablet gelten?" % ", ".join(verschoben.anders.map(func(o: Dictionary) -> String: return "„%s“" % o.knoten.name)))
-	var fehlt: String = " Nicht mehr gefunden: %s." % ", ".join(verschoben.fehlt) if verschoben.fehlt else ""
-	if sofort or verschoben.gleich:
-		_wende_an(sofort, verschoben.gleich)
-	if fraglich.is_empty() and verschoben.anders.is_empty():
-		return _gut(("Die Änderungen sind in Godot." if sofort or verschoben.gleich else "In Godot ist schon alles auf diesem Stand.") + fehlt, staende)
-	_wartet = true
-	frage.call("\n\n".join(gruende) + " Mit Strg + Z kommst du zurück.", func(ja: bool) -> void:
-		_wartet = false
-		if ja and geteilt() and ist_offen.call(geteilt()) and fraglich.all(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and ist_offen.call(e.terrain)) and verschoben.anders.all(func(o: Dictionary) -> bool: return is_instance_valid(o.knoten)):
-			_wende_an(fraglich, verschoben.anders)
+		if k.replaced:
+			reasons.append("A different map was opened or newly created on the tablet. Should it replace “%s”?" % display_name(t))
+		elif k.state != here:
+			reasons.append("“%s” was changed in Godot since the tablet loaded it. Should the version from the tablet replace everything? Whatever you have painted in Godot since then will be lost." % display_name(t))
+		(doubtful if k.replaced or k.state != here else immediately).append({ terrain = t, create_new = k.data })
+	if a.objects and not is_open.call(shared_world()):
+		return _error("The scene with “%s” is not in the foreground in Godot. Switch to it there and send again." % display_name(shared_world()))
+	var shifted := _read_objects(a.objects)
+	if shifted.differs:
+		reasons.append("%s was moved in Godot since the tablet loaded the scene. Should the position from the tablet apply?" % ", ".join(shifted.differs.map(func(o: Dictionary) -> String: return "“%s”" % o.node_ref.name)))
+	var is_missing: String = " No longer found: %s." % ", ".join(shifted.is_missing) if shifted.is_missing else ""
+	if immediately or shifted.equal:
+		_apply_state(immediately, shifted.equal)
+	if doubtful.is_empty() and shifted.differs.is_empty():
+		return _good(("The changes are in Godot." if immediately or shifted.equal else "Everything in Godot is already up to date.") + is_missing, states)
+	_waiting = true
+	ask.call("\n\n".join(reasons) + " You can go back with Ctrl + Z.", func(yes: bool) -> void:
+		_waiting = false
+		if yes and shared_world() and is_open.call(shared_world()) and doubtful.all(func(e: Dictionary) -> bool: return is_instance_valid(e.terrain) and is_open.call(e.terrain)) and shifted.differs.all(func(o: Dictionary) -> bool: return is_instance_valid(o.node_ref)):
+			_apply_state(doubtful, shifted.differs)
 		else:
-			_melde("%s: Änderungen vom Tablet abgelehnt." % _uhr()))
-	return _gut("%sIn Godot wartet eine Rückfrage. Bestätige sie dort, damit deine Fassung übernommen wird.%s" % ["Ein Teil ist schon in Godot. " if sofort or verschoben.gleich else "", fehlt], staende)
+			_report("%s: Changes from the tablet declined." % _clock()))
+	return _good("%sA question is waiting in Godot. Confirm it there so that your version is applied.%s" % ["Part of it is already in Godot. " if immediately or shifted.equal else "", is_missing], states)
 
 
-## Sortiert bewegte Objekte: "gleich" steht noch, wo das Tablet es gesehen hat, "anders" nicht mehr.
-func _lies_objekte(objekte: Array) -> Dictionary:
-	var aus := { gleich = [] as Array[Dictionary], anders = [] as Array[Dictionary], fehlt = PackedStringArray() }
-	var t := geteilt()
-	for o: Dictionary in objekte:
-		var n := Szene.finde(t, o.id)
+## Sorts moved objects: "equal" is still where the tablet saw it, "differs" no longer is.
+func _read_objects(objects: Array) -> Dictionary:
+	var out := { equal = [] as Array[Dictionary], differs = [] as Array[Dictionary], is_missing = PackedStringArray() }
+	var t := shared_world()
+	for o: Dictionary in objects:
+		var n := Scene.find(t, o.id)
 		if n == null:
-			aus.fehlt.append(String(o.id).get_file())
+			out.is_missing.append(String(o.id).get_file())
 			continue
-		var hier := Szene.lage_von(t, n)
-		if not Szene.gleich(hier, o.lage):
-			(aus.gleich if Szene.gleich(hier, o.vorher) else aus.anders).append({ knoten = n, vorher = n.transform, nachher = Szene.eigene_lage(t, n, o.lage) })
-	return aus
+		var here := Scene.pose_of(t, n)
+		if not Scene.equal(here, o.pose):
+			(out.equal if Scene.equal(here, o.previous) else out.differs).append({ node_ref = n, previous = n.transform, following = Scene.custom_pose(t, n, o.pose) })
+	return out
 
 
-func _wende_an(liste: Array[Dictionary], objekte: Array[Dictionary]) -> void:
-	var schritte: Array[Dictionary] = []
-	for e in liste:
-		schritte.append({ terrain = e.terrain, vorher = e.terrain.daten.gesamt(), nachher = e.neu.gesamt() })
-	uebernimm.call(schritte, objekte)
-	_melde("%s: Änderungen vom Tablet übernommen." % _uhr())
+func _apply_state(list: Array[Dictionary], objects: Array[Dictionary]) -> void:
+	var steps: Array[Dictionary] = []
+	for e in list:
+		steps.append({ terrain = e.terrain, previous = e.terrain.data.total(), following = e.create_new.total() })
+	adopt.call(steps, objects)
+	_report("%s: Changes from the tablet applied." % _clock())
 
 
-static func _fehler(text: String) -> Dictionary:
-	return { code = 409, art = "application/json", inhalt = JSON.stringify({ text = text }).to_utf8_buffer() }
+static func _error(text: String) -> Dictionary:
+	return { code = 409, kind = "application/json", content = JSON.stringify({ text = text }).to_utf8_buffer() }
 
 
-## "staende" sagt dem Tablet zu jeder Karte, welcher Stand jetzt in Godot gilt: Kennung -> Stand.
-static func _gut(text: String, staende: Dictionary) -> Dictionary:
-	return { code = 200, art = "application/json", inhalt = JSON.stringify({ text = text, staende = staende }).to_utf8_buffer() }
+## "states" tells the tablet which state of each map now applies in Godot: ID -> state.
+static func _good(text: String, states: Dictionary) -> Dictionary:
+	return { code = 200, kind = "application/json", content = JSON.stringify({ text = text, states = states }).to_utf8_buffer() }

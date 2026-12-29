@@ -1,12 +1,12 @@
-# Baut die App fuer iPad und iPhone auf einem Mac von GitHub. Ergebnis ist eine unsignierte .ipa als Artefakt am Lauf.
-# Bei einem Tag wie v1.2.3 haengt sie danach auch am Release. Den legt addon.yml an und wartet dafuer nicht auf einen Mac.
-# Installieren: README, Abschnitt "App fuer iPad und iPhone". Zum Signieren braucht es eine Apple-ID, die hier nie auftaucht.
+# Builds the app for iPad and iPhone on a Mac hosted by GitHub. The result is an unsigned .ipa attached to the run.
+# On a tag such as v1.2.3 it is then also attached to the release. addon.yml creates that one without waiting for a Mac.
+# Installing: README, section "App for iPad and iPhone". Signing needs an Apple ID, which never appears here.
 name: App
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch: # Fuer eine Testfassung: auf GitHub unter Actions > App > Run workflow, oder: gh workflow run App --ref main
+  workflow_dispatch: # For a test build: on GitHub under Actions > App > Run workflow, or: gh workflow run App --ref main
 
 permissions:
   contents: read
@@ -16,18 +16,18 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos # Dahinter kommt die Bauart des Macs.
+  GODOT: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_macos # Followed by the architecture of the Mac.
   GODOT_SHA256_arm64: dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a
   GODOT_SHA256_x86_64: 257f25b6b488a922db01ada7bb417284d77b8655cde27bb7f52a2835db39fdde
-  VORLAGEN: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
-  VORLAGEN_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
-  GODOT_CPP: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679 # 10.0.1-stable, passt zu Godot 4.8
+  TEMPLATES: https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz
+  TEMPLATES_SHA256: b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78
+  GODOT_CPP: 7d69bf214ce5f4bd2a75ce9047f606bdd536e679 # 10.0.1-stable, matches Godot 4.8
   SCONS: 4.10.1
 
 jobs:
-  bauen:
-    name: iPad und iPhone
-    runs-on: macos-26-intel # Godot 4.8 braucht das SDK aus Xcode 26. Die Macs mit Apple-Chip (macos-26) sind oft stundenlang ausgebucht, der Ablauf passt fuer beide.
+  build:
+    name: iPad and iPhone
+    runs-on: macos-26-intel # Godot 4.8 needs the SDK from Xcode 26. The Macs with an Apple chip (macos-26) are often booked out for hours, the steps work for both.
     timeout-minutes: 60
     defaults:
       run:
@@ -39,45 +39,45 @@ jobs:
         with:
           repository: godotengine/godot-cpp
           ref: ${{ env.GODOT_CPP }}
-          path: app/ios/modul/godot-cpp
+          path: app/ios/module/godot-cpp
 
-      - name: Natives Modul bauen
-        working-directory: app/ios/modul
+      - name: Build native module
+        working-directory: app/ios/module
         run: |
-          exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
+          exec > >(tee "$RUNNER_TEMP/step.log") 2>&1
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --quiet "scons==$SCONS"
-          "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=template_release ios_min_version=15.0 build_profile=klassen.json
-          cp terrain_oberflaeche.gdextension ..
+          "$RUNNER_TEMP/venv/bin/scons" -j"$(sysctl -n hw.ncpu)" platform=ios arch=arm64 target=template_release ios_min_version=15.0 build_profile=classes.json
+          cp terrain_surface.gdextension ..
           ls -la ../bin
 
-      - name: Godot und Vorlagen laden
+      - name: Download Godot and templates
         run: |
-          exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
-          bauart=$(uname -m)
-          summe="GODOT_SHA256_$bauart"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT.$bauart.zip"
-          echo "${!summe}  $RUNNER_TEMP/godot.zip" | shasum -a 256 --check
+          exec > >(tee "$RUNNER_TEMP/step.log") 2>&1
+          arch=$(uname -m)
+          checksum="GODOT_SHA256_$arch"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/godot.zip" "$GODOT.$arch.zip"
+          echo "${!checksum}  $RUNNER_TEMP/godot.zip" | shasum -a 256 --check
           unzip -q "$RUNNER_TEMP/godot.zip" -d "$RUNNER_TEMP/godot"
           echo "GODOT_BIN=$(ls "$RUNNER_TEMP"/godot/*.app/Contents/MacOS/* | head -1)" >> "$GITHUB_ENV"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vorlagen.tpz" "$VORLAGEN"
-          echo "$VORLAGEN_SHA256  $RUNNER_TEMP/vorlagen.tpz" | shasum -a 256 --check
-          ziel="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
-          mkdir -p "$ziel"
-          unzip -q -j "$RUNNER_TEMP/vorlagen.tpz" templates/ios.zip templates/version.txt -d "$ziel"
-          rm "$RUNNER_TEMP/vorlagen.tpz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/templates.tpz" "$TEMPLATES"
+          echo "$TEMPLATES_SHA256  $RUNNER_TEMP/templates.tpz" | shasum -a 256 --check
+          target="$HOME/Library/Application Support/Godot/export_templates/4.8.stable"
+          mkdir -p "$target"
+          unzip -q -j "$RUNNER_TEMP/templates.tpz" templates/ios.zip templates/version.txt -d "$target"
+          rm "$RUNNER_TEMP/templates.tpz"
 
-      - name: Nach Xcode exportieren
+      - name: Export to Xcode
         run: |
-          exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
+          exec > >(tee "$RUNNER_TEMP/step.log") 2>&1
           "$GODOT_BIN" --headless --path . --import
           mkdir -p release/ios
           "$GODOT_BIN" --headless --path . --export-release iOS release/ios/terrain_app.xcodeproj
           test -d release/ios/terrain_app.xcodeproj
 
-      - name: App bauen
+      - name: Build app
         run: |
-          exec > >(tee "$RUNNER_TEMP/schritt.log") 2>&1
+          exec > >(tee "$RUNNER_TEMP/step.log") 2>&1
           cd release/ios
           xcodebuild archive -project terrain_app.xcodeproj -scheme terrain_app -configuration Release \
             -destination generic/platform=iOS -archivePath "$RUNNER_TEMP/app.xcarchive" -quiet \
@@ -85,8 +85,8 @@ jobs:
           mkdir Payload
           cp -R "$RUNNER_TEMP"/app.xcarchive/Products/Applications/*.app Payload/
           app=$(ls -d Payload/*.app)
-          # Fehlt davon etwas, startet die App, laesst sich aber nicht bedienen.
-          find "$app" -name '*terrain_oberflaeche*' | grep .
+          # If any of this is missing, the app starts but cannot be used.
+          find "$app" -name '*terrain_surface*' | grep .
           plutil -extract NSCameraUsageDescription raw "$app/Info.plist"
           plutil -extract NSLocalNetworkUsageDescription raw "$app/Info.plist"
           zip -qry "$GITHUB_WORKSPACE/TerrainEditor.ipa" Payload
@@ -94,24 +94,24 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: TerrainEditor-unsigniert
+          name: TerrainEditor-unsigned
           path: TerrainEditor.ipa
           if-no-files-found: error
 
-      # Das ganze Protokoll sieht nur, wer angemeldet ist. Die Anmerkung am Lauf sehen alle.
-      - name: Fehler nennen
+      # Only people who are signed in see the whole log. Everyone sees the annotation on the run.
+      - name: Report errors
         if: failure()
         run: |
-          log="$RUNNER_TEMP/schritt.log"
+          log="$RUNNER_TEMP/step.log"
           sleep 1
-          { grep -iE 'error|undefined symbol|not found|failed' "$log" | grep -v 'resources still in use' | head -25; echo '--- Ende des Protokolls'; tail -25 "$log"; } > "$RUNNER_TEMP/kurz.txt" || true
-          text=$(cut -c1-300 "$RUNNER_TEMP/kurz.txt" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
+          { grep -iE 'error|undefined symbol|not found|failed' "$log" | grep -v 'resources still in use' | head -25; echo '--- End of the log'; tail -25 "$log"; } > "$RUNNER_TEMP/short.txt" || true
+          text=$(cut -c1-300 "$RUNNER_TEMP/short.txt" | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')
           echo "::error title=App::$text"
 
-  anhaengen:
-    name: An den Release haengen
+  attach:
+    name: Attach to the release
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: bauen
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -119,9 +119,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: TerrainEditor-unsigniert
+          name: TerrainEditor-unsigned
 
-      - name: Auf den Release warten und hochladen
+      - name: Wait for the release and upload
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -134,5 +134,5 @@ jobs:
             fi
             sleep 30
           done
-          echo "::error::Den Release $TAG gibt es nicht. Ist der Lauf Addon fehlgeschlagen?"
+          echo "::error::Release $TAG does not exist. Did the Addon run fail?"
           exit 1

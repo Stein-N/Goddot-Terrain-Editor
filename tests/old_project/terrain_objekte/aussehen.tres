@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="TerrainAussehen" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_boden_typ.gd" id="1_uidv2"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_aussehen.gd" id="2_gtqyc"]
+
+[sub_resource type="Resource" id="Resource_1264t"]
+script = ExtResource("1_uidv2")
+name = "Holzweg"
+groesse = 3.0
+lose = true
+metadata/asset = {
+"art": "boden",
+"kennung": "holzweg",
+"schluessel": PackedStringArray("textur")
+}
+
+[resource]
+script = ExtResource("2_gtqyc")
+pflaster = Color(0.1, 0.2, 0.3, 1)
+textur_groessen = PackedFloat32Array(2, 2, 2, 2, 2, 2, 2, 2)
+reliefs = PackedFloat32Array(1, 1, 1, 1, 1, 1, 1, 1)
+eigene = Array[ExtResource("1_uidv2")]([SubResource("Resource_1264t")])

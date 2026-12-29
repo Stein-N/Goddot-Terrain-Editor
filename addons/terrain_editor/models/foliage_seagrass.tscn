@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="ArrayMesh" path="res://addons/terrain_editor/models/foliage_seagrass.res" id="1_sdgac"]
+
+[node name="FoliageSeagrass" type="StaticBody3D" unique_id=817072364]
+
+[node name="Model" type="MeshInstance3D" parent="." unique_id=2033886163]
+mesh = ExtResource("1_sdgac")

@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="TerrainFoliageType" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/foliage_wildflower_1.tscn" id="1_mr3ty"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/foliage_wildflower_2.tscn" id="2_fbt8b"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/foliage_wildflower_3.tscn" id="3_sr777"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_foliage_type.gd" id="4_2xhgf"]
+
+[resource]
+script = ExtResource("4_2xhgf")
+name = "Wildflowers"
+models = Array[PackedScene]([ExtResource("1_mr3ty"), ExtResource("2_fbt8b"), ExtResource("3_sr777")])
+wind = 0.45
+view_distance = 55.0

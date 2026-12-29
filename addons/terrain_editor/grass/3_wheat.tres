@@ -1,0 +1,11 @@
+[gd_resource type="Resource" script_class="TerrainGrassType" format=3]
+
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/grass_wheat_1.tscn" id="1_74nec"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/grass_wheat_2.tscn" id="2_oohcw"]
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_grass_type.gd" id="3_gl4xi"]
+
+[resource]
+script = ExtResource("3_gl4xi")
+name = "Wheat"
+models = Array[PackedScene]([ExtResource("1_74nec"), ExtResource("2_oohcw")])
+density = 7.0

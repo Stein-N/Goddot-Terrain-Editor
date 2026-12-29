@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="TerrainObjectType" format=3]
+
+[ext_resource type="Script" path="res://addons/terrain_editor/terrain_object_type.gd" id="1_e7jik"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/slope_tree_1.tscn" id="2_g41u8"]
+[ext_resource type="PackedScene" path="res://addons/terrain_editor/models/slope_tree_2.tscn" id="3_arxkc"]
+
+[resource]
+script = ExtResource("1_e7jik")
+name = "Crooked broadleaf tree"
+category = 4
+scenes = Array[PackedScene]([ExtResource("2_g41u8"), ExtResource("3_arxkc")])
+location = 1
+auto_collision = false
+scale_min = 0.75
+scale_max = 1.25
