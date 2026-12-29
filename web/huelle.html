@@ -201,9 +201,16 @@ let exportUrl = '';
 // Kommt die Seite aus Godot, steht der Schluessel hinter dem # in der Adresse. Dieser Teil geht nie von selbst ins Netz.
 const schluessel = new URLSearchParams(location.hash.slice(1)).get('k') || '';
 let paketInhalt = '';
-// Echte Modelle statt grauer Boxen. In der App merkt sie sich das selbst, hier der Browser. Manche sperren seinen Speicher.
-let mitModellen = false;
-try { mitModellen = localStorage.getItem('modelle') === '1'; } catch (_) { /* Dann gilt es nur bis zum Neuladen. */ }
+// Was ueber das Neuladen hinaus gilt. In der App merkt sie sich das selbst, hier der Browser. Manche sperren seinen Speicher.
+function gemerkt(was, sonst) {
+	if (APP) return APP[was] ?? sonst;
+	try { return (localStorage.getItem(was) ?? (sonst ? '1' : '0')) === '1'; } catch (_) { return sonst; }
+}
+function merke(was, an) {
+	if (APP) sende('a', was, an ? 1 : 0);
+	else try { localStorage.setItem(was, an ? 1 : 0); } catch (_) { /* Dann gilt es nur bis zum Neuladen. */ }
+}
+let mitModellen = gemerkt('modelle', false); // Echte Modelle statt grauer Boxen.
 const KEIN_GODOT = 'Godot ist nicht zu erreichen. Läuft es noch, ist der Server dort an und bist du im selben WLAN? Deine Änderungen bleiben auf diesem Gerät gespeichert.';
 // Godot antwortet nur, wenn es gerade Zeit hat. Beim Laden einer Szene kann das dauern.
 async function frageGodot(inhalt, weg = 'godot/karte') {
@@ -422,7 +429,7 @@ const G = {
 	neigung: false, neigung_von: 0, neigung_bis: 30, hoehe_fest: false, feste_hoehe: 0, nimmt_hoehe: false,
 	hang: 0, unruhe: 40, hang_uebergang: 2, strasse_ebnen: true, strasse_ungenau: 0, auch_boden: false, sandufer: true,
 	foliage: [0], streuen: [], nur_passend: true, aufkleber: 0, streuung: 0,
-	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, objekte: true, objekt_dreht: false, linien: 0, rasten: false,
+	farbe: '#b89e4d', seite: 0, uebergang: 10, grenzen: false, finger: false, druck: true, objekte: true, namen: gemerkt('namen', true), objekt_dreht: false, linien: 0, rasten: false,
 	gras_modell: -1, modell_dichte: 5, modell_hoehe: 0.5, modell_breite: 100,
 	gras_halme: 7, gras_bueschel: 4, gras_hoehe: 0.75, gras_breite: 11, baum_groesse: 100, baum_drehung: 0, baum_wuerfelt: true,
 	flaeche: false, gleichseitig: false, flaechen_hoehe: 2, flaechen_rand: 3,
@@ -737,17 +744,15 @@ function optionenLinie() {
 // Derselbe Wert steht beim Neuholen und in der App auch auf dem Startbildschirm.
 function setzeModelle(an) {
 	mitModellen = an;
-	if (APP) sende('a', 'modelle', an ? 1 : 0);
-	else try { localStorage.setItem('modelle', an ? 1 : 0); } catch (_) { /* Gesperrt, siehe oben. */ }
+	merke('modelle', an);
 	zeigeModelle();
 }
 const zeigeModelle = () => ['v_modelle', 'ho_modelle'].forEach((id) => $(id).setAttribute('aria-pressed', mitModellen));
 for (const id of ['v_modelle', 'ho_modelle']) $(id).addEventListener('click', () => setzeModelle(!mitModellen));
-if (APP) mitModellen = !!APP.modelle;
 zeigeModelle();
 function optionenVerschieben() {
 	if (!objekte.namen.length) return [text('In dieser Szene steht nichts außer den Karten. Stell in Godot etwas hinein und hole die Karte neu.')];
-	const aus = [schalter('objekte', 'Objekte zeigen')];
+	const aus = [schalter('objekte', 'Objekte zeigen'), schalter('namen', 'Namen zeigen', () => merke('namen', G.namen))];
 	if (!objekte.modelle) aus.push(knopf('Echte Modelle statt Boxen …', () => { setzeModelle(true); $('d_holen').showModal(); }, 'breit'));
 	const liste = el('div', { className: 'kacheln' });
 	objekte.namen.forEach((name, nr) => liste.append(druckknopf(name, nr === objekte.nr, () => sende('b', 'objekt', nr))));

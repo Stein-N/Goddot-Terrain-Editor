@@ -73,7 +73,7 @@ var _e := {
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
 	farbe = "#b89e4d", seite = 0, uebergang = 10.0, grenzen = false,
-	finger = false, druck = true, objekte = true, objekt_dreht = false, linien = 0.0, rasten = false,
+	finger = false, druck = true, objekte = true, namen = true, objekt_dreht = false, linien = 0.0, rasten = false,
 	gras_modell = -1, modell_dichte = 5.0, modell_hoehe = 0.5, modell_breite = 100.0,
 	gras_halme = TerrainDaten.GRAS_HALME, gras_bueschel = TerrainDaten.GRAS_BUESCHEL, gras_hoehe = TerrainDaten.GRAS_HOEHE, gras_breite = TerrainDaten.GRAS_BREITE,
 	baum_groesse = 100.0, baum_drehung = 0.0, baum_wuerfelt = true,
@@ -376,6 +376,8 @@ func _stelle_ein(was: String, wert: String) -> void:
 		"objekte":
 			_objekte.visible = _e.objekte
 			_objekte.griffe.queue_redraw()
+		"namen":
+			_objekte.namen = _e.namen
 		"objekt_dreht":
 			_objekte.dreht = _e.objekt_dreht
 		"linien":

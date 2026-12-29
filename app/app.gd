@@ -20,6 +20,7 @@ var web := Web.new()
 var bruecke: Object
 var editor: Node3D
 
+var _namen := true ## Stehen beim Bewegen die Namen ueber den Objekten?
 var _arbeitet := false
 
 
@@ -33,6 +34,7 @@ func _ready() -> void:
 	if c.load(EINSTELLUNGEN) == OK:
 		verbindung.stelle_ein(String(c.get_value("godot", "adresse", "")))
 		verbindung.mit_modellen = bool(c.get_value("godot", "modelle", false))
+		_namen = bool(c.get_value("ansicht", "namen", true))
 	if bruecke == null: # Tests setzen ihre eigene ein.
 		if ClassDB.class_exists(&"TerrainOberflaeche"):
 			bruecke = ClassDB.instantiate(&"TerrainOberflaeche")
@@ -41,7 +43,7 @@ func _ready() -> void:
 	if bruecke == null:
 		push_error("Das Modul fuer die Oberflaeche fehlt.")
 		return
-	bruecke.starte(seite(verbindung.adresse(), not verbindung.letztes().is_empty(), verbindung.mit_modellen))
+	bruecke.starte(seite(verbindung.adresse(), not verbindung.letztes().is_empty(), verbindung.mit_modellen, _namen))
 
 
 func _process(_delta: float) -> void:
@@ -55,12 +57,12 @@ func _process(_delta: float) -> void:
 
 
 ## Die Seite aus dem Web, hergerichtet fuer die App: ohne Engine, dafuer mit den Symbolen darin.
-static func seite(adresse := "", mit_letzter := false, mit_modellen := false) -> String:
+static func seite(adresse := "", mit_letzter := false, mit_modellen := false, namen := true) -> String:
 	var icons := {}
 	var svgs: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SYMBOLE))
 	for name_: String in svgs:
 		icons[name_] = "data:image/svg+xml;base64," + Marshalls.utf8_to_base64(svgs[name_])
-	var kopf := "<script>window.APP = %s;</script>" % Web.als_js({ icons = icons, adresse = adresse, letzte = mit_letzter, modelle = mit_modellen }).replace("</", "<\\/")
+	var kopf := "<script>window.APP = %s;</script>" % Web.als_js({ icons = icons, adresse = adresse, letzte = mit_letzter, modelle = mit_modellen, namen = namen }).replace("</", "<\\/")
 	return FileAccess.get_file_as_string(HUELLE).replace("$GODOT_HEAD_INCLUDE", kopf).replace("<script src=\"$GODOT_URL\"></script>", "") \
 			.replace("$GODOT_CONFIG", "{}").replace("$GODOT_THREADS_ENABLED", "false").replace("$GODOT_PROJECT_NAME", "Terrain Editor")
 
@@ -76,6 +78,9 @@ func _befiehl(was: String, wert: String) -> void:
 		"scanne": bruecke.scanne()
 		"modelle":
 			verbindung.mit_modellen = wert == "1"
+			_merke_einstellungen()
+		"namen":
+			_namen = wert == "1"
 			_merke_einstellungen()
 		"verbinde", "gescannt":
 			if not verbindung.stelle_ein(wert):
@@ -111,6 +116,7 @@ func _merke_einstellungen() -> void:
 	var c := ConfigFile.new()
 	c.set_value("godot", "adresse", verbindung.adresse())
 	c.set_value("godot", "modelle", verbindung.mit_modellen)
+	c.set_value("ansicht", "namen", _namen)
 	c.save(EINSTELLUNGEN)
 
 

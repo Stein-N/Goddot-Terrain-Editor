@@ -436,6 +436,15 @@ func _pruefe_objekte(b: Bruecke, e: Node, t: TerrainWelt, figur: Node3D, tablet:
 	_pruefe(await _warte(func() -> bool: return not o.bewegte().is_empty()) and e._ungesendet and b.hat("terrainWeb.objekte("), "Mit dem Stift laesst sie sich verschieben")
 	var ziel: Vector3 = o.liste[0].lage.origin
 	_pruefe(o.liste[0].schild.visible and o.liste[0].schild.text == "Hilbert", "Beim Verschieben steht ihr Name darueber")
+	b.zeilen.append_array(["e|namen|0", "a|namen|0"])
+	_pruefe(await _warte(func() -> bool: return not o.liste[0].schild.visible) and o.visible, "Die Namen lassen sich ausblenden, die Objekte bleiben")
+	b.zeilen.append_array(["e|werkzeug|hoeher", "e|werkzeug|verschieben"])
+	await process_frame
+	await process_frame
+	var c := ConfigFile.new()
+	_pruefe(o.an and not o.liste[0].schild.visible and c.load("user://app.cfg") == OK and c.get_value("ansicht", "namen") == false, "Das bleibt so, auch nach einem Neustart")
+	b.zeilen.append_array(["e|namen|1", "a|namen|1"])
+	_pruefe(await _warte(func() -> bool: return o.liste[0].schild.visible), "Und wieder einblenden")
 	_pruefe(Vector2(ziel.x - 12, ziel.z + 6).length() < 1.5 and absf(ziel.y - e._hoehe_bei(Vector2(ziel.x, ziel.z))) < 0.01, "Sie landet unter dem Stift und auf dem Boden (%s)" % ziel)
 	e._befiehl("zurueck", "")
 	_pruefe(o.bewegte().is_empty(), "Rueckgaengig stellt sie zurueck")

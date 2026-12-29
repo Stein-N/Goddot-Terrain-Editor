@@ -33,6 +33,7 @@ var griffe := Griffe.new()
 var liste: Array[Dictionary] = []
 var nr := -1 ## Das gewaehlte.
 var an := false: set = _schalte ## Ist das Werkzeug dafuer gewaehlt?
+var namen := true: set = _setze_namen ## Sollen die Namen ueber den Objekten stehen?
 var dreht := false: set = _setze_dreht
 var rasten := false
 
@@ -118,8 +119,17 @@ func bei(start: Vector3, richtung: Vector3) -> int:
 func _schalte(wert: bool) -> void:
 	an = wert
 	waehle(-1)
+	_zeige_schilder()
+
+
+func _setze_namen(wert: bool) -> void:
+	namen = wert
+	_zeige_schilder()
+
+
+func _zeige_schilder() -> void:
 	for o in liste:
-		o.schild.visible = an
+		o.schild.visible = an and namen
 
 
 func _setze_dreht(wert: bool) -> void:

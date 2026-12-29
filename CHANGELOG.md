@@ -2,6 +2,10 @@
 
 Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
+## 2.1.0
+
+- Tablet: Beim Werkzeug *Bewegen* lassen sich die Namen über den Objekten mit *Namen zeigen* ausblenden, in der App und im Browser. Das Gerät merkt sich die Wahl
+
 ## 2.0.0
 
 - App: *Alle Modelle laden* auf dem Startbildschirm holt auch die Modelle von allem, was du selbst in die Szene gestellt hast. Häuser und Figuren sehen dann aus wie in Godot. Ausgeschaltet stehen dort wie bisher graue Boxen
