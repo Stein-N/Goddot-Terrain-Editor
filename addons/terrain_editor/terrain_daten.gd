@@ -8,7 +8,9 @@ extends Resource
 
 enum Boden { WIESE, ERDE, SAND, FELS, WALDBODEN, PFLASTER, ASPHALT, KIES }
 enum Ebene { HOEHE = 1, BODEN = 2, GRAS = 4, OBJEKTE = 8, WASSER = 16, ZONEN = 64, FOLIAGE = 128, FARBE = 256, AUFKLEBER = 512, LINIEN = 1024, GEBIETE = 2048, ALLES = 4063 }
-enum Wasserart { FLUSS, SEE, MEER }
+enum Wasserart { FLUSS, SEE, MEER, TEICH } ## Ab TEICH steckt mehr darin, siehe teichart().
+const TEICH_RAND_MIN := 0.2 ## So hoch steht das Ufer mindestens ueber dem Wasser eines Teichs, in Metern.
+const TEICH_RAND_MAX := 2.0
 enum Seite { NORD, OST, SUED, WEST }
 
 const BODEN_NAMEN: Array[StringName] = [&"Wiese", &"Erde", &"Sand", &"Fels", &"Waldboden", &"Pflaster", &"Asphalt", &"Kies"]
@@ -299,6 +301,24 @@ func wasserart_bei(ort: Vector2) -> int:
 	if wasser_bei(ort) == KEIN_WASSER:
 		return -1
 	return wasser_art[_naechster_punkt(ort)] if wasser_art else Wasserart.SEE
+
+
+## Ein Teich merkt sich in seiner Art, ob sein Wasser klar ist und wie hoch das Ufer darueber steht.
+static func teichart(klar: bool, rand: float) -> int:
+	return Wasserart.TEICH + int(klar) + 2 * roundi((clampf(rand, TEICH_RAND_MIN, TEICH_RAND_MAX) - TEICH_RAND_MIN) * 10.0)
+
+
+static func ist_teich(art: int) -> bool:
+	return art >= Wasserart.TEICH
+
+
+static func ist_klar(art: int) -> bool:
+	return art >= Wasserart.TEICH and (art - Wasserart.TEICH) & 1 == 1
+
+
+## Hoehe des Ufers ueber dem Wasser eines Teichs.
+static func teich_rand(art: int) -> float:
+	return TEICH_RAND_MIN + ((art - Wasserart.TEICH) >> 1) * 0.1
 
 
 ## Legt den Speicher fuer Stroemung an, erst beim ersten Fluss.

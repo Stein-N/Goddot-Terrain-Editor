@@ -24,7 +24,7 @@ const MITGELIEFERT := "mitgeliefert"
 const OBJEKT := {
 	"name": [&"name", "text"], "modelle": [&"szenen", "modelle"], "vorschau": [&"vorschau", "datei"],
 	"abstand": [&"abstand", "zahl"], "groesse": [&"skala", "spanne"], "drehen": [&"zufaellig_drehen", "schalter"], "versatz": [&"versatz", "zahl"],
-	"reihe": [&"art", "reihe"], "laengsachse": [&"laengsachse", "wahl:automatisch,x,z"], "senkrecht": [&"senkrecht", "schalter"],
+	"reihe": [&"art", "reihe"], "laengsachse": [&"laengsachse", "wahl:automatisch,x,z"], "enden": [&"enden", "wahl:automatisch,gerade,rund"], "senkrecht": [&"senkrecht", "schalter"],
 	"standort": [&"standort", "wahl:boden,hang_aufrecht,hang_anliegend"], "schwimmt": [&"schwimmt", "schalter"], "spannt": [&"spannt", "schalter"],
 	"woelbung": [&"woelbung", "zahl"], "sichtweite": [&"sichtweite", "zahl"], "kollision": [&"auto_kollision", "schalter"],
 }

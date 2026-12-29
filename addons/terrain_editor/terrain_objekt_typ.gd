@@ -33,6 +33,12 @@ enum Standort {
 	HANG_ANLIEGEND, ## Liegt am Hang an wie Efeu. +Z zeigt aus der Flaeche heraus, +Y hangaufwaerts.
 }
 
+enum Enden {
+	AUTOMATISCH, ## Hecken rund, alles andere gerade.
+	GERADE,
+	RUND, ## Das Modell legt sich im Halbkreis um das Ende.
+}
+
 const EIGENE := "res://terrain_objekte"
 const MITGELIEFERT := "res://addons/terrain_editor/objekte"
 
@@ -48,6 +54,8 @@ const MITGELIEFERT := "res://addons/terrain_editor/objekte"
 @export_range(0.5, 20.0, 0.1, "suffix:m") var abstand := 3.0
 ## Welche Seite des Modells bei Ketten der Linie folgt.
 @export var laengsachse := Achse.AUTOMATISCH: set = _setze_achse
+## Wie die freien Enden einer Kette aussehen.
+@export var enden := Enden.AUTOMATISCH: set = _setze_enden
 ## Bleibt am Hang senkrecht stehen wie eine Mauer, statt sich mit dem Boden zu neigen.
 @export var senkrecht := false: set = _setze_senkrecht
 ## Wo einzelne Objekte wachsen und wie sie sich ausrichten. Ketten ignorieren das.
@@ -95,6 +103,11 @@ func am_hang() -> bool:
 	return art == Art.EINZELN and standort != Standort.BODEN
 
 
+func hat_runde_enden() -> bool:
+	return art == Art.KETTE and (enden == Enden.RUND or (enden == Enden.AUTOMATISCH and gruppe() == Kategorie.BUSCH))
+
+
+func _setze_enden(w: Enden) -> void: enden = w; emit_changed()
 func _setze_standort(w: Standort) -> void: standort = w; emit_changed()
 func _setze_art(w: Art) -> void: art = w; emit_changed()
 func _setze_szenen(w: Array[PackedScene]) -> void: szenen = w; emit_changed()

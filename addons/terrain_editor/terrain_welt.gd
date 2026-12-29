@@ -330,10 +330,10 @@ func ist_wasser(welt: Vector3) -> bool:
 	return daten.wasser_bei(_lokal(welt)) > KEIN_WASSER
 
 
-## Art des Wassers: Fluss, See, Meer oder leer an Land. Praktisch zum Angeln oder Surfen.
+## Art des Wassers: Fluss, See, Meer, Teich oder leer an Land. Praktisch zum Angeln oder Surfen.
 func wasserart_bei(welt: Vector3) -> StringName:
 	var art := daten.wasserart_bei(_lokal(welt))
-	return [&"Fluss", &"See", &"Meer"][art] if art >= 0 else &""
+	return [&"Fluss", &"See", &"Meer", &"Teich"][mini(art, TerrainDaten.Wasserart.TEICH)] if art >= 0 else &""
 
 
 ## Wassertiefe in Metern, 0 an Land. Ohne die Wellen des Meers.
@@ -2284,7 +2284,7 @@ func _baue_wasser(block: int) -> void:
 				nass[-1] = 1
 				stand.append_array([strand, _meer.land_grat.slice(von, bis)])
 		if nass[-1]:
-			stand.append_array([z, spiegel, h.slice(von, bis), daten.stroemung_x.slice(von, bis), daten.stroemung_z.slice(von, bis)])
+			stand.append_array([z, spiegel, daten.wasser_art.slice(von, bis), h.slice(von, bis), daten.stroemung_x.slice(von, bis), daten.stroemung_z.slice(von, bis)])
 	var abdruck := hash(stand)
 	if _wasser_stand.get(block) == abdruck:
 		return
@@ -2305,6 +2305,8 @@ func _baue_wasser(block: int) -> void:
 	var land_spiegel := _meer.land_spiegel if meer else PackedFloat32Array()
 	var land_kraft := _meer.land_kraft if meer else PackedFloat32Array()
 	var arten := daten.wasser_art
+	const TEICH := TerrainDaten.Wasserart.TEICH
+	var mit_art := not arten.is_empty() # Karten aus alten Fassungen haben keine.
 	var fliesst := not daten.stroemung_x.is_empty()
 	var breit := je + 1
 	var nummern := PackedInt32Array() ## Je Rasterpunkt des Blocks seine Nummer im Mesh, -1: noch keine.
@@ -2334,6 +2336,9 @@ func _baue_wasser(block: int) -> void:
 				for k: int in [i, i + 1, i + n, i + n + 1]:
 					if land_weg[k] >= 0.0:
 						ersatz = maxf(ersatz, land_spiegel[k])
+			var klar := mit_art and (arten[i] >= TEICH or arten[i + 1] >= TEICH or arten[i + n] >= TEICH or arten[i + n + 1] >= TEICH)
+			if klar: # Trockene Punkte koennen noch die Art eines zugeschuetteten Teichs haben.
+				klar = [i, i + 1, i + n, i + n + 1].any(func(k: int) -> bool: return w[k] > KEIN_WASSER and TerrainDaten.ist_klar(arten[k]))
 			for e in 4:
 				var kx := x + (e & 1)
 				var kz := z + (e >> 1)
@@ -2400,7 +2405,7 @@ func _baue_wasser(block: int) -> void:
 				fluss.append(v.x)
 				fluss.append(v.y)
 				fluss.append(see.y)
-				fluss.append(0.0)
+				fluss.append(1.0 if klar and (not gefuellt or TerrainDaten.ist_klar(arten[k])) else 0.0)
 			indizes.append(ecken[0])
 			indizes.append(ecken[1])
 			indizes.append(ecken[2])
@@ -3244,7 +3249,7 @@ func _baue_objekte(bloecke: Variant) -> void:
 			continue
 		var liste := daten.objekte[nr]
 		var auflage := _spanne(typ, liste) if typ.spannt and typ.art == TerrainObjektTyp.Art.KETTE else _auflage.bind(typ.schwimmt)
-		var glieder := Kette.verbinde(liste, typ.senkrecht, auflage) if typ.art == TerrainObjektTyp.Art.KETTE else {}
+		var glieder := Kette.verbinde(liste, typ.senkrecht, auflage, false, halb - Kette.TREFFER if typ.hat_runde_enden() else 0.0) if typ.art == TerrainObjektTyp.Art.KETTE else {}
 		for i in range(0, liste.size(), TerrainDaten.SCHRITT):
 			var bx := clampi(int((liste[i] + halb) / raster_groesse), 0, letzte)
 			var bz := clampi(int((liste[i + 1] + halb) / raster_groesse), 0, letzte)
@@ -3259,15 +3264,23 @@ func _baue_objekte(bloecke: Variant) -> void:
 			var meter := liste[i + 4]
 			var teile := maxi(1, roundi(meter / laenge_von(typ)))
 			var weg := Vector2.from_angle(liste[i + 2]) * meter / teile
+			# Ein rundes Ende nimmt sich seinen Platz vom Glied, die Reihe bleibt so lang wie gezogen.
+			var von := 0.0
+			var bis := 1.0
+			var glied: Kette.Glied = glieder.get(i)
+			if glied and glied.rund_a:
+				von = _merke_kappe(boegen[block], typ, int(liste[i + 5]), glied, false, auflage)
+			if glied and glied.rund_b:
+				bis = 1.0 - _merke_kappe(boegen[block], typ, int(liste[i + 5]) + teile - 1, glied, true, auflage)
 			for k in teile:
-				if glieder.has(i) and _merke_bogen(boegen[block], typ, int(liste[i + 5]) + k, glieder[i], k / float(teile), (k + 1.0) / teile, auflage):
+				if glied and _merke_bogen(boegen[block], typ, int(liste[i + 5]) + k, glied, lerpf(von, bis, k / float(teile)), lerpf(von, bis, (k + 1.0) / teile), auflage):
 					continue
 				var mitte := ort + weg * (k - (teile - 1) * 0.5)
 				_merke_objekt(gemeint[block], typ, int(liste[i + 5]) + k, func(v: Vorlage) -> Transform3D: return _lage_kette(v, typ, mitte, liste[i + 2], meter / teile, auflage))
 	for block: int in gemeint:
 		var gesetzt := [gemeint[block], {}]
 		for vorlage: Vorlage in boegen[block]:
-			gesetzt[1][vorlage] = boegen[block][vorlage].map(func(b: Dictionary) -> Array: return [b.entlang_x, b.von, b.bis, b.lage] + (b.glied as Kette.Glied).werte())
+			gesetzt[1][vorlage] = boegen[block][vorlage].map(func(b: Dictionary) -> Array: return [b.entlang_x, b.von, b.bis, b.lage, b.kappe, b.am_ende] + (b.glied as Kette.Glied).werte())
 		if _gesetzt.get(block) == gesetzt:
 			continue
 		_gesetzt[block] = gesetzt
@@ -3304,18 +3317,41 @@ func _merke_bogen(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied
 	var vorlage := _waehle_vorlage(typ, zufall)
 	if vorlage == null:
 		return false
-	var entlang_x := _folgt_x(typ, vorlage)
+	return _fuege_bogen_an(gruppen, typ, vorlage, glied, von, bis, auflage)
+
+
+## Merkt ein rundes Ende. Liefert, welchen Anteil des Glieds es einnimmt, 0, wenn sich das Modell nicht biegen laesst.
+func _merke_kappe(gruppen: Dictionary, typ: TerrainObjektTyp, zufall: int, glied: Kette.Glied, am_ende: bool, auflage: Callable) -> float:
+	var vorlage := _waehle_vorlage(typ, zufall)
+	var form := _biegbare_form(vorlage, _folgt_x(typ, vorlage)) if vorlage else null
+	if form == null:
+		return 0.0
+	var meter := maxf(Vector2(glied.a.x, glied.a.z).distance_to(Vector2(glied.b.x, glied.b.z)), 0.01)
+	var tief := minf(form.radius, meter * (0.3 if glied.rund_a and glied.rund_b else 0.5))
+	var anteil := tief / meter
+	_fuege_bogen_an(gruppen, typ, vorlage, glied, 1.0 - anteil if am_ende else 0.0, 1.0 if am_ende else anteil, auflage, tief, am_ende)
+	return anteil
+
+
+func _biegbare_form(vorlage: Vorlage, entlang_x: bool) -> Kette.Form:
 	var schluessel := [vorlage, entlang_x]
 	if not _biegbar.has(schluessel):
 		_biegbar[schluessel] = Kette.bereite_vor(vorlage, entlang_x)
-	if _biegbar[schluessel] == null:
+	return _biegbar[schluessel]
+
+
+## "kappe" ist die Tiefe eines runden Endes, 0 fuer ein gewoehnliches Glied.
+func _fuege_bogen_an(gruppen: Dictionary, typ: TerrainObjektTyp, vorlage: Vorlage, glied: Kette.Glied, von: float, bis: float, auflage: Callable, kappe := 0.0, am_ende := false) -> bool:
+	var entlang_x := _folgt_x(typ, vorlage)
+	var form := _biegbare_form(vorlage, entlang_x)
+	if form == null:
 		return false
 	var enden := Kette.rahmen(glied, von, bis, 1)
 	var a := Vector2(enden[0].x, enden[0].z)
 	var b := Vector2(enden[4].x, enden[4].z)
 	if not gruppen.has(vorlage):
 		gruppen[vorlage] = []
-	gruppen[vorlage].append({ form = _biegbar[schluessel], glied = glied, von = von, bis = bis, entlang_x = entlang_x,
+	gruppen[vorlage].append({ form = form, glied = glied, von = von, bis = bis, entlang_x = entlang_x, kappe = kappe, am_ende = am_ende,
 			lage = _lage_kette(vorlage, typ, (a + b) * 0.5, (b - a).angle(), a.distance_to(b), auflage) })
 	return true
 
@@ -3443,7 +3479,11 @@ func _baue_objekt_block(gruppen: Dictionary, boegen := {}) -> Node3D:
 	var block := Node3D.new()
 	var koerper: StaticBody3D
 	for vorlage: Vorlage in boegen:
-		_biege_glieder(block, vorlage, boegen[vorlage])
+		# Runde Enden sind viel staerker gebogen. Fuer sich gezeichnet, halten sie die LOD-Stufen der Reihe nicht auf.
+		for rund: bool in [false, true]:
+			var hier: Array = boegen[vorlage].filter(func(b: Dictionary) -> bool: return (b.kappe > 0.0) == rund)
+			if hier:
+				_biege_glieder(block, vorlage, hier)
 		if not _braucht_kollision():
 			continue
 		for f in vorlage.formen.size():
@@ -3505,7 +3545,7 @@ func _biege_glieder(block: Node3D, vorlage: Vorlage, boegen: Array) -> void:
 	var form: Kette.Form = boegen[0].form
 	var fehlt := []
 	for b: Dictionary in boegen:
-		b.schluessel = [vorlage, b.entlang_x, b.von, b.bis] + (b.glied as Kette.Glied).werte()
+		b.schluessel = [vorlage, b.entlang_x, b.von, b.bis, b.kappe, b.am_ende] + (b.glied as Kette.Glied).werte()
 		if not _gebogen.has(b.schluessel):
 			_gebogen[b.schluessel] = []
 			fehlt.append(b)
@@ -3514,7 +3554,12 @@ func _biege_glieder(block: Node3D, vorlage: Vorlage, boegen: Array) -> void:
 		var fertig := []
 		fertig.resize(fehlt.size())
 		var rechne := func(i: int) -> void:
-			var stellen := Kette.rahmen(fehlt[i].glied, fehlt[i].von, fehlt[i].bis, form.stuecke)
+			var b: Dictionary = fehlt[i]
+			if b.kappe > 0.0:
+				var rund := Kette.kappe(b.glied, b.von if b.am_ende else b.bis, b.am_ende, b.kappe, form.radius, form.stuecke)
+				fertig[i] = [form.flaechen.map(func(teil: Dictionary) -> Array: return Kette.biege(teil, rund, true)), b.kappe]
+				return
+			var stellen := Kette.rahmen(b.glied, b.von, b.bis, form.stuecke)
 			fertig[i] = [form.flaechen.map(func(teil: Dictionary) -> Array: return Kette.biege(teil, stellen)), Kette.woelbung(stellen)]
 		WorkerThreadPool.wait_for_group_task_completion(WorkerThreadPool.add_group_task(rechne, fehlt.size(), -1, true))
 		for i in fehlt.size():
@@ -3609,6 +3654,15 @@ func _stufen_im_bogen(vorlage: Vorlage, mesh: ArrayMesh, felder: Array, lods: Ar
 func _fuege_gebogene_form_hinzu(koerper: StaticBody3D, vorlage: Vorlage, f: int, bogen: Dictionary) -> void:
 	var box := vorlage.formen[f] as BoxShape3D
 	var lage := vorlage.form_lagen[f]
+	if bogen.kappe > 0.0:
+		if f == 0: # Ein Zylinder rundet das Ende auch fuer die Figur.
+			var masse := AABB(lage.origin - box.size * 0.5, box.size) if box and lage.basis.is_equal_approx(Basis.IDENTITY) else vorlage.masse
+			var zylinder := CylinderShape3D.new()
+			zylinder.radius = minf(bogen.kappe, (masse.size.z if bogen.entlang_x else masse.size.x) * 0.5)
+			zylinder.height = masse.size.y
+			var r := Kette.rahmen(bogen.glied, bogen.von if bogen.am_ende else bogen.bis, bogen.von if bogen.am_ende else bogen.bis, 1)
+			_fuege_form_hinzu(koerper, zylinder, Transform3D(Basis.IDENTITY, r[0] + Vector3.UP * masse.get_center().y))
+		return
 	var kruemmung: float = (bogen.glied as Kette.Glied).kruemmung() * (bogen.bis - bogen.von)
 	if box == null or kruemmung < 0.15 or not lage.basis.is_equal_approx(Basis.IDENTITY):
 		_fuege_form_hinzu(koerper, vorlage.formen[f], bogen.lage * lage)

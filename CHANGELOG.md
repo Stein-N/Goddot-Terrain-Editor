@@ -4,7 +4,11 @@ Der Abschnitt zur jeweiligen Version wird zum Text des Releases auf GitHub.
 
 ## 2.1.0
 
+- **Teich:** Beim Werkzeug *See* gibt es jetzt die Art *Teich*, in Godot, in der App und im Browser. Steile Wände mit der Textur deiner Abhänge, dunkler Grund und klares Wasser. Die Vorlagen *Blau*, *Wald* und *Schlamm* stellen alles auf einmal ein, Grund, klares Wasser, Felsrand und Tiefe gehen auch einzeln
+- `wasserart_bei()` liefert dort `Teich`
+- **Hecken** enden rund statt mit einer glatten Schnittfläche, auch eigene Modelle und schon gezogene Reihen. Im Typ stellt *Enden* das um
 - Tablet: Beim Werkzeug *Bewegen* lassen sich die Namen über den Objekten mit *Namen zeigen* ausblenden, in der App und im Browser. Das Gerät merkt sich die Wahl
+- App und Addon müssen beide Version 2.1.0 haben
 
 ## 2.0.0
 

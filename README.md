@@ -39,7 +39,7 @@ Von Hand geht es auch: Godot schließen, den Ordner `addons/terrain_editor/` lö
 | Hangtextur | Einen Abhang wählen und ihm als Ganzes eine Textur geben | |
 | Straße | Weg ziehen, der Boden darunter wird geebnet. **Ungenau** lässt den Rand schwanken wie bei einem ausgetretenen Weg | |
 | Mauern | Mauern und Zäune als Linie oder Kurve | |
-| See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See | zuschütten |
+| See | Wasser malen, das Becken entsteht von selbst. Im Wasser ansetzen vergrößert den See. Als **Teich** mit steilen Felswänden und dunklem Grund | zuschütten |
 | Fluss | Lauf ziehen, das Wasser fließt zum tieferen Ende und mündet in Seen. An steilen Abbrüchen entsteht ein Wasserfall | |
 | Meer | Wie See, mit breitem Sandstrand. Alle Teile einer Karte stehen gleich hoch | zuschütten |
 | Ufer glätten | Harte Ecken, Spitzen und Kerben am Ufer von Flüssen, Seen und Meer runden, zum Beispiel an einer Mündung. Geht auch mit **Strg** bei See und Meer | |
@@ -272,9 +272,11 @@ Eigene Aufkleber liegen in `res://terrain_objekte/aufkleber/`.
 
 Zum Ufer hin wird es immer flacher. Damit die volle Tiefe erreicht wird, muss das Wasser breit genug sein, die Werkzeugleiste nennt die nötige Breite. Ohne **Ufer bleibt begehbar** wird das Ufer steiler und auch schmales Wasser sehr tief, dann kommt man zu Fuß aber nicht mehr heraus. Mit anderer Tiefe übermalen ändert ein vorhandenes Gewässer.
 
-Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See` oder `Meer`, `terrain.wassertiefe_bei(ort)` die Tiefe in Metern.
+Im Spiel: `terrain.wasserart_bei(ort)` liefert `Fluss`, `See`, `Meer` oder `Teich`, `terrain.wassertiefe_bei(ort)` die Tiefe in Metern.
 
 ## Wasser und Brücken
+
+**Teich:** Beim Werkzeug **See** unter *Art* wählen, in Godot, in der App und im Browser. Seine Wände sind steil und bekommen von selbst die Textur deiner Abhänge, mit **Hangtextur** gibst du ihnen eine andere. Drei Vorlagen stellen alles auf einmal ein: *Blau* mit blauem Wasser fast auf Höhe der Wiese, *Wald* mit klarem Wasser über Waldboden und *Schlamm* mit fast schwarzem Grund. *Grund*, *Klares Wasser*, *Felsrand* und Tiefe lassen sich auch einzeln ändern. Setzt du in einem Teich an, gelten sein Wasserspiegel und sein Felsrand weiter. Zu Fuß kommt man über die Wände nicht heraus, das zählt nur mit `terrain.wasser_sperrt = false`.
 
 Ein Fluss folgt dem Gelände von oben nach unten. Sanfte Hänge fließt er hinab, zum Steilen hin wird er zur Stromschnelle. Ab etwa 27° und 0,7 m Höhe stürzt er als Wasserfall. An langen Berghängen gräbt er sich ein und fällt in mehreren Stufen mit Becken dazwischen: je steiler, desto weniger und höher. Dort ist das Ufer aus Fels statt aus Sand. Vor der Kante zieht das Wasser sichtbar an, fällt in Strähnen und läuft im Becken als Schaum aus. Wie dick er fällt, richtet sich nach Tiefe und Strömung des Flusses, *Wasserfall Dicke* im Inspektor macht ihn dünner oder wuchtiger. Steine, Figuren und Treibgut im Wasserfall bekommen von selbst einen Schaumsaum. An Kante, Seiten und Fuß liegen von selbst **Felsen**, die Lücken zur Klippe verdecken. Jeder Wasserfall würfelt sie selbst, nach dem Laden liegen sie wieder genauso. Im Inspektor unter **Wasserfall** lassen sie sich abschalten, vergrößern oder mit *Felsen Zufall* neu würfeln. Unter *Eigene Felsen* kannst du deine eigenen Modelle eintragen. Farbstufen und Schaumränder sind angeregt durch den [Waterfall shader](https://godotshaders.com/shader/waterfall-shader/) von BluePhoenix1 (CC0). Am Fuß breiter Flüsse spült der Fall das Bett tiefer aus, dazu kommen Sprühnebel und im Spiel ein Rauschen. Lautstärke, eigener Ton und Nebel stehen im Inspektor unter **Wasserfall**. Zuschütten (See mit Umschalt) entfernt auch den Wasserfall.
 
@@ -523,6 +525,7 @@ godot --headless --path . --script res://tests/test_hangpflanzen.gd             
 godot --headless --fixed-fps 60 --path . --script res://tests/test_gebiete.gd    # Städte, Routen, Ereignisse, Musik
 godot --headless --path . --script res://tests/test_linien.gd                    # Linien nachträglich ändern
 godot --headless --path . --script res://tests/test_ufer.gd                      # Ufer glätten
+godot --headless --path . --script res://tests/test_teich.gd                     # Teiche
 godot --headless --fixed-fps 60 --path . --script res://tests/test_natur.gd     # Wassertiefen, Meer, Foliage
 godot --headless --fixed-fps 60 --path . --script res://tests/test_meer.gd      # Meereswellen, Strand, Schwimmer
 godot --headless --fixed-fps 60 --path . --script res://tests/test_details.gd   # Aufkleber, Tönung, Normal Maps und Parallax

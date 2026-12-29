@@ -74,7 +74,7 @@ const INFO := {
 	W.OBJEKT: ["Objekte", "objekt", "Steine und alles, was sonst nirgends hineinpasst, zum Beispiel Laternen. Klicken setzt eines, Ziehen eine Reihe." + REIHE, 0, 0],
 	W.GRAS: ["Gras", "gras", "Malt Gras, das sich im Wind wiegt und der Figur ausweicht, vom kurzen Rasen bis zur hohen Wiese. Nochmal darübermalen ändert vorhandenes. Dein Spiel kann abfragen, ob jemand in hohem Gras steht.\nUmschalt: entfernen.", 4, 0],
 	W.RADIERER: ["Radierer", "radierer", "Entfernt Hecken, Bäume, Zäune, Foliage, Aufkleber und Gras.", 4, 0],
-	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 10, 0],
+	W.SEE: ["See", "see", "Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert ihn. „Teich“ hat steile Felswände und einen dunklen Grund.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 10, 0],
 	W.FLUSS: ["Fluss", "fluss", "Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende. An steilen Abbrüchen entsteht ein Wasserfall.\nStrg: gerade Linie.", 5, 0],
 	W.FOLIAGE: ["Foliage", "foliage", "Malt dichten Bewuchs wie Blumenwiesen, kurzes Gras oder Farn. Mehrere anklicken mischt sie.\nUmschalt: gewählte entfernen.", 8, 60],
 	W.MEER: ["Meer", "meer", "Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Den Kartenrand übermalen, dann geht es dort offen weiter.\nUmschalt: zuschütten.\nStrg: Ufer glätten.", 30, 0],
@@ -181,6 +181,12 @@ var tiefen := {
 	W.MEER: { modus = 2, tiefe = 12.0, von = 4.0, bis = 20.0, schwankung = 25.0, begehbar = true },
 }
 var sandufer := true
+## Der See als Teich, mit eigener Tiefe.
+var teich := false
+var teich_klar := true
+var teich_rand := 0.6
+var teich_grund := Pinsel.Grund.SCHLAMM
+var teich_tiefe := { modus = 0, tiefe = 1.5, von = 1.0, bis = 3.0, schwankung = 25.0, begehbar = false }
 var foliage_gewaehlt: Array[TerrainFoliageTyp] = []
 var foliage_aktiv: TerrainFoliageTyp ## Dessen Einstellungen die Leiste zeigt.
 var typ: TerrainObjektTyp
@@ -446,7 +452,7 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
 	p.setz_modell = baum_modell
 	p.auch_boden = auch_boden
 	if tiefen.has(werkzeug):
-		var t: Dictionary = tiefen[werkzeug]
+		var t := _tiefe_jetzt()
 		p.tiefe_modus = t.modus
 		p.tiefe = t.tiefe
 		p.tiefe_von = t.von
@@ -460,6 +466,10 @@ func stelle_ein(p: Pinsel, terrain: TerrainWelt, glaetten := false) -> void:
 	p.aufkleber_typ = aufkleber_typ
 	p.streuung = streuung
 	p.sandufer = sandufer
+	p.teich = teich and werkzeug == W.SEE
+	p.teich_klar = teich_klar
+	p.teich_rand = teich_rand
+	p.teich_grund = teich_grund
 	p.streu_typen = streu_typen
 	p.nur_passend = nur_passend
 	p.zone = zone
@@ -964,9 +974,12 @@ func _zeige_optionen() -> void:
 		_zeige_feste_hoehe()
 	if werkzeug == W.PLATEAU:
 		_regler("Stufe", 0.5, 6.0, 0.5, stufe, "m", func(w: float) -> void: stufe = w)
+	if werkzeug == W.SEE:
+		_zeige_teich()
 	if tiefen.has(werkzeug):
 		_zeige_tiefe()
-		_haken("Sandufer", "Malt einen Streifen Sand rund um das Wasser.", sandufer, func(w: bool) -> void: sandufer = w)
+		if not _ist_teich():
+			_haken("Sandufer", "Malt einen Streifen Sand rund um das Wasser.", sandufer, func(w: bool) -> void: sandufer = w)
 	if werkzeug == W.STRASSE:
 		_regler("Ungenau", 0.0, 100.0, 5.0, strasse_ungenau, "%", func(w: float) -> void: strasse_ungenau = w).tooltip_text = UNGENAU
 		_haken("Boden darunter ebnen", "Glättet den Boden unter der Straße. Führt sie über eine Stufe, entsteht eine Rampe.", strasse_ebnen, func(w: bool) -> void: strasse_ebnen = w)
@@ -1949,8 +1962,41 @@ func _wasserart() -> int:
 	return { W.FLUSS: TerrainDaten.Wasserart.FLUSS, W.SEE: TerrainDaten.Wasserart.SEE, W.MEER: TerrainDaten.Wasserart.MEER }[werkzeug]
 
 
+func _ist_teich() -> bool:
+	return teich and werkzeug == W.SEE
+
+
+func _tiefe_jetzt() -> Dictionary:
+	return teich_tiefe if _ist_teich() else tiefen[werkzeug]
+
+
+## See oder Teich, dazu fertige Vorlagen und was einen Teich ausmacht.
+func _zeige_teich() -> void:
+	_optionen.add_child(_zeile("Art", _umschalter([
+		["See", "Flaches Ufer, auf Wunsch mit Sand.", not teich, func() -> void: teich = false],
+		["Teich", "Steile Wände mit der Textur deiner Abhänge und dunkler Grund.", teich, func() -> void: teich = true]])))
+	if not teich:
+		return
+	var vorlagen := []
+	for v: Array in Pinsel.TEICHE:
+		vorlagen.append([v[0], v[1], teich_klar == v[2] and is_equal_approx(teich_rand, v[3]) and teich_grund == v[4], func() -> void:
+			teich_klar = v[2]
+			teich_rand = v[3]
+			teich_grund = v[4]])
+	_optionen.add_child(_zeile("Vorlage", _umschalter(vorlagen)))
+	_optionen.add_child(_zeile("Grund", _umschalter([
+		["Waldboden", "Dunkelgrün mit Laub.", teich_grund == Pinsel.Grund.WALDBODEN, func() -> void: teich_grund = Pinsel.Grund.WALDBODEN],
+		["Schlamm", "Fast schwarz.", teich_grund == Pinsel.Grund.SCHLAMM, func() -> void: teich_grund = Pinsel.Grund.SCHLAMM]])))
+	_haken("Klares Wasser", "An: Man sieht Wände und Grund.\nAus: blaues Wasser wie bei einem See.", teich_klar, func(w: bool) -> void:
+		teich_klar = w
+		zeige_spaeter())
+	_regler("Felsrand", TerrainDaten.TEICH_RAND_MIN, TerrainDaten.TEICH_RAND_MAX, 0.1, teich_rand, "m", func(w: float) -> void:
+		teich_rand = w
+		_zeige_tiefen_hinweis()).tooltip_text = "So hoch steht die Wand über dem Wasser. Setzt du in einem Teich an, gilt dessen Rand weiter."
+
+
 func _zeige_tiefe() -> void:
-	var t: Dictionary = tiefen[werkzeug]
+	var t := _tiefe_jetzt()
 	var hoechstens: float = Pinsel.MAX_TIEFE[_wasserart()]
 	var wahl := OptionButton.new()
 	wahl.add_item("Fester Wert")
@@ -1975,9 +2021,10 @@ func _zeige_tiefe() -> void:
 		_regler("Schwankt", 10, 50, 5, t.schwankung, "%", setze.call(&"schwankung")).tooltip_text = "So weit weicht der Grund nach oben und unten ab, höchstens bis zur erlaubten Tiefe."
 	if werkzeug == W.FLUSS:
 		_regler("Strömung", 0.0, 4.0, 0.1, t.get("stroemung", 1.0), "m/s", setze.call(&"stroemung")).tooltip_text = "So schnell fließt der Fluss in der Mitte. Er nimmt Figuren und treibende Dinge mit.\n0 ist stilles Wasser. An Hängen fließt er von selbst schneller.\nNochmal nachziehen ändert einen vorhandenen Fluss."
-	_haken("Ufer bleibt begehbar", "An: flacher als 45°, man kommt aus dem Wasser wieder heraus.\nAus: steiles Ufer, dafür auch in schmalem Wasser sehr tief.", t.begehbar, func(w: bool) -> void:
-		t.begehbar = w
-		_zeige_tiefen_hinweis())
+	if not _ist_teich():
+		_haken("Ufer bleibt begehbar", "An: flacher als 45°, man kommt aus dem Wasser wieder heraus.\nAus: steiles Ufer, dafür auch in schmalem Wasser sehr tief.", t.begehbar, func(w: bool) -> void:
+			t.begehbar = w
+			_zeige_tiefen_hinweis())
 	_tiefen_hinweis = Label.new()
 	_tiefen_hinweis.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_optionen.add_child(_tiefen_hinweis)
@@ -1988,12 +2035,12 @@ func _zeige_tiefe() -> void:
 func _zeige_tiefen_hinweis() -> void:
 	if not is_instance_valid(_tiefen_hinweis) or not tiefen.has(werkzeug):
 		return
-	var t: Dictionary = tiefen[werkzeug]
+	var t := _tiefe_jetzt()
 	var hoechstens: float = Pinsel.MAX_TIEFE[_wasserart()]
 	var tief: float = maxf(t.von, t.bis) if t.modus == Pinsel.Tiefe.VON_BIS else t.tiefe
 	if t.modus == Pinsel.Tiefe.NATUERLICH:
 		tief = minf(tief * (1.0 + t.schwankung / 100.0), hoechstens)
-	var breite := Pinsel.noetige_breite(tief, _wasserart(), t.begehbar)
+	var breite := Pinsel.noetige_breite(tief, _wasserart(), t.begehbar, teich_rand if _ist_teich() else Pinsel.UFER)
 	_tiefen_hinweis.text = "Für %s m Tiefe mindestens %d m breit malen." % [String.num(tief, 1).trim_suffix(".0").replace(".", ","), ceili(breite)]
 	var zu_schmal: bool = werkzeug == W.FLUSS and groessen[werkzeug] < breite
 	if zu_schmal:

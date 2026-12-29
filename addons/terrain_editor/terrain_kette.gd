@@ -18,6 +18,8 @@ class Glied:
 	var oa := Vector3.UP
 	var ob := Vector3.UP
 	var senkrecht := false
+	var rund_a := false ## Endet die Reihe hier frei und soll sich runden?
+	var rund_b := false
 
 	func werte() -> Array:
 		return [a, b, ta, tb, ka, kb, oa, ob, senkrecht]
@@ -29,8 +31,9 @@ class Glied:
 
 ## Sucht zu allen Gliedern einer Liste (siehe TerrainDaten.SCHRITT) die Nachbarn. Liefert { Stelle in der Liste: Glied } fuer
 ## alle, die nicht einfach gerade weitergehen. "auflage" nennt zu einem Ort die Hoehe.
-## Mit "alle" sind auch die geraden dabei.
-static func verbinde(liste: PackedFloat32Array, senkrecht: bool, auflage: Callable, alle := false) -> Dictionary:
+## Mit "alle" sind auch die geraden dabei. Freie Enden runden sich, wenn sie in X und Z naeher als "rund_bis" an der Mitte
+## der Karte liegen. Am Kartenrand geht die Reihe vielleicht nebenan weiter.
+static func verbinde(liste: PackedFloat32Array, senkrecht: bool, auflage: Callable, alle := false, rund_bis := 0.0) -> Dictionary:
 	# Je Glied zwei Enden: 2 * nr ist der Anfang, 2 * nr + 1 das Ende.
 	var orte := PackedVector2Array()
 	var aussen := PackedVector2Array()
@@ -70,7 +73,8 @@ static func verbinde(liste: PackedFloat32Array, senkrecht: bool, auflage: Callab
 	for nr in orte.size() / 2:
 		var a := 2 * nr
 		var b := a + 1
-		if partner[a] < 0 and partner[b] < 0 and not alle:
+		var rund := [a, b].map(func(e: int) -> bool: return partner[e] < 0 and maxf(absf(orte[e].x), absf(orte[e].y)) < rund_bis)
+		if partner[a] < 0 and partner[b] < 0 and not alle and not rund.has(true):
 			continue
 		var g := Glied.new()
 		var ort_a := orte[a] if partner[a] < 0 else (orte[a] + orte[partner[a]]) * 0.5
@@ -78,6 +82,8 @@ static func verbinde(liste: PackedFloat32Array, senkrecht: bool, auflage: Callab
 		var d := aussen[b]
 		var lang := maxf(ort_a.distance_to(ort_b), 0.01)
 		g.senkrecht = senkrecht
+		g.rund_a = rund[0]
+		g.rund_b = rund[1]
 		g.a = Vector3(ort_a.x, auflage.call(ort_a), ort_a.y)
 		g.b = Vector3(ort_b.x, auflage.call(ort_b), ort_b.y)
 		var oben := Vector3.UP if senkrecht else _oben(d, (g.b.y - g.a.y) / lang)
@@ -114,7 +120,7 @@ static func verbinde(liste: PackedFloat32Array, senkrecht: bool, auflage: Callab
 			g.ta = d.rotated(-clampf(d.angle_to(g.tb), -0.45, 0.45))
 		var verschoben := maxf(ort_a.distance_to(orte[a]), ort_b.distance_to(orte[b])) > 0.01
 		var neigung := maxf(g.oa.distance_to(oben), g.ob.distance_to(oben))
-		if alle or verschoben or neigung > 0.02 or absf(g.ka) + absf(g.kb) > 0.01 or absf(g.ta.angle_to(d)) + absf(d.angle_to(g.tb)) > 0.01:
+		if alle or rund.has(true) or verschoben or neigung > 0.02 or absf(g.ka) + absf(g.kb) > 0.01 or absf(g.ta.angle_to(d)) + absf(d.angle_to(g.tb)) > 0.01:
 			aus[nr * TerrainDaten.SCHRITT] = g
 	return aus
 
@@ -154,6 +160,23 @@ static func rahmen(g: Glied, von: float, bis: float, n: int) -> PackedVector3Arr
 	return aus
 
 
+## Dasselbe fuer ein rundes Ende: n + 1 Stellen im Halbkreis um den Ort beim Anteil t. "tief" ist, wie weit es in Laufrichtung
+## hinausreicht, "radius" die halbe Breite des Modells. Dazu gehoert biege() mit "halb".
+static func kappe(g: Glied, t: float, am_ende: bool, tief: float, radius: float, n: int) -> PackedVector3Array:
+	var hier := rahmen(g, t, t, 1)
+	var hinaus := 1.0 if am_ende else -1.0
+	var seite := hier[1] * hinaus
+	var vorn := hier[3] * hinaus * tief / radius
+	var aus := PackedVector3Array()
+	for i in n + 1:
+		var w := PI * i / n
+		aus.append(hier[0])
+		aus.append(seite * cos(w) + vorn * sin(w))
+		aus.append(hier[2])
+		aus.append((vorn * cos(w) - seite * sin(w)).normalized())
+	return aus
+
+
 ## Wie weit die Kurve hoechstens neben der geraden Verbindung ihrer Enden liegt, in Metern.
 static func woelbung(stellen: PackedVector3Array) -> float:
 	var weit := 0.0
@@ -166,6 +189,7 @@ static func woelbung(stellen: PackedVector3Array) -> float:
 ## Ein Modell, fertig zum Biegen: in Laufrichtung fein unterteilt und in Koordinaten entlang der Reihe.
 class Form:
 	var stuecke := 4
+	var radius := 0.05 ## Halbe Breite quer zur Reihe.
 	var flaechen: Array[Dictionary] = [] ## { mesh, flaeche, felder, laengs, stelle, quer, hoch, normalen (laengs, hoch, quer), tangenten, lods }
 
 
@@ -209,6 +233,7 @@ static func bereite_vor(vorlage: Vorlage, entlang_x: bool) -> Form:
 				stelle.append(k)
 				anteil.append(u - k)
 				quer.append(-p.z if entlang_x else p.x)
+				form.radius = maxf(form.radius, absf(quer[-1]))
 				hoch.append(p.y)
 			var drehen := lage.basis.inverse().transposed()
 			var teil := { mesh = m, flaeche = f, felder = felder, stelle = stelle, anteil = anteil, quer = quer, hoch = hoch, normalen = PackedVector3Array(), tangenten = PackedVector3Array() }
@@ -299,12 +324,17 @@ static func _teile_kante(felder: Array, weit: PackedFloat32Array, a: int, b: int
 	return weit.size() - 1
 
 
-## Biegt eine Flaeche entlang der Stellen aus rahmen(). Liefert Punkte, Normalen und Tangenten.
-static func biege(teil: Dictionary, stellen: PackedVector3Array) -> Array:
+## Biegt eine Flaeche entlang der Stellen aus rahmen(). Liefert Punkte, Normalen und Tangenten. "halb" nimmt nur die eine
+## Haelfte des Modells, die andere faellt auf der Mittellinie zusammen.
+static func biege(teil: Dictionary, stellen: PackedVector3Array, halb := false) -> Array:
 	var stelle: PackedInt32Array = teil.stelle
 	var anteil: PackedFloat32Array = teil.anteil
 	var quer: PackedFloat32Array = teil.quer
 	var hoch: PackedFloat32Array = teil.hoch
+	if halb:
+		quer = quer.duplicate()
+		for i in quer.size():
+			quer[i] = maxf(quer[i], 0.0)
 	var punkte := PackedVector3Array()
 	punkte.resize(stelle.size())
 	for i in stelle.size():

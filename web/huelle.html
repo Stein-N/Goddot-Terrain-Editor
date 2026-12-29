@@ -435,6 +435,9 @@ const G = {
 	flaeche: false, gleichseitig: false, flaechen_hoehe: 2, flaechen_rand: 3,
 };
 const wasser = (tiefe, von, bis, modus) => ({ tiefe_modus: modus, tiefe, tiefe_von: von, tiefe_bis: bis, schwankung: 25, begehbar: true, stroemung: 1 });
+// Der See hat zwei Arten mit eigenen Werten, "teich" schaltet um. Die Vorlagen stehen auch in terrain_pinsel.gd.
+const SEEN = [{ groesse: 10, ...wasser(3, 1, 8, 0), teich: false }, { groesse: 10, ...wasser(1.5, 1, 3, 0), teich: true, teich_klar: true, teich_rand: 0.6, teich_grund: 1 }];
+const TEICHE = [['Blau', false, 0.2, 0], ['Wald', true, 0.6, 0], ['Schlamm', true, 0.6, 1]];
 const HAENGE = [
 	['Vorsprung', 'Zeichnet eine ebene Nase in den Hang, auf der man stehen kann. Sie bleibt auf der Höhe, an der du ansetzt.', 'Nische'],
 	['Ausbeulen', 'Schiebt den Hang nach außen, solange du hältst. Fuß und Oberkante bleiben gleich hoch.', 'Eindrücken'],
@@ -457,7 +460,7 @@ const T = {
 	toenung: { n: 'Tönung', h: 'Färbt den Boden heller, dunkler oder bunt, sein Muster bleibt sichtbar.', um: 'Entfernen', w: { groesse: 8, staerke: 50 }, o: optionenToenung },
 	aufkleber: { n: 'Aufkleber', h: 'Klebt Moos, Risse, Laub und Spuren auf Boden, Felsen, Mauern und Bäume. Tippen setzt einen, Ziehen eine Spur.', um: 'Entfernen', w: { groesse: 1.2 }, max: 10, schritt: 0.05, o: optionenAufkleber },
 	fluss: { n: 'Fluss', h: 'Flusslauf ziehen und loslassen. Das Wasser fließt von selbst zum tieferen Ende, an steilen Abbrüchen entsteht ein Wasserfall.', w: { groesse: 5, ...wasser(1.5, 1, 3, 0) }, linie: true, breite: true, min: 1, tief: 5, o: optionenWasser },
-	see: { n: 'See', h: 'Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert den See.', um: 'Zuschütten', w: { groesse: 10, ...wasser(3, 1, 8, 0) }, min: 1, tief: 15, o: optionenWasser },
+	see: { n: 'See', h: 'Malt Wasser und gräbt das Becken gleich mit. Im Wasser ansetzen vergrößert ihn. Ein Teich hat steile Felswände und einen dunklen Grund.', um: 'Zuschütten', w: SEEN[0], min: 1, tief: 15, o: optionenWasser },
 	meer: { n: 'Meer', h: 'Malt Meer mit flachem Sandstrand. Alle Teile einer Karte stehen gleich hoch. Über den Kartenrand gemalt geht es dort offen weiter.', um: 'Zuschütten', w: { groesse: 30, ...wasser(12, 4, 20, 2) }, min: 1, max: 60, tief: 30, o: optionenWasser },
 	ufer: { n: 'Ufer glätten', h: 'Rundet harte Ecken und Kerben am Ufer. Ein großer Pinsel rundet weiter, noch einmal darüberfahren macht es weicher.', w: { groesse: 8, staerke: 100 }, min: 1 },
 	hangtextur: { n: 'Hangtextur', h: 'Gibt einem ganzen Abhang eine Textur. Tippe ihn an oder wähle ihn in der Liste. Feinheiten malst du mit Bemalen und Tönung direkt darauf.', w: { groesse: 0 }, o: optionenHangtextur },
@@ -657,14 +660,24 @@ function optionenToenung() {
 function optionenAufkleber() {
 	return [kacheln('aufkleber', K.aufkleber, (x) => { setze('groesse', x.groesse); zeigeUnten(); }), regler('streuung', 'Streuung', 0, 5, 0.1, meter)];
 }
+function optionenTeich() {
+	const art = el('div', { className: 'kacheln' }, ...['See', 'Teich'].map((name, i) => druckknopf(name, T.see.w === SEEN[i], () => { SEEN[i].groesse = T.see.w.groesse; T.see.w = SEEN[i]; waehle('see'); })));
+	if (!lies('teich')) return [art];
+	const vorlagen = el('div', { className: 'kacheln' }, ...TEICHE.map(([name, klar, rand, grund]) => druckknopf(name, lies('teich_klar') === klar && lies('teich_rand') === rand && lies('teich_grund') === grund, () => {
+		setze('teich_klar', klar); setze('teich_rand', rand); setze('teich_grund', grund); zeigeOptionen();
+	})));
+	return [art, titel('Vorlage'), vorlagen, titel('Grund'), kacheln('teich_grund', [{ nr: 0, name: 'Waldboden' }, { nr: 1, name: 'Schlamm' }], zeigeOptionen),
+		schalter('teich_klar', 'Klares Wasser', zeigeOptionen), regler('teich_rand', 'Felsrand', 0.2, 2, 0.1, meter), titel('Tiefe')];
+}
 function optionenWasser() {
 	const t = T[werkzeug];
-	const aus = [kacheln('tiefe_modus', [{ nr: 0, name: 'Feste Tiefe' }, { nr: 1, name: 'Von – bis' }, { nr: 2, name: 'Natürlich' }], zeigeOptionen)];
+	const aus = [...(werkzeug === 'see' ? optionenTeich() : []), kacheln('tiefe_modus', [{ nr: 0, name: 'Feste Tiefe' }, { nr: 1, name: 'Von – bis' }, { nr: 2, name: 'Natürlich' }], zeigeOptionen)];
 	if (lies('tiefe_modus') === 1) aus.push(regler('tiefe_von', 'Tiefe von', 1, t.tief, 0.5, meter), regler('tiefe_bis', 'Tiefe bis', 1, t.tief, 0.5, meter));
 	else aus.push(regler('tiefe', 'Tiefe', 1, t.tief, 0.5, meter));
 	if (lies('tiefe_modus') === 2) aus.push(regler('schwankung', 'Schwankt', 10, 50, 5, prozent));
 	if (werkzeug === 'fluss') aus.push(regler('stroemung', 'Strömung', 0, 4, 0.1, (v) => zahl(v) + ' m/s'));
-	aus.push(schalter('begehbar', 'Ufer bleibt begehbar'), schalter('sandufer', 'Sandufer'), el('p', { id: 'tiefenhinweis', className: 'hinweis' }));
+	if (!(werkzeug === 'see' && lies('teich'))) aus.push(schalter('begehbar', 'Ufer bleibt begehbar'), schalter('sandufer', 'Sandufer'));
+	aus.push(el('p', { id: 'tiefenhinweis', className: 'hinweis' }));
 	sende('e', 'fertig', 1); // Der Hinweis zur Breite kommt als Antwort.
 	return aus;
 }

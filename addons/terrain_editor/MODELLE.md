@@ -74,7 +74,7 @@ dateien = ["quellen/*"]
 
 | Art | Dateien | Weitere Werte |
 | --- | --- | --- |
-| `steg`, `bruecke`, `mauer`, `baum`, `busch`, `pflanze`, `objekt` | `modelle`, `vorschau` | `name`, `groesse` [von, bis], `abstand`, `drehen`, `versatz`, `reihe`, `laengsachse` (automatisch, x, z), `senkrecht`, `standort` (boden, hang_aufrecht, hang_anliegend), `schwimmt`, `spannt`, `woelbung`, `sichtweite`, `kollision` |
+| `steg`, `bruecke`, `mauer`, `baum`, `busch`, `pflanze`, `objekt` | `modelle`, `vorschau` | `name`, `groesse` [von, bis], `abstand`, `drehen`, `versatz`, `reihe`, `laengsachse` (automatisch, x, z), `enden` (automatisch, gerade, rund), `senkrecht`, `standort` (boden, hang_aufrecht, hang_anliegend), `schwimmt`, `spannt`, `woelbung`, `sichtweite`, `kollision` |
 | `gras` | `modelle`, `bilder`, `vorschau` | `name`, `dichte`, `hoehe` (nur Bilder), `farbe`, `farbvariation`, `wind`, `weicht_aus` |
 | `foliage` | `modelle`, `bilder` | `name`, `dichte`, `hoehe`, `groesse` [von, bis], `farbe`, `farbvariation`, `wind`, `weicht_aus`, `sichtweite`, `schatten`, `waechst` (land, unter_wasser), `auf_wegen`, `auf_sand` |
 | `boden`, `hang` | `textur`, `normalbild`, `hoehenbild` | `name`, `kachel`, `relief`, `farbe`, `ausgefranst`, `randstein` |
@@ -167,6 +167,8 @@ Teile werden entlang der gezogenen Linie lückenlos aneinandergesetzt. In Kurven
 - **Höchstens 40.000 Ecken und keine Knochen.** Sonst wird das Teil nicht gebogen und bleibt in Kurven gerade.
 
 Gut zu wissen: Damit die Linie genau aufgeht, werden Teile in der Länge leicht angepasst. Tauschst du ein Modell aus, füllt das neue die vorhandenen Plätze. Kürzere Teile werden wiederholt, deutlich längere gestaucht. Ist das neue Modell länger als etwa 3 m, die Reihe besser neu ziehen. Eigene Eck- oder Endstücke gibt es nicht.
+
+**Freie Enden von Hecken sind rund.** Das Addon legt dafür das Modell mit Blättern und Texturen im Halbkreis um das Ende, die Reihe bleibt so lang wie gezogen. Dabei zählt die Hälfte links der Laufrichtung, beide Seiten sollten also ähnlich aussehen. Unter *Weitere Einstellungen …* stellt *Enden* das für jeden Typ um: *Gerade* lässt die Schnittfläche stehen, *Rund* gilt auch für Mauern.
 
 **An Kreuzungen** treffen sich Reihen genau in einem Punkt, ihre Teile stecken dort ineinander. Sauber sieht das aus, wenn Mauern überall gleich dick und gleich hoch sind. Ein Pfosten oder Turm darüber ist ein einzelnes Objekt und wird von Hand gesetzt.
 

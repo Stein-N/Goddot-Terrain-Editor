@@ -9,6 +9,7 @@ func _laufe() -> void:
 	_pruefe_kollision()
 	_pruefe_mauern()
 	_pruefe_boegen()
+	_pruefe_enden()
 	_pruefe_vorlage()
 	_pruefe_alte_karte()
 	print("%d von %d Pruefungen bestanden" % [_anzahl - _fehler, _anzahl])
@@ -311,3 +312,59 @@ func _pruefe_alte_karte() -> void:
 	t.baue_neu()
 	_pruefe(absf(d.objekte[0][4] - soll[4]) < 0.001, "und nur einmal")
 	t.free()
+
+
+## Baut eine gerade Reihe entlang X und liefert [Terrain, Meshes der runden Enden].
+func _baue_reihe(typ: TerrainObjektTyp, von: float, bis: float) -> Array:
+	var d := TerrainDaten.neu(64)
+	_ziehe(_reihe(typ, 2.0), d, Vector2(von, 0), Vector2(bis, 0))
+	var t := TerrainWelt.new()
+	t.daten = d
+	root.add_child(t)
+	var enden := []
+	for schluessel: Array in t._gebogen:
+		if schluessel[4] > 0.0:
+			enden.append(t._gebogen[schluessel][0][0])
+	return [t, enden]
+
+
+func _pruefe_enden() -> void:
+	print("Freie Enden")
+	var hecke := _typ("1_hecke")
+	var a := _baue_reihe(hecke, -8.0, 8.0)
+	var t: TerrainWelt = a[0]
+	var orte := PackedVector3Array()
+	for e: Array in a[1]:
+		orte.append_array(e[0])
+	var weit := Vector2(INF, -INF)
+	var eckig := 0.0
+	for p in orte:
+		weit = Vector2(minf(weit.x, p.x), maxf(weit.y, p.x))
+		if absf(p.x) > 7.9:
+			eckig = maxf(eckig, absf(p.z))
+	_pruefe(a[1].size() == 2 and absf(weit.x + 8.0) < 0.1 and absf(weit.y - 8.0) < 0.1, "Eine Hecke hat zwei runde Enden und bleibt so lang wie gezogen (%.2f bis %.2f)" % [weit.x, weit.y])
+	_pruefe(eckig < 0.3, "Ganz aussen ist sie schmal statt flach abgeschnitten (%.2f m)" % eckig)
+	var ecken: PackedInt32Array = (t._biegbar.values()[0] as TerrainWelt.Kette.Form).flaechen[0].felder[Mesh.ARRAY_INDEX]
+	var falsch := 0
+	for e: Array in a[1]:
+		for i in range(0, ecken.size(), 3):
+			var p: Vector3 = e[0][ecken[i]]
+			var n := (e[0][ecken[i + 2]] - p).cross(e[0][ecken[i + 1]] - p) as Vector3
+			var glatt: Vector3 = e[1][ecken[i]] + e[1][ecken[i + 1]] + e[1][ecken[i + 2]]
+			falsch += int(n.length() > 0.001 and n.normalized().dot(glatt.normalized()) < -0.5)
+	_pruefe(falsch == 0, "Alle Dreiecke zeigen nach aussen (%d falsch)" % falsch)
+	var zylinder := 0
+	for k in t.find_children("*", "StaticBody3D", true, false):
+		for besitzer in (k as StaticBody3D).get_shape_owners():
+			zylinder += int((k as StaticBody3D).shape_owner_get_shape(besitzer, 0) is CylinderShape3D)
+	_pruefe(zylinder == 2, "Auch die Kollision ist dort rund")
+	t.free()
+	var gerade := hecke.duplicate() as TerrainObjektTyp
+	gerade.enden = TerrainObjektTyp.Enden.GERADE
+	var runde_mauer := _typ("2b_ziegelmauer").duplicate() as TerrainObjektTyp
+	runde_mauer.enden = TerrainObjektTyp.Enden.RUND
+	for fall: Array in [[gerade, 8.0, 0, "Auf Wunsch bleiben die Enden gerade"], [_typ("2b_ziegelmauer"), 8.0, 0, "Mauern enden gerade"], [runde_mauer, 8.0, 2, "ausser man stellt sie um"],
+			[hecke, 32.0, 1, "Am Kartenrand bleibt sie offen, nebenan kann sie weitergehen"], [hecke, -7.0, 2, "Auch ein einzelnes kurzes Stueck ist rund"]]:
+		var b := _baue_reihe(fall[0], -8.0, fall[1])
+		_pruefe(b[1].size() == fall[2], fall[3] + " (%d)" % b[1].size())
+		b[0].free()

@@ -4,7 +4,7 @@ render_mode blend_mix, depth_draw_always, cull_back;
 // Wasser: flach hell, tief dunkel, Schaum am Ufer. Die Tiefe steckt in UV.x, das Gefaelle in UV2.
 // CUSTOM0: xy Bahn und z Naehe (0 bis 1) zum Wasserfall flussabwaerts, w Schaum vor der Kante.
 // CUSTOM1: xy Bahn und z Naehe zum Wasserfall, der hier hineinstuerzt. CUSTOM2: xy Stroemung in m/s, z Kraft der
-// Meereswellen, 0 auf Fluss und See. Am Meer ist UV.y der Abstand zum Ufer und die Normale zeigt schraeg aufs Meer hinaus.
+// Meereswellen, 0 auf Fluss und See, w 1 fuer das klare Wasser eines Teichs. Am Meer ist UV.y der Abstand zum Ufer und die Normale zeigt schraeg aufs Meer hinaus.
 
 #include "wasser_gemeinsam.gdshaderinc"
 #include "meer.gdshaderinc"
@@ -16,6 +16,9 @@ varying vec2 fluss;
 varying float spiegel;
 varying vec3 meer; // xy Neigung der Welle, z wie stark sie bricht.
 varying vec2 strand; // x Abstand zum Ufer, y Kraft der Wellen.
+varying float klar; // 1: Teich, dessen Grund man sieht.
+
+const vec3 TEICHFARBE = vec3(0.03, 0.09, 0.075);
 
 // Ringwellen um Figuren: Ort x, z, Alter in Sekunden, Staerke. Siehe terrain_wellen.gd.
 uniform vec4 ringe[64];
@@ -31,6 +34,7 @@ void vertex() {
 	danach = CUSTOM1;
 	meer = vec3(0.0);
 	strand = vec2(UV.y, CUSTOM2.z);
+	klar = CUSTOM2.w;
 	if (CUSTOM2.z > 0.0) {
 		vec2 hinaus = mat2(MODEL_MATRIX[0].xz, MODEL_MATRIX[2].xz) * NORMAL.xz;
 		NORMAL = vec3(0.0, 1.0, 0.0);
@@ -154,8 +158,12 @@ void fragment() {
 	farbe *= 1.0 + clamp(ringe_hier.z, -0.6, 0.8) * 0.45;
 	schaum = max(schaum, smoothstep(0.22, 0.62, ringe_hier.z + w * 0.26) * 0.8);
 
+	farbe = mix(farbe, TEICHFARBE, klar * 0.85);
+	schaum *= 1.0 - klar * 0.55;
+
 	ALBEDO = fuers_bild(mix(farbe, mix(schaumfarbe(0.6), schaumfarbe(wallen), nah), schaum));
-	ALPHA = mix(max(mix(0.55, 0.93, tief), smoothstep(1.0, 4.0, tiefe)), 0.97, max(schaum, max(zug, nah) * tief)) * smoothstep(-0.02, 0.03, tiefe);
+	float deckt = mix(max(mix(0.55, 0.93, tief), smoothstep(1.0, 4.0, tiefe)), mix(0.18, 0.5, smoothstep(0.0, 2.5, tiefe)), klar);
+	ALPHA = mix(deckt, 0.97, max(schaum, max(zug, nah) * tief)) * smoothstep(-0.02, 0.03, tiefe);
 	vec3 n = normalize(vec3((w - wx) * 0.6, 1.0, (w - wz) * 0.6));
 	n = normalize(mix(n, vec3(0.0, 1.0, 0.0), max(max(zug, nah), wild) * 0.7));
 	n = normalize(n - vec3(ringe_hier.x, 0.0, ringe_hier.y) * 0.22);

@@ -16,6 +16,7 @@ enum Werkzeug { AUSWAHL, HOEHER, TIEFER, GLAETTEN, EBNEN, PLATEAU, RAMPE, BODEN,
 ## Diese Werkzeuge koennen statt mit dem Pinsel auch eine ganze Flaeche auf einmal bearbeiten, siehe fuelle().
 const FLAECHEN := [Werkzeug.HOEHER, Werkzeug.TIEFER, Werkzeug.GLAETTEN, Werkzeug.EBNEN, Werkzeug.PLATEAU, Werkzeug.BODEN, Werkzeug.TOENUNG, Werkzeug.GRAS, Werkzeug.FOLIAGE, Werkzeug.STREUEN, Werkzeug.RADIERER, Werkzeug.SEE, Werkzeug.MEER, Werkzeug.ZONE, Werkzeug.GEBIET]
 enum Tiefe { FEST, VON_BIS, NATUERLICH }
+enum Grund { WALDBODEN, SCHLAMM } ## Womit ein Teich ausgelegt ist.
 enum Hang {
 	VORSPRUNG, ## Ebene Nase auf der Hoehe des ersten Klicks, umgekehrt eine Nische.
 	AUSBEULEN, ## Schiebt den Hang waagerecht heraus, umgekehrt hinein.
@@ -28,6 +29,14 @@ const BOESCHUNG := 2.0 ## Breite des weichen Uebergangs neben Strassen und Ufern
 const UFER := 0.2 ## So hoch liegt das Ufer ueber dem Wasserspiegel.
 const UFER_STEIGUNG := 0.7 ## Bleibt auch ueber Eck unter 45 Grad, damit man aus dem Wasser wieder herauslaufen kann.
 const STEILUFER := 2.5
+## Fertige Teiche fuer die Leisten: Name, Beschreibung, klares Wasser, Hoehe der Wand, Grund. Auch in web/huelle.html.
+const TEICHE := [
+	["Blau", "Blaues Wasser bis fast an die Wiese, vom Grund sieht man kaum etwas.", false, 0.2, Grund.WALDBODEN],
+	["Wald", "Klares Wasser über Waldboden.", true, 0.6, Grund.WALDBODEN],
+	["Schlamm", "Klares Wasser über fast schwarzem Grund.", true, 0.6, Grund.SCHLAMM],
+]
+const SCHLAMM := Color(0.10, 0.10, 0.08) ## So getoent wird Waldboden zu Schlamm.
+const SCHLAMM_DECKT := 0.75
 const STRAND := 6.0 ## Breite des Meeresstrands in Metern.
 const EINFLUSS := 100 ## So viele Punkte weit wirkt ein neues Ufer auf die Tiefe.
 const MAX_TIEFE: Array[float] = [5.0, 15.0, 30.0] ## Je Wasserart, siehe TerrainDaten.Wasserart.
@@ -97,6 +106,10 @@ var tiefe_bis := 5.0
 var schwankung := 0.25 ## Fuer NATUERLICH: Anteil von "tiefe" nach oben und unten.
 var stroemung := 1.0 ## So schnell fliesst ein neuer Fluss in der Mitte, in Metern je Sekunde.
 var ufer_begehbar := true ## Sonst wird das Ufer so steil, wie es die Tiefe verlangt.
+var teich := false ## Der See wird ein Teich: steile Waende, kein Sand, dunkler Grund.
+var teich_klar := true
+var teich_rand := 0.6 ## So hoch steht seine Wand ueber dem Wasser, in Metern. Wer im Teich ansetzt, uebernimmt dessen Rand.
+var teich_grund := Grund.SCHLAMM
 var foliage_typen: Array[TerrainFoliageTyp] = []
 var toenfarbe := Color(0.5, 0.42, 0.2)
 var form_bild: Image ## Eigene Pinselform fuer die Toenung: hell und deckend faerbt, dunkel oder durchsichtig nicht.
@@ -164,6 +177,7 @@ var _hang_rauschen := FastNoiseLite.new()
 var _maske_foliage: PackedFloat32Array
 var _belegt := {} ## Streupinsel: Meterzelle -> Liste aus [Ort, Typ].
 var _ziel_hoehe := 0.0
+var _uferhoch := UFER ## So hoch steht das Ufer dieses Strichs ueber dem Spiegel.
 var _form_werte: PackedFloat32Array
 var _form_kante := 0
 var _zufall := RandomNumberGenerator.new()
@@ -242,7 +256,13 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 		var spiegel := daten.wasser_bei(ort)
 		if spiegel == Daten.KEIN_WASSER and werkzeug == Werkzeug.MEER:
 			spiegel = daten.meeresspiegel()
-		_ziel_hoehe = spiegel if spiegel > Daten.KEIN_WASSER else _ziel_hoehe - UFER
+		_uferhoch = UFER
+		if _malt_teich():
+			var art := daten.wasserart_bei(ort)
+			_uferhoch = Daten.teich_rand(art if Daten.ist_teich(art) else Daten.teichart(teich_klar, teich_rand))
+			if teich_grund == Grund.SCHLAMM and not umkehren:
+				daten.stelle_toenung_bereit()
+		_ziel_hoehe = spiegel if spiegel > Daten.KEIN_WASSER else _ziel_hoehe - _uferhoch
 	elif werkzeug == Werkzeug.UFER:
 		if daten.wasser:
 			daten.stelle_wasser_bereit()
@@ -281,6 +301,7 @@ func beginne(daten: TerrainDaten, ort: Vector2) -> void:
 ## Fuer einen Strich ueber mehrere Karten: Es gilt die Hoehe, an der "erster" angesetzt hat. Danach kommt tupfe() oder linie().
 func folge(erster: RefCounted, hoeher := 0.0) -> void:
 	_ziel_hoehe = erster._ziel_hoehe + hoeher
+	_uferhoch = erster._uferhoch
 
 
 ## Hoehe und Wasserspiegel an einem Ort, so wie sie vor dem Strich waren.
@@ -1352,7 +1373,13 @@ func _randversatz(p: Vector2, pfad: PackedVector2Array, s: int) -> float:
 
 #region Wasser
 
-func _art() -> Daten.Wasserart:
+func _malt_teich() -> bool:
+	return teich and werkzeug == Werkzeug.SEE
+
+
+func _art() -> int:
+	if _malt_teich():
+		return Daten.teichart(teich_klar, _uferhoch)
 	match werkzeug:
 		Werkzeug.FLUSS: return Daten.Wasserart.FLUSS
 		Werkzeug.MEER: return Daten.Wasserart.MEER
@@ -1376,7 +1403,7 @@ func zieltiefe(ort: Vector2) -> float:
 			# Kleinere Unebenheiten, etwa alle 8 m.
 			_tiefen_rauschen.frequency = 0.07
 			t = tiefe * (1.0 + schwankung * clampf(_tiefen_rauschen.get_noise_2dv(ort) * 1.8, -1.0, 1.0))
-	return clampf(t, MIN_TIEFE, MAX_TIEFE[_art()])
+	return clampf(t, MIN_TIEFE, MAX_TIEFE[Daten.Wasserart.SEE if _malt_teich() else _art()])
 
 
 ## Wie tief es "weg" Meter vom Ufer entfernt hoechstens sein kann, gemessen ab Uferhoehe.
@@ -1390,8 +1417,8 @@ static func ufertiefe(weg: float, art: int, begehbar: bool) -> float:
 
 
 ## So breit muss ein Gewaesser sein, damit die Mitte diese Tiefe erreicht.
-static func noetige_breite(tief: float, art: int, begehbar: bool) -> float:
-	var ab := tief + UFER
+static func noetige_breite(tief: float, art: int, begehbar: bool, uferhoch := UFER) -> float:
+	var ab := tief + uferhoch
 	var steil := UFER_STEIGUNG if begehbar else STEILUFER
 	if art == Daten.Wasserart.MEER:
 		return 2.0 * (STRAND + maxf(ab - STRAND * 0.3, 0.0) / steil) + 1.5
@@ -1473,7 +1500,8 @@ func _verschiebe_ufer(i: int, vorher: float, weg: float, spiegel: float, quelle:
 		neu += rest * smoothstep(0.0, 1.0, absf(vorher)) * smoothstep(0.0, 1.0, absf(weg))
 	_d.hoehen[i] = lerpf(_alt_h[i], neu, smoothstep(0.05, 0.2, absf(weg - vorher)))
 	# Das Wasser reicht unter die Boeschung, bis der Boden so hoch ist wie das Ufer.
-	if weg > -UFER / UFER_STEIGUNG:
+	var bank := Daten.teich_rand(art) / STEILUFER if Daten.ist_teich(art) else UFER / UFER_STEIGUNG
+	if weg > -bank:
 		if not war_nass:
 			_d.wasser[i] = spiegel
 			_d.wasser_soll[i] = soll
@@ -1489,11 +1517,13 @@ func _verschiebe_ufer(i: int, vorher: float, weg: float, spiegel: float, quelle:
 		var n := _d.punkte()
 		var grund := _d.boden_bei(Vector2(quelle % n, quelle / n) * Daten.ZELLE - Vector2.ONE * _d.groesse * 0.5)
 		if grund != Daten.Boden.WIESE:
-			_setze_boden(i, grund, clampf(weg + UFER / UFER_STEIGUNG + 0.9, 0.0, 1.0), _maske_ufer)
+			_setze_boden(i, grund, clampf(weg + bank + 0.9, 0.0, 1.0), _maske_ufer)
 
 
 ## Hoehe ueber dem Spiegel, "weg" Meter vom Ufer entfernt im Wasser oder negativ an Land.
 static func _uferprofil(weg: float, art: int, soll: float) -> float:
+	if Daten.ist_teich(art):
+		return minf(-weg * STEILUFER, Daten.teich_rand(art)) if weg <= 0.0 else -minf(weg * STEILUFER, soll)
 	if weg <= 0.0:
 		return minf(-weg * UFER_STEIGUNG, UFER)
 	return -minf(weg * (0.3 if art == Daten.Wasserart.MEER else UFER_STEIGUNG), soll)
@@ -1511,8 +1541,11 @@ func _schuette_zu(i: int) -> void:
 		return
 	_d.wasser[i] = Daten.KEIN_WASSER
 	_beruhige(i)
-	_d.hoehen[i] = maxf(_alt_h[i], spiegel + UFER)
+	var war_teich := Daten.ist_teich(_alt_art[i])
+	_d.hoehen[i] = maxf(_alt_h[i], spiegel + (Daten.teich_rand(_alt_art[i]) if war_teich else UFER))
 	_setze_boden(i, Daten.Boden.WIESE, 1.0, _maske_ufer)
+	if war_teich:
+		_toene_grund(i, 0.0)
 
 
 ## Formt Becken, Ufer und Boeschung an einem Punkt mit Abstand "e" zur Mitte des Gewaessers.
@@ -1524,7 +1557,7 @@ func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe :=
 	var rand := _boeschung()
 	if e < radius:
 		var ab: float
-		var grund := _d.wasser_soll[i] + UFER
+		var grund := _d.wasser_soll[i] + _uferhoch
 		if art == Daten.Wasserart.FLUSS:
 			# Reicht die Breite nicht, wird das Ufer steiler, ausser es soll begehbar bleiben.
 			var steil := UFER_STEIGUNG
@@ -1533,8 +1566,8 @@ func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe :=
 			grund = minf(grund, radius * 0.9 * steil) + extra_tiefe
 			ab = minf((radius - e) * steil, grund)
 		else:
-			ab = minf(ufertiefe(radius - e, art, ufer_begehbar), grund)
-		var soll := spiegel + UFER - ab
+			ab = minf(ufertiefe(radius - e, art, ufer_begehbar and not _malt_teich()), grund)
+		var soll := spiegel + _uferhoch - ab
 		_d.hoehen[i] = minf(soll, alt) if war_wasser else soll
 		# Ein Fluss, der in einen See muendet, uebernimmt dessen hoeheren Spiegel.
 		_d.wasser[i] = maxf(spiegel, _alt_w[i]) if muendet and war_wasser else spiegel
@@ -1546,8 +1579,8 @@ func _forme_ufer(i: int, e: float, spiegel: float, muendet: bool, extra_tiefe :=
 	elif war_wasser:
 		return
 	else:
-		_d.hoehen[i] = lerpf(alt, spiegel + UFER, 1.0 - smoothstep(radius, radius + rand, e))
-	if sandufer:
+		_d.hoehen[i] = lerpf(alt, spiegel + _uferhoch, 1.0 - smoothstep(radius, radius + rand, e))
+	if sandufer and not _malt_teich():
 		var strand := rand * 0.75 if art == Daten.Wasserart.MEER else 0.4
 		_setze_boden(i, _uferboden(i) if art == Daten.Wasserart.FLUSS else Daten.Boden.SAND, clampf(radius - e + strand + 0.5, 0.0, 1.0), _maske_ufer)
 
@@ -1563,6 +1596,7 @@ func _forme_grund() -> void:
 	var rand := _boeschung()
 	const VERSATZ := 0.75 # Vom letzten trockenen Punkt bis zur Uferlinie.
 	var geaendert := bereich
+	var begehbar := ufer_begehbar and not _malt_teich()
 	var wasser := _d.wasser
 	var arten := _d.wasser_art
 	var hoehen := _d.hoehen
@@ -1586,15 +1620,18 @@ func _forme_grund() -> void:
 				darf[k] = 1
 			if naehe > 0.0 and not umkehren:
 				_d.wasser_soll[i] = zieltiefe(Vector2(x, z) * Daten.ZELLE - halb)
-			var grund := _d.wasser_soll[i] + UFER
 			if naehe > 0.0 and not umkehren:
 				# Nahe am Ufer zaehlt der glatte Pinselrand, weiter draussen der Abstand zum naechsten Land.
-				hoehen[i] = spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, naehe), art, ufer_begehbar), grund)
+				hoehen[i] = spiegel + _uferhoch - minf(ufertiefe(maxf(neu[k] - VERSATZ, naehe), art, begehbar), _d.wasser_soll[i] + _uferhoch)
+				_lege_teichgrund(i)
 				continue
 			if _alt_w[i] == Daten.KEIN_WASSER or absf(neu[k] - alt[k]) < 0.01:
 				continue
-			var form_neu := spiegel + UFER - minf(ufertiefe(maxf(neu[k] - VERSATZ, 0.0), art, ufer_begehbar), grund)
-			var form_alt := spiegel + UFER - minf(ufertiefe(maxf(alt[k] - VERSATZ, 0.0), art, ufer_begehbar), grund)
+			var fremder_teich := Daten.ist_teich(art)
+			var hoch := Daten.teich_rand(art) if fremder_teich else UFER
+			var grund := _d.wasser_soll[i] + hoch
+			var form_neu := spiegel + hoch - minf(ufertiefe(maxf(neu[k] - VERSATZ, 0.0), art, ufer_begehbar and not fremder_teich), grund)
+			var form_alt := spiegel + hoch - minf(ufertiefe(maxf(alt[k] - VERSATZ, 0.0), art, ufer_begehbar and not fremder_teich), grund)
 			if absf(form_neu - form_alt) > 0.001:
 				# Kleine Abweichungen stammen vom Raster und verschwinden, grosse hat jemand geformt.
 				var rest := _alt_h[i] - form_alt
@@ -1603,8 +1640,28 @@ func _forme_grund() -> void:
 				hoehen[i] = form_neu + rest
 				geaendert = geaendert.expand(Vector2i(x, z)).expand(Vector2i(x + 1, z + 1))
 	bereich = geaendert
-	if ufer_begehbar:
+	if begehbar:
 		_begrenze_neigung(zone_, darf)
+
+
+## Legt einen Teich unter Wasser mit Waldboden aus und toent ihn fuer Schlamm fast schwarz. Die Waende zeigen von selbst den
+## Fels des Abhangs. Wird aus einem Teich ein See, verschwindet die Toenung.
+func _lege_teichgrund(i: int) -> void:
+	if not _malt_teich():
+		if _alt_w[i] > Daten.KEIN_WASSER and Daten.ist_teich(_alt_art[i]):
+			_toene_grund(i, 0.0)
+		return
+	var tief := (_d.wasser[i] - _d.hoehen[i]) / _d.wasser_soll[i]
+	_setze_boden(i, Daten.Boden.WALDBODEN, smoothstep(0.0, 0.5, tief), _maske_ufer)
+	_toene_grund(i, smoothstep(0.6, 0.95, tief) * SCHLAMM_DECKT if teich_grund == Grund.SCHLAMM else 0.0)
+
+
+func _toene_grund(i: int, deckt: float) -> void:
+	if _d.toenung.is_empty():
+		return
+	ebenen |= Daten.Ebene.FARBE
+	for c in 4:
+		_d.toenung[i * 4 + c] = roundi((SCHLAMM[c] if c < 3 else 1.0) * deckt * 255.0)
 
 
 ## Der Bereich, in dem ein neues Ufer etwas aendern kann: So weit, bis ringsum alles trocken ist, hoechstens EINFLUSS.

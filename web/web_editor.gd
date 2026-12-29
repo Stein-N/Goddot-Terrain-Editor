@@ -71,6 +71,7 @@ var _e := {
 	neigung = false, neigung_von = 0.0, neigung_bis = 30.0, hoehe_fest = false, feste_hoehe = 0.0, nimmt_hoehe = false,
 	hang = 0, unruhe = 40.0, hang_uebergang = 2.0, strasse_ebnen = true, strasse_ungenau = 0.0, auch_boden = false,
 	tiefe_modus = 0, tiefe = 1.5, tiefe_von = 1.0, tiefe_bis = 3.0, schwankung = 25.0, begehbar = true, stroemung = 1.0, sandufer = true,
+	teich = false, teich_klar = true, teich_rand = 0.6, teich_grund = 1,
 	foliage = "0", streuen = "", nur_passend = true, typ = 0, abstand = 3.0, reihen = 1, aufkleber = 0, streuung = 0.0,
 	farbe = "#b89e4d", seite = 0, uebergang = 10.0, grenzen = false,
 	finger = false, druck = true, objekte = true, namen = true, objekt_dreht = false, linien = 0.0, rasten = false,
@@ -878,6 +879,10 @@ func _stelle_pinsel_ein(glaetten: bool, p := _pinsel) -> void:
 	p.ufer_begehbar = _e.begehbar
 	p.stroemung = _e.stroemung
 	p.sandufer = _e.sandufer
+	p.teich = _e.teich and _werkzeug == W.SEE
+	p.teich_klar = _e.teich_klar
+	p.teich_rand = _e.teich_rand
+	p.teich_grund = _e.teich_grund
 	p.foliage_typen.assign(_gewaehlte(_katalog.foliage, _e.foliage))
 	p.streu_typen.assign(_gewaehlte(_katalog.objekte, _e.streuen))
 	p.nur_passend = _e.nur_passend
@@ -908,7 +913,8 @@ func _melde_tiefe() -> void:
 	if _e.tiefe_modus == Pinsel.Tiefe.NATUERLICH:
 		tief *= 1.0 + _e.schwankung / 100.0
 	tief = minf(tief, Pinsel.MAX_TIEFE[art])
-	var breite := Pinsel.noetige_breite(tief, art, _e.begehbar)
+	var ist_teich: bool = _e.teich and _werkzeug == W.SEE
+	var breite := Pinsel.noetige_breite(tief, art, _e.begehbar and not ist_teich, _e.teich_rand if ist_teich else Pinsel.UFER)
 	var schmal: bool = _werkzeug == W.FLUSS and _e.groesse < breite
 	_web.tiefe("Für %s m Tiefe mindestens %d m breit malen.%s" % [String.num(tief, 1).trim_suffix(".0").replace(".", ","), ceili(breite), " Der Fluss ist gerade schmaler und wird flacher." if schmal else ""], schmal)
 
