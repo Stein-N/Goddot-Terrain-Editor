@@ -43,10 +43,10 @@ You can also do it by hand: create a new **TerrainObjectType** resource in `res:
 The add-on turns files in `res://assets/terrain_editor` into types by itself. Which file becomes what is defined there in `terrain_assets.cfg`:
 
 1. Put models and images into the folder, in subfolders such as `castle/` or `trees/` if you like.
-2. **Add 3 new files** appears at the top of the toolbar. One click writes matching entries into the cfg, and the types are available right away.
+2. **Add 3 new files** appears under **⋮** in the toolbar. One click writes matching entries into the cfg, and the types are available right away.
 3. The add-on guesses the kind from folder and file name. If it is wrong, change it in the cfg. This takes effect by itself after saving.
 
-**Custom assets …** at the very bottom of the toolbar opens the cfg and creates it the first time with short instructions.
+**Custom assets …** under **⋮** in the toolbar opens the cfg and creates it the first time with short instructions.
 
 ```ini
 [wall/castle_wall]
@@ -71,14 +71,13 @@ files = ["sources/*"]
 - **The cfg takes precedence.** What is defined there cannot be changed permanently in the toolbar. Everything else gets a default and stays the way you set it in the toolbar.
 - **If there is an error**, the toolbar names the entry and line. The previous type stays, and the other entries still apply.
 - **Deleted entry:** The type disappears from the selection, maps keep it. You can delete its file `res://terrain_objects/asset_<id>.tres` once no map needs it anymore. Grounds and slope textures stay until you remove them in the toolbar.
-- **Older files:** The German words from earlier versions, such as `[mauer/…]` or `modelle`, are still understood.
 
 | Kind | Files | Further values |
 | --- | --- | --- |
 | `jetty`, `bridge`, `wall`, `tree`, `bush`, `plant`, `object` | `models`, `preview` | `name`, `size` [from, to], `spacing`, `rotate`, `offset`, `row`, `long_axis` (automatic, x, z), `ends` (automatic, straight, round), `vertical`, `location` (ground, slope_upright, slope_clinging), `floats`, `spans`, `arch`, `view_distance`, `collision` |
 | `grass` | `models`, `images`, `preview` | `name`, `density`, `height` (images only), `color`, `color_variation`, `wind`, `bends` |
 | `foliage` | `models`, `images` | `name`, `density`, `height`, `size` [from, to], `color`, `color_variation`, `wind`, `bends`, `view_distance`, `shadow`, `grows` (land, under_water), `on_paths`, `on_sand` |
-| `ground`, `slope` | `texture`, `normal_map`, `height_map` | `name`, `tile`, `relief`, `color`, `frayed`, `curb` |
+| `ground`, `slope` | `texture`, `normal_map`, `height_map` | `name`, `set`, `tile`, `relief`, `color`, `frayed` |
 | `decal` | `images`, `normal_maps` | `name`, `size`, `varies`, `opacity`, `color`, `rotate`, `follows_stroke`, `spacing`, `wet`, `view_distance` |
 
 Texts and colors (`"#8fae5a"`) go in quotation marks, switches are `true` or `false`. Grounds and slope textures go into the shared look `res://terrain_objects/appearance.tres`. Maps with a different look do not see them. The add-on also finds preview images next to the model, and normal and height maps next to the texture, without an entry.
@@ -193,7 +192,7 @@ Trees are placed one by one, at 20 to 300% of their size. So build models at nor
 
 ## Trees and plants for slopes
 
-They grow out of a wall or cling to it. *Location* in the type determines which of the two applies; you find it in **Trees**, **Bushes** and **Flowers** under *More settings …*:
+They grow out of a wall or cling to it. *Location* in the type determines which of the two applies; you find it in **Place** under *More settings …*:
 
 | | *Slope Upright* | *Slope Clinging* |
 | --- | --- | --- |
@@ -256,25 +255,11 @@ For the **Grass** brush, created with **+ Custom grass model …** or via the cf
 
 **Decals on your own models:** Houses and other scenes need a `StaticBody3D` with a `CollisionShape3D`.
 
-**Brush shape for Tint**
-- Square, black and white is enough. Bright adds full color, black or transparent none.
-- Only coarse shapes have an effect: a brush 10 m wide leaves about 20 × 20 color points.
-
 ## Small things for scattering: mushrooms, shells, stones
 
 - **Economical:** up to 300 triangles, one material. The map quickly holds hundreds of them.
 - **Small groups** (3 to 5 mushrooms) in one model look fuller than single ones.
-- Set the **view distance** (*Sichtweite*) in the type; 60 m are enough for flowers. Switch off *Auto Kollision* for flowers.
-
-## Monsters for spawn zones
-
-- **Required:** The scene has a 3D node as its root, ideally `CharacterBody3D`. Scripts and animations are kept here.
-- **Required:** Origin between the feet. For swimmers, at the height of the waterline.
-- **Required:** It moves by itself. The zone only takes care of appearing and disappearing.
-- **Territory:** `global_position` in `_ready()` is the place where it appeared. Let it wander around that, otherwise it leaves the zone.
-- **Facing direction** is set randomly by the zone.
-- **Swimmers:** mark them as *water* and set *Space Needed* to the swimming radius so that they do not bump into the shore.
-- **Triangles:** up to 10,000, because 10 to 20 are often visible at the same time.
+- Set the **view distance** in the type; 60 m are enough for flowers. Switch off *Auto Collision* for flowers.
 
 ## Jetties and bridges
 
@@ -290,8 +275,8 @@ For the **Grass** brush, created with **+ Custom grass model …** or via the cf
 - Extend **posts** 1 to 1.5 m downward; they disappear in the water.
 
 **Bridges**
-- *Schwimmt* and *Spans* are on: the bridge runs straight from one end to the other, no matter how deep it is below. If the ground in between is higher, it lies on top of it.
-- **Arch** (*Woelbung* in the inspector) raises the middle, as a fraction of the length. 4 to 8% look natural; from about 15% the start becomes too steep for many characters.
+- *Floats* and *Spans* are on: the bridge runs straight from one end to the other, no matter how deep it is below. If the ground in between is higher, it lies on top of it.
+- **Arch** raises the middle, as a fraction of the length. 4 to 8% look natural; from about 15% the start becomes too steep for many characters.
 - Build the **underside** too: beams or masonry 0.3 to 0.8 m deep, as it is visible from the bank.
 - **No pillars in the piece.** They would repeat every meter. Place them below as a separate scene.
 - **Along the arch** the pieces are joined at a slight angle. Sides that reach far down gape a little there.
@@ -336,14 +321,7 @@ It is best to make hedges and fences higher than your character can jump.
 - **No joints** all around each surface, otherwise the rock looks like masonry.
 - **1024 × 1024 pixels.** The add-on converts other sizes to this.
 
-The add-on switches on mipmaps by itself when you choose a texture. You set tile size (0.5 to 16 m), edge and curb in the toolbar. For each look, 16 custom roads and grounds are possible, plus 24 custom textures for slopes. The first eight roads and grounds keep their full resolution; from the ninth on, the add-on converts them to 1024 × 1024 pixels.
-
-## Music for areas
-
-- **Required:** `.ogg`, `.mp3` or `.wav`, imported by Godot.
-- **Recommended:** Ogg Vorbis, much smaller than WAV for long pieces.
-- **Loop:** Switch on *Loop* in the import settings, then the end runs seamlessly into the beginning. Without *Loop*, the piece starts again by itself after it ends, and you may hear a short gap.
-- **Mix at a similar loudness.** The *Volume* slider evens out small differences for each area.
+The add-on switches on mipmaps by itself when you choose a texture. You set tile size (0.5 to 16 m) and edge in the toolbar. For each look, 256 custom roads and grounds are possible, up to 16 of them on the same map, plus 24 custom textures for slopes. The first eight roads and grounds keep their full resolution; from the ninth on, the add-on converts them to 512 × 512 pixels, or to 1024 × 1024 if one of them is larger than that. On phones, on the tablet and in the browser this applies to all of them.
 
 ## For comparison
 

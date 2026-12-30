@@ -15,6 +15,15 @@ static func collect(t: TerrainWorld, maps: Array) -> Array:
 	return out
 
 
+## The connectors of the scene, each { path, pose, connects, reach }, see terrain_connector.gd.
+static func connectors(t: TerrainWorld) -> Array:
+	var out := []
+	for v in _root_node(t).find_children("*", "TerrainConnector", true, false) if t.is_inside_tree() else []:
+		if v.is_visible_in_tree() and out.size() < MAX_COUNT:
+			out.append({ path = String(_root_node(t).get_path_to(v)), pose = pose_of(t, v), connects = v.connects, reach = v.reach })
+	return out
+
+
 ## The node for a key. null if it no longer exists or must not be moved.
 static func find(t: TerrainWorld, id: String) -> Node3D:
 	var root_node := _root_node(t)
@@ -81,7 +90,7 @@ static func _box(n: Node3D) -> AABB:
 	all.append_array(n.find_children("*", "GeometryInstance3D", true, false))
 	for k in all:
 		var g := k as GeometryInstance3D
-		if g == null or g is GPUParticles3D or g is CPUParticles3D or not g.is_visible_in_tree():
+		if g == null or g is GPUParticles3D or g is CPUParticles3D or g.get_parent() is TerrainConnector or not g.is_visible_in_tree():
 			continue
 		var here := g.get_aabb()
 		if here.size.length() > 0.001:

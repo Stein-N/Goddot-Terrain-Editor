@@ -2,7 +2,7 @@ extends Node
 ## The terrain editor as an app for iPad and iPhone.
 ##
 ## Painting is done with web/web_editor.gd, but here natively and with Metal instead of in the browser. The interface is the same page as on
-## the web, web/huelle.html, transparent on top of the picture. It also knows whether a pen or a finger touches the glass, which
+## the web, web/shell.html, transparent on top of the picture. It also knows whether a pen or a finger touches the glass, which
 ## Godot does not tell on iOS. The native module in app/ios displays it and passes messages back and forth:
 ##   start_up(html), execute(js), take() -> lines, scan(), share(path)
 ## On a PC, tools/app_bridge_pc.gd takes its place; there the interface runs in a browser.
@@ -92,7 +92,7 @@ func _command(what: String, value: String) -> void:
 		"without": _start_up(PackedByteArray())
 		"new_loaded": # iOS restarted the interface while the editor kept running.
 			if editor:
-				web.ready(editor._catalog.as_json(), editor._w.name)
+				editor.start_page()
 				web.unsent(editor._unsent)
 				editor._report_status()
 				editor._report_maps()
@@ -164,7 +164,7 @@ func _send(content: PackedByteArray) -> void:
 		web._invoke("is_sending", [false])
 		web.hint(a.error)
 		return
-	web.post.append("b|sent|" + JSON.stringify(a.states))
+	web.post.append("b|sent|" + JSON.stringify({ states = a.states, renamed = a.renamed }))
 	web._invoke("sent", [a.text])
 
 

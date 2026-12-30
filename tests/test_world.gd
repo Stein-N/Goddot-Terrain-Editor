@@ -1,5 +1,5 @@
 extends "res://tests/test_terrain.gd"
-## Checks the scatter brush, spawn zones, connecting maps, and the pool, mist and sound at the waterfall.
+## Checks the scatter brush, connecting maps, the pool and mist at the waterfall, and the signals near water.
 ## Usage: godot --headless --fixed-fps 60 --path . --script res://tests/test_world.gd
 
 const S := TerrainData.MapSide
@@ -7,11 +7,9 @@ const S := TerrainData.MapSide
 
 func _run() -> void:
 	_check_scattering()
-	_check_zones()
 	_check_connection()
 	_check_waterfall()
-	await _check_spawner()
-	await _check_filled_zone()
+	await _check_nearby()
 	print("%d of %d checks passed" % [_count - _error, _count])
 	quit(1 if _error else 0)
 
@@ -62,209 +60,6 @@ func _check_scattering() -> void:
 	_check(_positions(d, flowers).size() < count / 4 and _positions(d, stones).size() == stones_before, "Shift removes only the chosen type")
 	d.write(stroke.previous)
 	_check(_positions(d, flowers).is_empty(), "Undo cleans up")
-
-
-func _simple_scene() -> PackedScene:
-	var n := CharacterBody3D.new()
-	var f := CollisionShape3D.new()
-	f.shape = SphereShape3D.new()
-	f.position.y = 0.5
-	n.add_child(f)
-	f.owner = n
-	var s := PackedScene.new()
-	s.pack(n)
-	n.free()
-	return s
-
-
-func _new_zone(max_count: int, water := false) -> TerrainSpawnZone:
-	var z := TerrainSpawnZone.new()
-	z.max_count = max_count
-	z.respawn_time = 3.0
-	z.min_distance = 5.0
-	z.max_distance = 25.0
-	z.despawn_distance = 40.0
-	var e := TerrainSpawnEntry.new()
-	e.scene = _simple_scene()
-	e.in_water = water
-	e.space_needed = 1.5 if water else 0.7
-	z.monster = [e] as Array[TerrainSpawnEntry]
-	return z
-
-
-func _check_zones() -> void:
-	print("Painting spawn zones")
-	var d := TerrainData.create_new(64)
-	var p := _brush(W.ZONE, 8.0)
-	p.zone = _new_zone(3)
-	var stroke := _paint(p, d, [Vector2(-10, 0)])
-	p.zone = _new_zone(4)
-	_paint(p, d, [Vector2(10, 0)])
-	_check(d.zone_at(Vector2(-10, 0)) == 1 and d.zone_at(Vector2(10, 0)) == 2 and d.zone_at(Vector2(0, 20)) == 0, "Two zones side by side")
-	d.write(d.in_size(128))
-	_check(d.is_valid() and d.zone_at(Vector2(10, 0)) == 2, "Changing the map size keeps them")
-	d = TerrainData.create_new(64)
-	p.zone = _new_zone(3)
-	stroke = _paint(p, d, [Vector2(-10, 0)])
-	d.write(stroke.previous)
-	_check(d.zone_at(Vector2(-10, 0)) == 0 and d.zone_types.is_empty(), "Undo")
-	d.write(stroke.following)
-	_check(d.zone_at(Vector2(-10, 0)) == 1, "Redo")
-	var first_item := p.zone
-	for i in 2:
-		p.zone = _new_zone(4 + i)
-		_paint(p, d, [Vector2(-10 + 20 * (i + 1), 0)])
-	var previous := d.read(d.everything(), TerrainData.Layer.ZONES)
-	var center := d.zone_types[1]
-	var latest := d.zone_types[2]
-	d.write(d.without_zone(center))
-	_check(d.is_valid() and not d.zone_types.has(center) and d.zone_at(Vector2(10, 0)) == 0, "Deleted zone is gone from the map")
-	_check(d.zone_types[d.zone_at(Vector2(-10, 0)) - 1] == first_item and d.zone_types[d.zone_at(Vector2(30, 0)) - 1] == latest, "The other zones stay where they are")
-	d.write(previous)
-	_check(d.zone_types[d.zone_at(Vector2(10, 0)) - 1] == center and d.zone_types[d.zone_at(Vector2(30, 0)) - 1] == latest, "Undo deleting")
-	for z in d.zone_types.duplicate():
-		d.write(d.without_zone(z))
-	_check(d.is_valid() and d.zones.is_empty() and d.zone_types.is_empty(), "After the last zone nothing is left")
-
-
-func _check_spawner() -> void:
-	print("Monsters appear")
-	seed(9)
-	var d := TerrainData.create_new(128)
-	_paint(_brush(W.LAKE, 10.0), d, [Vector2(30, 0)])
-	var zone := _new_zone(6)
-	zone.monster.append(_new_zone(1, true).monster[0])
-	var p := _brush(W.ZONE, 22.0)
-	p.zone = zone
-	_paint(p, d, [Vector2(0, 0), Vector2(24, 0)])
-	var t := TerrainWorld.new()
-	t.data = d
-	t.position = Vector3(200, 3, 50)
-	root.add_child(t)
-	var s := Node3D.new()
-	s.add_to_group(&"player")
-	root.add_child(s)
-	s.global_position = t.position + Vector3(15, 0, 0)
-	t.player = s
-	var positions: Array[Vector3] = []
-	var way := [0]
-	t.monster_appeared.connect(func(m: Node3D, z: TerrainSpawnZone) -> void:
-		positions.append(m.global_position)
-		if z != zone:
-			_error += 1)
-	t.monster_vanished.connect(func(_m: Node3D, _z: TerrainSpawnZone) -> void: way[0] += 1)
-	for i in 360:
-		await physics_frame
-	_check(t.monster().size() == 6, "There are exactly as many as set (%d)" % t.monster().size())
-	var wrong := 0
-	var wet := 0
-	for o in positions:
-		if t.spawn_zone_at(o) != zone or o.distance_to(s.global_position) < 4.9:
-			wrong += 1
-		if t.is_water(o):
-			wet += 1
-			if absf(o.y - t.water_height_at(o)) > 0.01:
-				wrong += 1
-		elif absf(o.y - t.height_at(o)) > 0.1:
-			wrong += 1
-	_check(wrong == 0, "All in the zone, at a distance from the player and on the ground or water")
-	_check(wet > 0 and wet < positions.size(), "Swimmers in the lake (%d), the others on land (%d)" % [wet, positions.size() - wet])
-	t.monster()[0].queue_free()
-	for i in 90:
-		await physics_frame
-	_check(t.monster().size() == 5, "After removal there is no immediate replacement")
-	for i in 180:
-		await physics_frame
-	_check(t.monster().size() == 6, "but there is after the time that was set")
-	s.global_position = t.position + Vector3(-60, 0, -60)
-	for i in 60:
-		await physics_frame
-	_check(t.monster().is_empty() and way[0] == 6, "Far away from the player they disappear")
-	s.global_position = t.position + Vector3(10, 0, 0)
-	t.spawn_monsters = false
-	for i in 60:
-		await physics_frame
-	_check(t.monster().is_empty(), "spawn_monsters turns everything off")
-	t.queue_free()
-	s.queue_free()
-	await process_frame
-
-
-func _check_filled_zone() -> void:
-	print("Zone filled from the start")
-	seed(4)
-	var d := TerrainData.create_new(128)
-	# One large zone around the player and a small one far away.
-	var near := _new_zone(20)
-	var remote := _new_zone(5)
-	for z: TerrainSpawnZone in [near, remote]:
-		z.from_the_start = true
-		var p := _brush(W.ZONE, 18.0 if z == near else 5.0)
-		p.zone = z
-		_paint(p, d, [Vector2.ZERO if z == near else Vector2(52, 52)])
-	var t := TerrainWorld.new()
-	t.data = d
-	t.position = Vector3(30, 2, -20)
-	root.add_child(t)
-	var s := Node3D.new()
-	root.add_child(s)
-	s.global_position = t.position
-	t.player = s
-	for i in 6:
-		await physics_frame
-	var in_zone := func(z: TerrainSpawnZone) -> Array: return t.monster().filter(func(m: Node3D) -> bool: return m.get_meta(&"spawn_zone") == z)
-	_check(in_zone.call(near).size() == 20 and in_zone.call(remote).size() == 5, "After a tenth of a second both are full (%d and %d)" % [in_zone.call(near).size(), in_zone.call(remote).size()])
-	var wrong := 0
-	var quarter := {}
-	for m: Node3D in t.monster():
-		if t.spawn_zone_at(m.global_position) != m.get_meta(&"spawn_zone") or m.global_position.distance_to(s.global_position) < 2.9:
-			wrong += 1
-		if m.get_meta(&"spawn_zone") == near:
-			quarter[Vector2i(int(m.global_position.x > t.position.x), int(m.global_position.z > t.position.z))] = true
-	_check(wrong == 0 and quarter.size() == 4, "All in their zone, spread over the whole area and none on top of the player")
-	s.global_position = t.position + Vector3(-500, 0, 0)
-	for i in 60:
-		await physics_frame
-	_check(t.monster().size() == 25, "They stay even when the player is far away")
-	s.global_position = t.position
-	for m: Node3D in in_zone.call(near).slice(0, 2):
-		m.queue_free()
-	for i in 60:
-		await physics_frame
-	_check(in_zone.call(near).size() == 18, "Defeated ones are not replaced immediately")
-	var newly_found: Array[Node3D] = []
-	t.monster_appeared.connect(func(m: Node3D, _z: TerrainSpawnZone) -> void: newly_found.append(m))
-	for i in 240:
-		await physics_frame
-	_check(in_zone.call(near).size() == 20 and newly_found.size() == 2 and newly_found.all(func(m: Node3D) -> bool: return m.global_position.distance_to(s.global_position) >= near.min_distance - 0.1), "Then new ones come, at a distance from the player")
-	t.remove_monster()
-	t.spawn_monsters = false
-	for i in 40:
-		await physics_frame
-	var empty := t.monster().is_empty()
-	t.spawn_monsters = true
-	for i in 20:
-		await physics_frame
-	_check(empty and t.monster().size() == 25, "After remove_monster() the zone refills as soon as it is allowed again")
-	t.free()
-	s.free()
-
-	# Without a player, and with more monsters than fit in.
-	d = TerrainData.create_new(64)
-	var narrow := _new_zone(40)
-	narrow.from_the_start = true
-	var p := _brush(W.ZONE, 2.5)
-	p.zone = narrow
-	_paint(p, d, [Vector2.ZERO])
-	t = TerrainWorld.new()
-	t.data = d
-	root.add_child(t)
-	var clock_time := Time.get_ticks_msec()
-	for i in 6:
-		await physics_frame
-	_check(t.monster().size() > 4 and t.monster().size() < 40, "Filled without a player, and only as many as there is room for (%d, %d ms)" % [t.monster().size(), Time.get_ticks_msec() - clock_time])
-	t.free()
-	await process_frame
 
 
 func _hill(d: TerrainData, seed_value: int) -> void:
@@ -390,18 +185,50 @@ func _check_waterfall() -> void:
 	var t := TerrainWorld.new()
 	t.data = d
 	root.add_child(t)
-	var sound: AudioStreamPlayer3D
-	var mist: GPUParticles3D
-	for k in t._falls.get_children():
-		if k is AudioStreamPlayer3D: sound = k
-		if k is GPUParticles3D: mist = k
-	_check(sound != null and mist != null and sound.position.distance_to(mist.position) < 0.5, "Sound and mist sit at the foot")
-	var w := sound.stream as AudioStreamWAV
-	var jump := absi(w.data.decode_s16(0) - w.data.decode_s16(w.data.size() - 2))
-	var tip := 0
-	for i in range(0, w.data.size(), 2):
-		tip = maxi(tip, absi(w.data.decode_s16(i)))
-	_check(w.loop_mode == AudioStreamWAV.LOOP_FORWARD and tip > 4000 and tip < 32767 and jump < tip, "The noise is a loop without clipping (peak %d)" % tip)
+	_check(t._falls.get_children().any(func(k: Node) -> bool: return k is GPUParticles3D), "There is mist at the foot")
+	var foot := t.nearest_water(TerrainWorld.WaterSource.WATERFALL, t.to_global(Vector3(0, 0, 0)))
+	_check(t._falls.list.size() == 1 and foot.distance_to(Vector3(t._falls.list[0].center.x, t._falls.list[0].bottom, t._falls.list[0].center.y)) < 0.01, "The game finds the waterfall")
 	t.waterfall_mist = false
 	_check(t._falls.get_children().filter(func(k: Node) -> bool: return k is GPUParticles3D and not k.is_queued_for_deletion()).is_empty(), "Mist can be switched off")
+	t.free()
+
+
+func _check_nearby() -> void:
+	print("Signals near water")
+	var d := TerrainData.create_new(256)
+	_drag(_brush(W.RIVER, 3.0), d, Vector2(-100, -60), Vector2(100, -60))
+	_paint(_brush(W.LAKE, 6.0), d, [Vector2(-60, 0)])
+	_paint(_brush(W.SEA, 40.0), d, [Vector2(60, 90)])
+	var t := TerrainWorld.new()
+	t.data = d
+	root.add_child(t)
+	var who := Node3D.new()
+	root.add_child(who)
+	t.player = who
+	var reported := []
+	t.water_range_entered.connect(func(source: TerrainWorld.WaterSource, pos: Vector3) -> void: reported.append([source, pos]))
+	t.water_range_exited.connect(func(source: TerrainWorld.WaterSource) -> void: reported.append([source]))
+	var go := func(pos: Vector2) -> Array: # What is reported on the way there.
+		reported.clear()
+		who.position = Vector3(pos.x, 0, pos.y)
+		for i in 20:
+			await physics_frame
+		return reported.duplicate()
+	_check((await go.call(Vector2(-60, 8))).is_empty(), "Too far away nothing is reported, not even at a lake")
+	var here: Array = await go.call(Vector2(20, -40))
+	_check(here.size() == 1 and here[0][0] == TerrainWorld.WaterSource.RIVER and absf(here[0][1].x - 20.0) < 2.1 and here[0][1].z < -55.0, "Close to a river there is a signal with the nearest place")
+	_check((await go.call(Vector2(70, -45))).is_empty() and absf(t.nearest_water(TerrainWorld.WaterSource.RIVER, who.position).x - 70.0) < 2.1, "  once, and the place can be asked for on the way")
+	_check((await go.call(Vector2(70, -57.0 + t.river_distance + 1.0))).is_empty(), "At the border the signals do not alternate")
+	_check(await go.call(Vector2(70, -57.0 + t.river_distance + 4.0)) == [[TerrainWorld.WaterSource.RIVER]], "Farther away it is reported as left")
+	here = await go.call(Vector2(60, 10))
+	_check(here.size() == 1 and here[0][0] == TerrainWorld.WaterSource.SEA and absf(Vector2(here[0][1].x, here[0][1].z).distance_to(Vector2(60, 90)) - 40.0) < 4.0, "So is the shore of the sea")
+	t.sea_distance = 12.0
+	_check(await go.call(Vector2(60, 10)) == [[TerrainWorld.WaterSource.SEA]] and t.nearest_water(TerrainWorld.WaterSource.SEA, who.position) == Vector3.INF, "Another distance applies right away")
+	t.sea_distance = 0.0
+	_check((await go.call(Vector2(60, 50))).is_empty(), "  and 0 switches it off")
+	await go.call(Vector2(20, -57))
+	d.water.fill(TerrainData.NO_WATER)
+	t.refresh(d.everything(), TerrainData.Layer.WATER)
+	_check(await go.call(Vector2(20, -57)) == [[TerrainWorld.WaterSource.RIVER]], "Without water it is gone")
+	who.free()
 	t.free()

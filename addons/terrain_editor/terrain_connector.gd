@@ -19,13 +19,14 @@ const GROUP := &"_terrain_connector"
 
 ## Receives every connector that has moved, along with its previous transform. The plugin registers itself here.
 static var observer: Callable
+static var in_editor := Engine.is_editor_hint() ## Also on the tablet.
 
 var _arrow: MeshInstance3D
 var _most_recent: Transform3D
 
 
 func _enter_tree() -> void:
-	if not Engine.is_editor_hint():
+	if not in_editor:
 		return
 	add_to_group(GROUP)
 	_most_recent = global_transform

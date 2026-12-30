@@ -32,6 +32,7 @@ var grips := Grips.new()
 ## Per object { id, name, pose, box, previous, node_ref, sign_label }. "previous" is the transform that Godot knows.
 var list: Array[Dictionary] = []
 var index := -1 ## The selected one.
+var connectors := {} ## Path in the scene -> TerrainConnector.
 var on := false: set = _toggle ## Is the tool for this selected?
 var names := true: set = _set_names ## Should the names be shown above the objects?
 var rotates := false: set = _set_rotates
@@ -55,7 +56,9 @@ static func material() -> Material:
 	return _gray
 
 
-func assign(newly_found: Array) -> void:
+## "connectors" as in terrain_scene.gd. Those of an object move along with it.
+func assign(newly_found: Array, new_connectors := []) -> void:
+	connectors.clear()
 	for k in get_children():
 		k.queue_free()
 	list.clear()
@@ -65,6 +68,7 @@ func assign(newly_found: Array) -> void:
 		if not (o is Dictionary and o.get("id") is String and o.get("name") is String and o.get("pose") is Transform3D and o.get("box") is AABB):
 			continue
 		var node_ref := Node3D.new()
+		node_ref.name = String(o.name).validate_node_name()
 		add_child(node_ref)
 		if o.get("scene") is PackedScene:
 			node_ref.add_child(o.scene.instantiate())
@@ -87,6 +91,17 @@ func assign(newly_found: Array) -> void:
 		add_child(sign_label)
 		list.append({ id = o.id, name = o.name, pose = o.pose, box = o.box, previous = o.pose, node_ref = node_ref, sign_label = sign_label, model = o.get("scene") is PackedScene })
 		spot(list.size() - 1, o.pose)
+	for c: Variant in new_connectors:
+		if not (c is Dictionary and c.get("path") is String and c.get("pose") is Transform3D and c.get("connects") is int and c.get("reach") is float):
+			continue
+		var v := TerrainConnector.new()
+		v.connects = c.connects
+		v.reach = c.reach
+		var i := list.find_custom(func(o: Dictionary) -> bool: return c.path.begins_with(o.id + "/"))
+		(list[i].node_ref if i >= 0 else self).add_child(v)
+		v.transform = list[i].pose.affine_inverse() * c.pose if i >= 0 else c.pose
+		connectors[c.path] = v
+	_show_sign_labels()
 
 
 ## All meshes of real models, so that their shaders are already created while loading.
@@ -225,7 +240,7 @@ func let_drop() -> void:
 
 
 ## The step for undo, empty if nothing has moved.
-func store_bytes() -> Dictionary:
+func release() -> Dictionary:
 	_grip = {}
 	grips.queue_redraw()
 	return step_after(list[index].pose, _dist)

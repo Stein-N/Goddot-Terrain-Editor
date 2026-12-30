@@ -23,7 +23,7 @@ func _check_custom_grounds() -> void:
 		var type := TerrainGroundType.new()
 		type.name = "Way %d" % i
 		a.set_custom(a.free_slot(), type)
-	_check(a.free_slot() == -1 and a.grounds().size() == 24, "Sixteen custom types fit in")
+	_check(a.free_slot() == -1 and a.grounds().size() == 264, "256 custom types fit in")
 	var d := TerrainData.create_new(64)
 	var t := TerrainWorld.new()
 	t.data = d
@@ -77,7 +77,7 @@ func _box(mass: Vector3) -> PackedScene:
 ## Godot does not know the position of batched meshes. Both come from the same transform.
 func _stretches(t: TerrainWorld) -> Array[Vector2]:
 	var out: Array[Vector2] = []
-	for block in t._objects:
+	for block in t._objects.nodes:
 		if block == null:
 			continue
 		for k in block.get_children():
@@ -116,7 +116,7 @@ func _check_model_swap() -> void:
 	type.scenes = [_box(Vector3(2, 1, 0.5)), _box(Vector3(2, 2, 0.5))] as Array[PackedScene]
 	t._build_all_objects()
 	var kinds := {}
-	for block in t._objects:
+	for block in t._objects.nodes:
 		if block:
 			for m in block.get_children():
 				if m is MultiMeshInstance3D:
@@ -157,13 +157,13 @@ func _check_walls() -> void:
 		var t := TerrainWorld.new()
 		t.data = d
 		root.add_child(t)
-		var v := t._get_template(type.scenes[0])
+		var v := t._objects.get_template(type.scenes[0])
 		var list := d.objects[0]
 		var slit := 0.0
 		var tilted := 0.0
 		var last_package := Vector3.INF
 		for i in range(0, list.size(), 6):
-			var pose := t._pose_chain(v, type, Vector2(list[i], list[i + 1]), list[i + 2], list[i + 4])
+			var pose := t._objects._pose_chain(v, type, Vector2(list[i], list[i + 1]), list[i + 2], list[i + 4])
 			tilted = maxf(tilted, pose.basis.y.angle_to(Vector3.UP))
 			# Top edge at the start of this part against the end of the previous one.
 			var beginning := pose * Vector3(v.bounds.position.x, v.bounds.end.y, 0)
@@ -172,7 +172,7 @@ func _check_walls() -> void:
 			last_package = pose * Vector3(v.bounds.end.x, v.bounds.end.y, 0)
 		_check(list.size() / 6 >= 37 and slit < 0.03 and tilted < 0.001, "%s: closed and vertical in a curve on a slope (gap %.3f m)" % [type.name, slit])
 		var shapes := 0
-		for block in t._objects:
+		for block in t._objects.nodes:
 			if block:
 				for k in block.get_children():
 					if k is StaticBody3D:
@@ -184,12 +184,12 @@ func _check_walls() -> void:
 ## Largest distance between the end cross sections of neighboring links, measured on the bent models.
 func _joint(t: TerrainWorld, type: TerrainObjectType) -> Array:
 	var list := t.data.objects[t.data.types.find(type)]
-	var v := t._get_template(type.scenes[0])
-	var shape := TerrainWorld.Chain.prepare_all(v, t._follows_x(type, v))
-	var limbs := TerrainWorld.Chain.connect_to(list, type.vertical, t._resting_height.bind(type.floats), true)
+	var v := t._objects.get_template(type.scenes[0])
+	var shape := TerrainWorld.Objects.Chain.prepare_all(v, t._objects._follows_x(type, v))
+	var limbs := TerrainWorld.Objects.Chain.connect_to(list, type.vertical, t._objects._resting_height.bind(type.floats), true)
 	var ends := []
 	for i: int in limbs:
-		var spots := TerrainWorld.Chain.frame(limbs[i], 0.0, 1.0, shape.pieces)
+		var spots := TerrainWorld.Objects.Chain.frame(limbs[i], 0.0, 1.0, shape.pieces)
 		for k: int in [0, shape.pieces * 4]:
 			# Four corners of the cross section.
 			var corners := PackedVector3Array()
@@ -245,10 +245,10 @@ func _check_arcs() -> void:
 	var type := _type("1_hedge")
 	var d := TerrainData.create_new(64)
 	_drag(_row(type, 2.0), d, Vector2(-10, 0), Vector2(0, 0))
-	var straight := TerrainWorld.Chain.connect_to(d.objects[0], false, func(_o: Vector2) -> float: return 0.0)
+	var straight := TerrainWorld.Objects.Chain.connect_to(d.objects[0], false, func(_o: Vector2) -> float: return 0.0)
 	_drag(_row(type, 2.0), d, Vector2(0, 0), Vector2(0, 10))
-	var corner := TerrainWorld.Chain.connect_to(d.objects[0], false, func(_o: Vector2) -> float: return 0.0)
-	_check(straight.is_empty() and corner.size() == 2 and corner.values().all(func(g: TerrainWorld.Chain.Limb) -> bool: return g.curvature() < 0.001 and absf(absf(g.ka) + absf(g.kb) - 1.0) < 0.01), "A right angle is mitered")
+	var corner := TerrainWorld.Objects.Chain.connect_to(d.objects[0], false, func(_o: Vector2) -> float: return 0.0)
+	_check(straight.is_empty() and corner.size() == 2 and corner.values().all(func(g: TerrainWorld.Objects.Chain.Limb) -> bool: return g.curvature() < 0.001 and absf(absf(g.ka) + absf(g.kb) - 1.0) < 0.01), "A right angle is mitered")
 	# A circle closes.
 	d = TerrainData.create_new(64)
 	var circle := PackedVector2Array()
@@ -266,7 +266,7 @@ func _check_arcs() -> void:
 	# All corners of the bent collision lie where the model is, too.
 	var broad := 0.0
 	var boxes := 0
-	for block in t._objects:
+	for block in t._objects.nodes:
 		if block:
 			for k in block.get_children():
 				if k is StaticBody3D:
@@ -322,9 +322,9 @@ func _build_row(type: TerrainObjectType, of: float, until: float) -> Array:
 	t.data = d
 	root.add_child(t)
 	var ends := []
-	for key: Array in t._curved:
+	for key: Array in t._objects._curved:
 		if key[4] > 0.0:
-			ends.append(t._curved[key][0][0])
+			ends.append(t._objects._curved[key][0][0])
 	return [t, ends]
 
 
@@ -344,7 +344,7 @@ func _check_ends() -> void:
 			angular = maxf(angular, absf(p.z))
 	_check(a[1].size() == 2 and absf(broad.x + 8.0) < 0.1 and absf(broad.y - 8.0) < 0.1, "A hedge has two round ends and stays as long as drawn (%.2f to %.2f)" % [broad.x, broad.y])
 	_check(angular < 0.3, "At the very end it is narrow instead of cut off flat (%.2f m)" % angular)
-	var corners: PackedInt32Array = (t._bendable.values()[0] as TerrainWorld.Chain.Shape).patches[0].fields[Mesh.ARRAY_INDEX]
+	var corners: PackedInt32Array = (t._objects._bendable.values()[0] as TerrainWorld.Objects.Chain.Shape).patches[0].fields[Mesh.ARRAY_INDEX]
 	var wrong := 0
 	for e: Array in a[1]:
 		for i in range(0, corners.size(), 3):

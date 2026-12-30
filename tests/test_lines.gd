@@ -46,7 +46,7 @@ func _line(d: TerrainData, w: int, path: Array, more := {}) -> Dictionary:
 
 
 func _copy(d: TerrainData) -> TerrainData:
-	return Lines._copy(d)
+	return d.snapshot()
 
 
 ## First difference between two maps or "". The dry remainder of a river does not count.
@@ -346,7 +346,7 @@ func _check_hollow() -> void:
 	var t := TerrainWorld.new()
 	t.data = d
 	root.add_child(t)
-	_check(t._fall_list.size() == into and t._falls.mesh != null, "All are visible (%d of %d)" % [t._fall_list.size(), into])
+	_check(t._falls.list.size() == into and t._falls.mesh != null, "All are visible (%d of %d)" % [t._falls.list.size(), into])
 	t.free()
 
 

@@ -16,7 +16,6 @@ static var _finished_items := {} ## Image -> the same with mipmaps.
 
 
 func rebuild() -> void:
-	terrain._new_visibility()
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -35,7 +34,7 @@ func rebuild() -> void:
 			var normal_vector := Vector3(l[i + 3], l[i + 4], l[i + 5])
 			if l[i + 9] > 0.5: # On the ground: follows the terrain, even when it changes.
 				var flat_amount := Vector2(pos.x, pos.z)
-				pos.y = d.height_at(flat_amount)
+				pos.y = d.standing_height(flat_amount)
 				normal_vector = d.triangle_at(flat_amount)
 				if flat_draw:
 					var target := Vector2i(terrain._block_at(flat_amount), int(l[i + 8]) % type.images.size())
@@ -57,6 +56,7 @@ func _lay_quad(st: SurfaceTool, center: Vector3, type: TerrainDecalType, image_i
 	var image := type.images[image_index]
 	if image == null:
 		return
+	var d := terrain.data
 	var bounds := _bounds(image, size)
 	var about := pose(pos, normal_vector, rotation)
 	var level := normal_vector.y > 0.9
@@ -70,7 +70,7 @@ func _lay_quad(st: SurfaceTool, center: Vector3, type: TerrainDecalType, image_i
 			var p := about * Vector3((uv.x - 0.5) * bounds.x, 0.0, (uv.y - 0.5) * bounds.z)
 			var dist := 2.0 # Distance from the decal relative to its depth. From 1 on the shader draws nothing.
 			if level:
-				p.y = _visible_height(Vector2(p.x, p.z))
+				p.y = _visible_height(Vector2(p.x, p.z)) + d.standing_height(Vector2(p.x, p.z)) - d.height_at(Vector2(p.x, p.z))
 				dist = (p - pos).dot(normal_vector) / deep
 			else:
 				var hit := _strike_ground(p, normal_vector, deep * 2.0)
@@ -254,7 +254,7 @@ func key_at(start: Vector3, direction: Vector3, range_m := 1000.0) -> Dictionary
 	if p != Vector3.INF:
 		next = start.distance_to(p)
 		best_match = { pos = p, normal_vector = d.triangle_at(Vector2(p.x, p.z)), ground = true, foreign = false }
-	for groups: Dictionary in terrain._hittable.values():
+	for groups: Dictionary in terrain._objects.hittable.values():
 		for template: TerrainWorld.Template in groups:
 			var radius: float = template.bounds.get_center().length() + template.bounds.size.length() * 0.5
 			for pose_: Transform3D in groups[template]:

@@ -6,7 +6,6 @@
 [ext_resource type="Script" uid="uid://qb8yncqyledd" path="res://example/player.gd" id="4_furcf"]
 [ext_resource type="Resource" uid="uid://cwo60p60keoh1" path="res://terrain_objects/appearance.tres" id="4_pjm1f"]
 [ext_resource type="Resource" uid="uid://c84rydm4qn6ts" path="res://example/example_map_3.res" id="5_furcf"]
-[ext_resource type="Script" uid="uid://b4iv7eggjm2el" path="res://example/overview.gd" id="5_sicht"]
 [ext_resource type="PackedScene" uid="uid://hnquij1py4xr" path="res://assets/cafe/cafe_beach.glb" id="9_kjaq6"]
 [ext_resource type="PackedScene" uid="uid://byyvbi08s60lo" path="res://assets/base_house/base_house_blue_roof.glb" id="10_xo2ka"]
 [ext_resource type="PackedScene" uid="uid://rvsbwf2x5rqf" path="res://assets/lighthouse/lighthouse.glb" id="11_atrxd"]
@@ -66,25 +65,21 @@ script = ExtResource("sonne_gl")
 [node name="Surroundings" type="WorldEnvironment" parent="." unique_id=388111607]
 environment = SubResource("Environment_xpus8")
 
-[node name="TerrainWorld" type="Node3D" parent="." unique_id=1357647670 node_paths=PackedStringArray("player", "visibility_camera")]
+[node name="TerrainWorld" type="Node3D" parent="." unique_id=1357647670 node_paths=PackedStringArray("player")]
 script = ExtResource("2_r1yqa")
 data = ExtResource("3_pjm1f")
 appearance = ExtResource("4_pjm1f")
 player = NodePath("../Player")
 parallax = false
-only_visible = true
-visibility_camera = NodePath("../Player/Arm/Camera")
 hills_occlude = true
 
-[node name="TerrainWorld2" type="Node3D" parent="." unique_id=702267856 node_paths=PackedStringArray("player", "visibility_camera")]
+[node name="TerrainWorld2" type="Node3D" parent="." unique_id=702267856 node_paths=PackedStringArray("player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 0, 0)
 script = ExtResource("2_r1yqa")
 data = ExtResource("5_furcf")
 appearance = ExtResource("4_pjm1f")
 player = NodePath("../Player")
 parallax = false
-only_visible = true
-visibility_camera = NodePath("../Player/Arm/Camera")
 hills_occlude = true
 
 [node name="Player" type="CharacterBody3D" parent="." unique_id=1094793689 groups=["player"]]
@@ -117,12 +112,6 @@ spring_length = 7.0
 [node name="Camera" type="Camera3D" parent="Player/Arm" unique_id=1274484512]
 fov = 60.0
 
-[node name="Overview" type="Camera3D" parent="." unique_id=795425564 node_paths=PackedStringArray("game_camera")]
-transform = Transform3D(1, 0, 0, 0, 0.37139067, 0.9284767, 0, -0.9284767, 0.37139067, 0, 120, 48)
-fov = 60.0
-script = ExtResource("5_sicht")
-game_camera = NodePath("../Player/Arm/Camera")
-
 [node name="Surface" type="CanvasLayer" parent="." unique_id=850083577]
 
 [node name="Help" type="Label" parent="Surface" unique_id=1908686425]
@@ -133,7 +122,7 @@ offset_bottom = 12.0
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
 theme_override_font_sizes/font_size = 18
-text = "WASD move · Shift run · Space jump · K overview · N culling off/on · Esc release mouse"
+text = "WASD move · Shift run · Space jump · H shader · Esc release mouse"
 
 [node name="Ground" type="Label" parent="Surface" unique_id=1190943617]
 offset_left = 16.0
@@ -169,12 +158,10 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 96.52183, 0.58677626, 6.88738
 [node name="lighthouse2" parent="." unique_id=110950849 instance=ExtResource("11_atrxd")]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 113.23202, 0.6740649, 23.876808)
 
-[node name="TerrainWorld3" type="Node3D" parent="." unique_id=1686056163 node_paths=PackedStringArray("player", "visibility_camera")]
+[node name="TerrainWorld3" type="Node3D" parent="." unique_id=1686056163 node_paths=PackedStringArray("player")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 128, 0, -128)
 script = ExtResource("2_r1yqa")
 data = ExtResource("12_xo2ka")
 appearance = ExtResource("4_pjm1f")
 player = NodePath("../Player")
-only_visible = true
-visibility_camera = NodePath("../Player/Arm/Camera")
 hills_occlude = true

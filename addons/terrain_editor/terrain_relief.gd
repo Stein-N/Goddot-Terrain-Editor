@@ -58,9 +58,20 @@ static func from_images(texture_image: Texture2D, normal_image: Texture2D, heigh
 	return _finished(image)
 
 
-static func _fetch(texture_image: Texture2D) -> Image:
+## The pixels of a texture as an image of its own, null if there are none. On the tablet ground textures stay packed until someone asks
+## for them here, see terrain_package.gd.
+static func pixels_of(texture_image: Texture2D) -> Image:
+	if texture_image and texture_image.has_meta(&"packed"):
+		var unpacked := Image.new()
+		return unpacked if unpacked.load_webp_from_buffer(texture_image.get_meta(&"packed")) == OK else null
+	# Copy: in the editor, get_image() can return Godot's own cached image.
 	var image: Image = texture_image.get_image().duplicate() if texture_image and texture_image.get_image() else null
-	if image == null or (image.is_compressed() and image.decompress() != OK):
+	return image if image and not image.is_empty() and (not image.is_compressed() or image.decompress() == OK) else null
+
+
+static func _fetch(texture_image: Texture2D) -> Image:
+	var image := pixels_of(texture_image)
+	if image == null:
 		return null
 	image.clear_mipmaps()
 	image.resize(N, N, Image.INTERPOLATE_LANCZOS)

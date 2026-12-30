@@ -34,7 +34,7 @@ func _lake(with_river := true) -> TerrainData:
 
 
 func _copy(d: TerrainData) -> TerrainData:
-	return Lines._copy(d)
+	return d.snapshot()
 
 
 func _differs(a: TerrainData, b: TerrainData) -> String:

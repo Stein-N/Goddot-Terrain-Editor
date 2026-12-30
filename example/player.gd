@@ -1,5 +1,6 @@
 extends CharacterBody3D
 ## Simple test character, walks and swims: WASD or arrow keys move, Shift runs, Space jumps, the mouse turns the camera.
+## H switches between the full and the fast ground shader.
 ## On phones and tablets touch.gd takes care of that.
 
 const Touch := preload("res://example/touch.gd")
@@ -30,6 +31,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		_rotate(event.relative, 0.003)
 	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	elif event is InputEventKey and event.pressed and event.keycode == KEY_H:
+		var maps := get_tree().get_nodes_in_group(&"terrain_world")
+		var fast: bool = maps.any(func(map: TerrainWorld) -> bool: return map.is_fast())
+		for map: TerrainWorld in maps:
+			map.ground_shader = 1 if fast else 2
 	elif event is InputEventMouseButton and event.pressed:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 

@@ -19,7 +19,7 @@ func _run() -> void:
 	_check_errors()
 	_check_grounds()
 	_check_foliage_and_decals()
-	_check_english()
+	_check_choices()
 	_check_suggestion()
 	_check_orphaned()
 	_check_hidden()
@@ -93,14 +93,14 @@ func _check_objects() -> void:
 	_model(i, "eiche_1.tscn", _first_of("broadleaf_tree"))
 	_model(i, "eiche_2.tscn", _first_of("broadleaf_tree"))
 	_cfg(i, """; Kommentar
-[mauer/burgmauer]
+[wall/burgmauer]
 name = "Alte Mauer"
-modelle = ["burg/mauer_a.tscn", "burg/mauer_b.tscn"]
-vorschau = "burg/mauer.png"
+models = ["burg/mauer_a.tscn", "burg/mauer_b.tscn"]
+preview = "burg/mauer.png"
 
-[baum/eiche] ; mit Muster
-modelle = "eiche_*.tscn"
-groesse = [1.4, 0.8]
+[tree/eiche] ; mit Muster
+models = "eiche_*.tscn"
+size = [1.4, 0.8]
 """)
 	_start(i)
 	var wall := load(i.target_objects + "/asset_burgmauer.tres") as TerrainObjectType
@@ -108,7 +108,7 @@ groesse = [1.4, 0.8]
 	_check(wall.group() == TerrainObjectType.Category.WALL and wall.kind == TerrainObjectType.Kind.CHAIN and wall.vertical, "  with the defaults of a wall")
 	var oak := load(i.target_objects + "/asset_eiche.tres") as TerrainObjectType
 	_check(oak.scenes.size() == 2 and oak.kind == TerrainObjectType.Kind.SINGLE and is_equal_approx(oak.scale_min, 0.8) and is_equal_approx(oak.scale_max, 1.4) and oak.name == "Eiche", "One pattern finds both oaks, the size applies")
-	_check(i.modified == PackedStringArray(["mauer/burgmauer", "baum/eiche"]) and i.newly_found.is_empty(), "Everything is assigned")
+	_check(i.modified == PackedStringArray(["wall/burgmauer", "tree/eiche"]) and i.newly_found.is_empty(), "Everything is assigned")
 	_start(i)
 	_check(_stored.is_empty() and i.modified.is_empty(), "The next time nothing is rewritten")
 	_model(i, "eiche_3.tscn", _first_of("broadleaf_tree"))
@@ -128,22 +128,22 @@ func _check_follow_up() -> void:
 	var i := _create_new("nach")
 	_model(i, "a.tscn", _first_of("wall"))
 	_model(i, "b.tscn", _first_of("wall"))
-	_cfg(i, "[mauer/wall]\nmodelle = [\"a.tscn\"]\nsichtweite = 80\n")
+	_cfg(i, "[wall/wall]\nmodels = [\"a.tscn\"]\nview_distance = 80\n")
 	_start(i)
 	var t := load(i.target_objects + "/asset_wall.tres") as TerrainObjectType
 	var d := TerrainData.create_new(64) # A map on which it already stands.
 	d.types.append(t)
 	t.auto_collision = false # Set in the toolbar.
 	t.view_distance = 10.0
-	_cfg(i, "[mauer/wall]\nname = \"Neu\"\nmodelle = [\"b.tscn\"]\nsichtweite = 80\n")
+	_cfg(i, "[wall/wall]\nname = \"Neu\"\nmodels = [\"b.tscn\"]\nview_distance = 80\n")
 	_start(i)
 	_check(d.types[0].scenes[0].resource_path.ends_with("b.tscn") and d.types[0].name == "Neu", "Maps get the new model")
 	_check(not t.auto_collision and t.view_distance == 80.0, "What is in the cfg applies. The rest stays as it was set")
 	DirAccess.rename_absolute(i.folder + "/b.tscn", i.folder + "/umbenannt.tscn")
-	_cfg(i, "[mauer/wall]\nmodelle = [\"umbenannt.tscn\"]\n")
+	_cfg(i, "[wall/wall]\nmodels = [\"umbenannt.tscn\"]\n")
 	_start(i)
 	_check(load(i.target_objects + "/asset_wall.tres") == t and t.scenes[0].resource_path.ends_with("umbenannt.tscn"), "A renamed file stays the same type")
-	_cfg(i, "[objekt/wall]\nmodelle = [\"umbenannt.tscn\"]\nreihe = false\n")
+	_cfg(i, "[object/wall]\nmodels = [\"umbenannt.tscn\"]\nrow = false\n")
 	_start(i)
 	_check(i.error.is_empty() and t.group() == TerrainObjectType.Category.OTHER and t.kind == TerrainObjectType.Kind.SINGLE and not t.vertical, "Another kind converts it")
 
@@ -152,27 +152,27 @@ func _check_errors() -> void:
 	print("Errors")
 	var i := _create_new("fehler")
 	_model(i, "a.tscn", _first_of("wall"))
-	_cfg(i, "[mauer/gut]\nmodelle = [\"a.tscn\"]\n")
+	_cfg(i, "[wall/gut]\nmodels = [\"a.tscn\"]\n")
 	_start(i)
-	var head := "[mauer/gut]\nmodelle = [\"a.tscn\"]\n"
+	var head := "[wall/gut]\nmodels = [\"a.tscn\"]\n"
 	for drop: Array in [
-		["[mauer/x]\nmodelle = [\"weg.tscn\"]", "weg.tscn", "Missing file"],
-		["[mauer/x]\nmodele = [\"a.tscn\"]", "Did you mean “models”", "Typo in the key"],
-		["[mauern/x]\nmodelle = [\"a.tscn\"]", "Did you mean “wall”", "Typo in the kind"],
-		["[mauer/x]\nmodelle = [\"a.tscn\"", "syntax error", "Forgotten bracket"],
-		["[mauer/x]\nmodelle = [\"a.tscn\"]\nabstand = 500", "between 0.5 and 20", "Out of range"],
-		["[mauer/x]\nmodelle = [\"a.tscn\"]\nsenkrecht = \"ja\"", "true or false", "Wrong value"],
-		["[mauer/x]\nmodelle = [\"a.tscn\"]\nstandort = \"dach\"", "slope_upright", "Unknown word"],
-		["[mauer/x]\nname = \"X\"", "“models” is missing", "Without a model"],
-		["[baum/gut]\nmodelle = [\"a.tscn\"]", "already exists in line 1", "Duplicate ID"],
-		["[mauer/Große Mauer]\nmodelle = [\"a.tscn\"]", "“grosse_mauer”", "Invalid ID"],
-		["[mauer]\nmodelle = [\"a.tscn\"]", "[kind/id]", "Without an ID"],
+		["[wall/x]\nmodels = [\"weg.tscn\"]", "weg.tscn", "Missing file"],
+		["[wall/x]\nmodles = [\"a.tscn\"]", "Did you mean “models”", "Typo in the key"],
+		["[walls/x]\nmodels = [\"a.tscn\"]", "Did you mean “wall”", "Typo in the kind"],
+		["[wall/x]\nmodels = [\"a.tscn\"", "syntax error", "Forgotten bracket"],
+		["[wall/x]\nmodels = [\"a.tscn\"]\nspacing = 500", "between 0.5 and 20", "Out of range"],
+		["[wall/x]\nmodels = [\"a.tscn\"]\nvertical = \"ja\"", "true or false", "Wrong value"],
+		["[wall/x]\nmodels = [\"a.tscn\"]\nlocation = \"dach\"", "slope_upright", "Unknown word"],
+		["[wall/x]\nname = \"X\"", "“models” is missing", "Without a model"],
+		["[tree/gut]\nmodels = [\"a.tscn\"]", "already exists in line 1", "Duplicate ID"],
+		["[wall/Große Mauer]\nmodels = [\"a.tscn\"]", "“grosse_mauer”", "Invalid ID"],
+		["[wall]\nmodels = [\"a.tscn\"]", "[kind/id]", "Without an ID"],
 	]:
 		_cfg(i, head + drop[0] + "\n")
 		_start(i)
 		_check(i.error.size() == 1 and i.error[0].contains(drop[1]) and i.error[0].contains("Line 3") and not ResourceLoader.exists(i.target_objects + "/asset_x.tres") and _stored.is_empty() and i.newly_found.is_empty(), "%s: %s" % [drop[2], i.error])
 	var t := load(i.target_objects + "/asset_gut.tres") as TerrainObjectType
-	_cfg(i, "[mauer/gut]\nmodelle = [\"weg.tscn\"]\n")
+	_cfg(i, "[wall/gut]\nmodels = [\"weg.tscn\"]\n")
 	_start(i)
 	_check(t.scenes.size() == 1 and i.error.size() == 1 and not Import.orphaned.has(t.resource_path), "On an error the existing type stays")
 
@@ -180,8 +180,8 @@ func _check_errors() -> void:
 func _check_grounds() -> void:
 	print("Grounds")
 	var i := _create_new("grounds")
-	var entry_line := "[%s/%s]\ntextur = \"%s\"\n"
-	_cfg(i, entry_line % ["ground", "eins", IMAGE] + entry_line % ["ground", "zwei", IMAGE] + "kachel = 3\nausgefranst = true\n" + entry_line % ["slope", "wand", IMAGE])
+	var entry_line := "[%s/%s]\ntexture = \"%s\"\n"
+	_cfg(i, entry_line % ["ground", "eins", IMAGE] + entry_line % ["ground", "zwei", IMAGE] + "tile = 3\nfrayed = true\n" + entry_line % ["slope", "wand", IMAGE])
 	_start(i)
 	var a := load(i.target_appearance) as TerrainAppearance
 	_check(i.error.is_empty() and a.custom_items.size() == 2 and a.custom_items[1].name == "Zwei" and is_equal_approx(a.custom_items[1].size, 3.0) and a.custom_items[1].loose, "Two grounds in the shared appearance %s" % i.error)
@@ -192,29 +192,29 @@ func _check_grounds() -> void:
 	_start(i)
 	_check(_stored.is_empty(), "After that there is nothing left to do")
 	var many := ""
-	for k in 20:
-		many += entry_line % ["ground", "b%d" % k, IMAGE]
+	for k in 260:
+		many += entry_line % ["ground", "b%d" % k, IMAGE] + "\nset = \"City\"\n"
 	_cfg(i, many)
 	_start(i)
-	_check(i.error.size() == 7 and i.error[0].contains("16 slots") and a.custom_items.size() == 16, "More than 16 do not fit, and it says so")
+	_check(i.error.size() == 7 and i.error[0].contains("256 slots") and a.custom_items.size() == 256 and a.custom_items[200].group == "City", "More than 256 do not fit, and it says so")
 
 
 func _check_foliage_and_decals() -> void:
 	print("Foliage and decals")
 	var i := _create_new("rest")
-	_cfg(i, "[foliage/farn]\nbilder = [\"%s\"]\ndichte = 250\nhoehe = 0.8\nfarbe = \"#80ff00\"\nwaechst = \"unter_wasser\"\n[aufkleber/farn]\nbilder = [\"%s\"]\ngroesse = 2\nnass = true\n" % [IMAGE, IMAGE]
-			+ "[gras/hafer]\nmodelle = [\"%sgrass_wheat_1.tscn\"]\ndichte = 9\nwind = 0.2\n" % MODEL)
+	_cfg(i, "[foliage/farn]\nimages = [\"%s\"]\ndensity = 250\nheight = 0.8\ncolor = \"#80ff00\"\ngrows = \"under_water\"\n[decal/farn]\nimages = [\"%s\"]\nsize = 2\nwet = true\n" % [IMAGE, IMAGE]
+			+ "[grass/hafer]\nmodels = [\"%sgrass_wheat_1.tscn\"]\ndensity = 9\nwind = 0.2\n" % MODEL)
 	_start(i)
 	var g := load(i.target_grass + "/asset_hafer.tres") as TerrainGrassType
 	_check(g != null and g.models.size() == 1 and g.density == 9.0 and is_equal_approx(g.wind, 0.2) and g.name == "Hafer", "A grass model")
 	var f := load(i.target_foliage + "/asset_farn.tres") as TerrainFoliageType
 	var a := load(i.target_decal + "/asset_farn.tres") as TerrainDecalType
-	_check(i.error.is_empty() and f.images.size() == 1 and f.density == 250.0 and f.where == TerrainFoliageType.Wo.UNDER_WATER and f.color.is_equal_approx(Color("#80ff00")), "Foliage %s" % i.error)
+	_check(i.error.is_empty() and f.images.size() == 1 and f.density == 250.0 and f.where == TerrainFoliageType.Where.UNDER_WATER and f.color.is_equal_approx(Color("#80ff00")), "Foliage %s" % i.error)
 	_check(a.images.size() == 1 and a.size == 2.0 and a.wet, "A decal may have the same ID")
 
 
-func _check_english() -> void:
-	print("English words")
+func _check_choices() -> void:
+	print("Words for choices")
 	var i := _create_new("englisch")
 	_model(i, "a.tscn", _first_of("wall"))
 	_cfg(i, "[tree/a]\nmodels = [\"a.tscn\"]\nsize = [0.5, 2]\nlocation = \"slope_upright\"\nview_distance = 70\n[foliage/b]\nimages = \"%s\"\ndensity = 9\ngrows = \"under_water\"\n[included]\nhide = [\"tree\", \"wall/fence\", \"plant/slope*\"]\nkeep = \"tree/broadleaf_tree\"\n" % IMAGE)
@@ -222,11 +222,8 @@ func _check_english() -> void:
 	var a := load(i.target_objects + "/asset_a.tres") as TerrainObjectType
 	_check(i.error.is_empty() and a.group() == TerrainObjectType.Category.TREE and is_equal_approx(a.scale_max, 2.0) and a.location == TerrainObjectType.Location.SLOPE_UPRIGHT and a.view_distance == 70.0, "A tree with English keys %s" % i.error)
 	var b := load(i.target_foliage + "/asset_b.tres") as TerrainFoliageType
-	_check(b.density == 9.0 and b.where == TerrainFoliageType.Wo.UNDER_WATER, "Foliage too")
-	var english := Import.hidden.duplicate()
-	_cfg(i, "[mitgeliefert]\nausblenden = [\"baum\", \"mauer/zaun\", \"pflanze/hang*\"]\nbehalten = \"baum/laubbaum\"\n")
-	_start(i)
-	_check(english.size() > 0 and english == Import.hidden, "Both hide the same")
+	_check(b.density == 9.0 and b.where == TerrainFoliageType.Where.UNDER_WATER, "Foliage too")
+	_check(Import.hidden.size() > 0, "And hiding")
 
 
 func _check_suggestion() -> void:
@@ -244,7 +241,7 @@ func _check_suggestion() -> void:
 	_image(i, "sonst/fleck.png", true)
 	_image(i, "sonst/platte.png", false, 64)
 	_model(i, "quellen/tief/alt.tscn", m)
-	var beginning := "; Meine Notiz\n[ignorieren]\ndateien = [\"quellen/*\"]" # Without a line ending.
+	var beginning := "; Meine Notiz\n[ignore]\nfiles = [\"quellen/*\"]" # Without a line ending.
 	_cfg(i, beginning)
 	_start(i)
 	_check(i.newly_found.size() == 8 and not i.newly_found.has("Burg/Mauer.png") and not i.newly_found.has("boden/waldweg_normal.png"), "8 files are new, preview image, normal map and ignored files do not count %s" % i.newly_found)
@@ -270,10 +267,10 @@ func _check_orphaned() -> void:
 	print("Entry deleted")
 	var i := _create_new("weg")
 	_model(i, "a.tscn", _first_of("wall"))
-	_cfg(i, "[mauer/eins]\nmodelle = [\"a.tscn\"]\n[mauer/zwei]\nmodelle = [\"a.tscn\"]\n")
+	_cfg(i, "[wall/eins]\nmodels = [\"a.tscn\"]\n[wall/zwei]\nmodels = [\"a.tscn\"]\n")
 	_start(i)
 	var path := i.target_objects + "/asset_zwei.tres"
-	_cfg(i, "[mauer/eins]\nmodelle = [\"a.tscn\"]\n")
+	_cfg(i, "[wall/eins]\nmodels = [\"a.tscn\"]\n")
 	_start(i)
 	var list := Package.load_types("res://does_not_exist", i.target_objects, TerrainObjectType)
 	_check(ResourceLoader.exists(path) and Import.orphaned.has(path) and list.size() == 1, "The type stays for the maps but is no longer in the selection")
@@ -287,11 +284,11 @@ func _check_hidden() -> void:
 	var i := _create_new("aus")
 	var all := Import.bundled_assets()
 	_check(all.size() == 52 and all.has_all(["tree/broadleaf_tree", "bridge/wooden_bridge", "foliage/daisies", "decal/puddle", "grass/wheat", "ground/meadow", "slope/rock_face"]), "All included ones have their own ID (%d)" % all.size())
-	_cfg(i, "[mitgeliefert]\nausblenden = [\"baum\", \"Mauer/Zaun\", \"pflanze/hang*\", \"foliage/Gänseblümchen\", \"boden/erde\"]\nbehalten = \"baum/laubbaum\"\n")
+	_cfg(i, "[included]\nhide = [\"tree\", \"Wall/Fence\", \"plant/slope*\", \"foliage/Daisies\", \"ground/dirt\"]\nkeep = \"tree/broadleaf_tree\"\n")
 	_start(i)
 	var names := _names(TerrainObjectType.BUNDLED, TerrainObjectType)
 	_check(i.error.is_empty() and names.has("Broadleaf tree") and names.has("Stone wall") and names.has("Ivy") and not ["Conifer", "Slope pine", "Fence", "Slope remote"].any(names.has), "Kinds, single ones and patterns, with an exception %s" % i.error)
-	_check(_names(TerrainFoliageType.BUNDLED, TerrainFoliageType).size() == 4, "Umlauts work too")
+	_check(_names(TerrainFoliageType.BUNDLED, TerrainFoliageType).size() == 4, "Foliage too")
 	_check(Import.hidden.has(TerrainObjectType.CUSTOM_ITEMS + "/2_fence.tres"), "The customized version disappears with it")
 	_check(Import.selectable("ground", [0, 1, 2]) == [0, 2] and Import.selectable("ground", [0, 1, 2], [1]) == [0, 1, 2] and Import.selectable("slope", [0, 1]) == [0, 1], "The ground is missing unless it is in use")
 	var fence := load(TerrainObjectType.BUNDLED + "/2_fence.tres") as TerrainObjectType
@@ -301,18 +298,18 @@ func _check_hidden() -> void:
 	d.types.append(fence)
 	_check(Package.all_types([d] as Array[TerrainData])[0].has(fence.resource_path), "Maps keep it")
 	_model(i, "a.tscn", _first_of("wall"))
-	_cfg(i, "[mitgeliefert]\nausblenden = true\n[mauer/meine]\nmodelle = [\"a.tscn\"]\n")
+	_cfg(i, "[included]\nhide = true\n[wall/meine]\nmodels = [\"a.tscn\"]\n")
 	_start(i)
 	var rest := Package.load_types(TerrainObjectType.BUNDLED, i.target_objects, TerrainObjectType)
 	_check(i.error.is_empty() and rest.size() == 1 and rest[0].name == "Meine", "All off, only the custom one is left")
 	_check(Import.selectable("ground", [0, 1]) == [0, 1] and Import.selectable("ground", [0, 1, 8]) == [8], "Without a custom ground the included ones stay")
 	for drop: Array in [
-		["ausblenden = [\"baun\", \"gras\"]", "Did you mean “tree”", "Typo in the kind"],
+		["hide = [\"tre\", \"grass\"]", "Did you mean “tree”", "Typo in the kind"],
 		["hide = [\"tree/broadleaf_tre\", \"grass\"]", "Did you mean “tree/broadleaf_tree”", "Typo in the name"],
-		["ausblende = true\nausblenden = \"gras\"", "Did you mean “hide”", "Typo in the key"],
-		["ausblenden = \"gras\"\nbehalten = 3", "must be true or a list", "Wrong value"],
+		["hid = true\nhide = \"grass\"", "Did you mean “hide”", "Typo in the key"],
+		["hide = \"grass\"\nkeep = 3", "must be true or a list", "Wrong value"],
 	]:
-		_cfg(i, "[mitgeliefert]\n%s\n" % drop[0])
+		_cfg(i, "[included]\n%s\n" % drop[0])
 		_start(i)
 		_check(i.error.size() == 1 and i.error[0].contains(drop[1]) and i.error[0].contains("Line 1") and Import.hidden.size() == 12, "%s: %s" % [drop[2], i.error])
 	_cfg(i, "")

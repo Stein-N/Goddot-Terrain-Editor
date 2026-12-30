@@ -2,6 +2,79 @@
 
 The section for a version becomes the text of its release on GitHub. Up to 2.1.0 they are in German.
 
+## 3.5.0
+
+**Godot, browser and app now have the same functions.** All settings come from one place, so none of the three falls behind anymore.
+
+**Before updating:** Areas and spawn zones are gone, see below. Maps saved with an older version still refer to them. Open each scene with a map once in Godot and save it. If a map had spawn zones painted on it, the game cannot load it before that.
+
+**A new, much smaller toolbar, the same everywhere.** It lies over the map instead of next to it:
+
+- A narrow rail on the left with five groups of tools, and a strip at the bottom with size, strength and what else you need all the time
+- The picture in the strip opens the selection of what to paint. Trees, bushes, flowers and objects are in one list, so are walls, hedges, jetties and bridges. At most four rows are visible at a time, the rest scrolls
+- All other settings open with the button at the end of the strip. Size of the map, contour lines, custom assets and updates are under *⋮*
+- It also fits on a phone, upright and sideways
+
+**Curbs for each road.** *Curb* in the settings of *Road* switches them on and off, for existing roads with *Edit line*:
+
+- Five kinds: Concrete, Granite, Cobbles, Bricks and Sidewalk, 10 cm to 3 m wide
+- *Curb height* lowers the road by up to 35 cm, with a real step that casts a shadow. The collision is a ramp, so nobody gets stuck. New curbs are 15 cm high, 0 is level
+- The stones follow every bend, corner and road end without distortion and fit together at junctions. Corners are real circular arcs, and the curb is equally wide all the way around. Roads that already had a curb get this with *Edit line* → *Fit to terrain*
+- *+ Custom curb …* makes your own from a texture that runs along the road
+- The plain gray strip that paving and asphalt always had is gone. Existing roads have no curb until you switch it on
+
+**Signals near water instead of sounds.** The add-on makes no sounds anymore, not even at waterfalls. `water_range_entered` and `water_range_exited` tell when the player character comes close to a river, the shore of the sea or a waterfall, so you can start your own there. The distances are in the inspector of the map under *Nearby Water*. *Waterfall Sound*, *Waterfall Volume* and *Waterfall Bus* are gone.
+
+**Vertical walls for ponds.** *Vertical walls* in the settings of *Pond* makes them drop straight down instead of being a steep slope. The edge and the foot are slightly rounded, and tufts of grass grow over the edge. They stay that way when the pond is enlarged, partly filled in or smoothed, and also seen from a distance.
+
+**Sets for custom roads, grounds and curbs.** 256 custom types instead of 16 are possible, and as many curbs. *Set* in the settings of a type puts it in a set such as *City* or *Forest*, and the selection can show one set at a time. Each map can mix up to 16 types from all sets, which costs no performance. In `terrain_assets.cfg` this is `set = "City"`.
+
+New on the tablet and in the app:
+
+- **Your own textures and models:** Everything with **+** works there too: grounds, roads, slope textures, walls, trees, objects, plants, grass and decals. Images may have any format, for example photos, models have to be GLB files. They end up in `terrain_objects/from_tablet/`
+- **All settings:** Textures, tiles, relief, edges and colors, plus everything that the inspector shows for a type
+- **New maps** next to the old one, also in Godot after sending
+- **Buildings:** *Fit ground* levels the ground under them. Roads and walls dock to a TerrainConnector and follow when you move the building
+- Each slider shows its value, and you can type in a number
+- Grid size and shader of the maps
+
+New everywhere:
+
+- **Brush for trees, bushes, flowers and objects:** Under *Place*, *Draw: Brush* paints them freely, one kind or several mixed, with size and density. It replaces the *Scatter* tool
+- *Remove*, *Smooth*, *Straight* and *45° steps* are also buttons, in addition to Shift and Ctrl
+- **19 tools instead of 32.** *Height* is Raise and Lower, *Level* is Flatten and Plateau, *Smooth* also smooths shores, *Paint* also tints, *Lake & sea* also makes ponds. Walls, hedges, jetties and bridges are under *Build*, trees, bushes, flowers and objects under *Place*
+- Bushes, flowers and objects are placed like trees: with a preview, size and rotation. **Shift** removes the nearest one. *Draw: Row* places several along a path, now for trees too
+- Grass leaves paths clear, like foliage already did. *Only where it fits* switches that off
+- If a map cannot hold any more grass models, you are told so. Before, painting simply did nothing
+- *Edit line* can change how the depth of a river varies, not only the depth itself, and with **Ctrl** a point snaps in steps of 50 cm
+- Roads and brushes can be as narrow as 10 cm in Godot too, as on the tablet
+
+Faster and smaller:
+
+- The standard ground shader takes about a third less time, with many ground textures or curbs about half. It looks the same
+- **Phones:** Hard road edges and curbs hardly take any extra time. In the game, the ground along them is a small mesh of its own, and only that one draws them
+- **Phones:** The ground is faster on maps without vertical pond walls or tinted spots, and with many ground textures of your own
+- **Tablet:** Ground textures of your own only take up memory once they are used
+- **Phones, tablet and browser:** The included ground textures take up 14 instead of 43 MB of graphics memory, without looking any different
+- Maps load faster. A scene with three maps took about 40 % less time in a test on a PC, and models that several maps use are prepared only once
+- Painting grounds and lakes on large maps no longer stutters, only what has changed goes to the graphics card
+
+Fixed:
+
+- A new map next to the sea lay too low, so water ran along the whole border
+- Browser: After sending and reloading, changes that were already in Godot came back as unsent
+- *Fit ground* counted the arrow of a TerrainConnector as part of the building
+
+Removed:
+
+- **Areas and spawn zones**, with their music, events and monsters. Their files in `terrain_objects/areas/` and `terrain_objects/zones/` are no longer needed
+- *Only Visible* in the inspector. Godot leaves out what the camera does not see by itself
+- Your own image as the shape of the *Tint* brush, and *Match to* for a single neighboring map. *Match all borders* does the same
+- Converting projects from version 2.1.0 or older. Update to 3.0.0 first, which still does it
+- `TerrainFoliageType.Wo` is now called `TerrainFoliageType.Where`
+- The switch *Curb* of a look and of custom surfaces, and `curb` in `terrain_assets.cfg`. It now belongs to the road
+- App and add-on must both be version 3.5.0
+
 ## 3.0.0
 
 **The add-on is now completely in English:** the toolbar, dialogs, tablet page and app, but also all files, classes, functions and properties. Older projects have to be converted once.

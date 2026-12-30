@@ -71,10 +71,6 @@ func _build_terrain() -> TerrainWorld:
 	d.foliage = [density]
 	d.decal_types = [arrow]
 	d.decal = [PackedFloat32Array(range(TerrainData.DECAL_STEP))]
-	var zone := TerrainSpawnZone.new()
-	d.zone_types = [zone]
-	d.zones.resize(d.points() * d.points())
-	d.zones.fill(1)
 	var a := TerrainAppearance.new()
 	a.meadow = Color(0.2, 0.9, 0.1)
 	a.rock_from_angle = 61.0
@@ -215,10 +211,9 @@ func _check_way_there(t: TerrainWorld) -> Dictionary:
 		return web
 	_check(_differences(t.data, web.data).is_empty(), "Map arrives unchanged %s" % _differences(t.data, web.data))
 	_check(web.data.lines.size() == 1, "The river stays editable as a line")
-	_check(web.data.zone_types.is_empty() and web.data.zones.is_empty(), "Spawn zones stay in Godot")
 	var house: TerrainObjectType = web.data.types[0]
 	_check(house.name == "Eigener Turm" and is_equal_approx(house.spacing, 4.5) and web.types.has(house), "Custom object type is available to choose")
-	var box := t._get_template(house.scenes[0])
+	var box := t._objects.get_template(house.scenes[0])
 	_check(box.bounds.size.is_equal_approx(Vector3(2, 6, 3)) and is_zero_approx(box.bounds.position.y), "Custom model becomes a box of its size %s" % box.bounds)
 	_check((box.meshes[0].surface_get_material(0) as StandardMaterial3D).albedo_color.is_equal_approx(Color.RED), "The box has the color of the model")
 	_check(web.types.size() > 5 and web.types[0].resource_path.begins_with("res://addons/"), "Shipped types are there too")
@@ -235,13 +230,14 @@ func _check_way_there(t: TerrainWorld) -> Dictionary:
 	var is_custom := a.custom_entry(TerrainAppearance.IS_FIXED + 2)
 	_check(is_custom.name == "Own 10" and is_custom.loose and _near(_color(a, TerrainAppearance.IS_FIXED + 2), Color.PURPLE), "Custom ground with texture")
 	_check(is_custom.texture_image.get_width() == Package.GROUND_RIM, "Large textures are scaled down")
+	_check(is_custom.texture_image is PlaceholderTexture2D and is_custom.texture_image.get_meta(&"small").get_width() == Package.SMALL_RIM and TerrainWorld._awake(is_custom.texture_image).get_width() == Package.GROUND_RIM, "And stay packed until they are needed")
 	_check(_near(_color(a, TerrainAppearance.SLOPE), Color.PURPLE) and _near(_color(a, TerrainAppearance.SLOPE_REPLACEMENT + 2), Color.CYAN), "Custom slope textures come along")
 	return web
 
 
 func _color(a: TerrainAppearance, index: int) -> Color:
 	var t: Texture2D = a.read(index, &"texture_image")
-	return t.get_image().get_pixel(5, 5) if t else Color.TRANSPARENT
+	return TerrainWorld.Relief.pixels_of(t).get_pixel(5, 5) if t else Color.TRANSPARENT
 
 
 func _near(a: Color, b: Color) -> bool:
@@ -266,11 +262,6 @@ func _check_way_back(t: TerrainWorld, web: Dictionary) -> void:
 	_check(a.data.types[0] == t.data.types[0], "The custom model is back in place of the box")
 	_check(a.data.types[1].resource_path == new_type.resource_path, "A type newly used on the tablet is found")
 	_check(a.data.foliage_types[0] == t.data.foliage_types[0] and a.data.decal_types[0] == t.data.decal_types[0], "Custom foliage and decals are the ones from Godot again")
-	Package.supplement_zones(a.data, t.data)
-	_check(a.data.zones == t.data.zones and a.data.zone_types == t.data.zone_types, "Spawn zones are back")
-	var big := TerrainData.create_new(128)
-	Package.supplement_zones(big, t.data)
-	_check(big.is_valid() and big.zones.size() == big.points() * big.points() and big.zones.count(1) == t.data.zones.count(1), "With a different map size they move along")
 
 
 func _check_broken(t: TerrainWorld) -> void:
@@ -385,7 +376,6 @@ func _check_server(t: TerrainWorld) -> void:
 	a = await _fetch(basis + "/godot/map", with, _response(web.data, web.map, web.state))
 	var response: Dictionary = JSON.parse_string(a.content.get_string_from_utf8())
 	_check(a.code == 200 and t.data.heights == web.data.heights and questions.is_empty(), "Change lands in Godot without asking")
-	_check(t.data.zones.count(1) > 0 and t.data.zone_types.size() == 1, "Spawn zones are kept")
 	_check(response.states == { web.map: Package.state(t.data) }, "The tablet learns the new state")
 	t.apply_state(previous)
 	_check(Package.state(t.data) == web.state, "Undo restores everything")
@@ -452,9 +442,9 @@ func _check_several(tablet: Tablet, t: TerrainWorld, url: String, with: PackedSt
 	var old := [Package.state(t.data), Package.state(worlds[2].data)]
 	var steps := []
 	var so_far := tablet.adopt
-	tablet.adopt = func(list: Array[Dictionary], objects: Array[Dictionary]) -> void:
-		steps.append(list.size())
-		so_far.call(list, objects)
+	tablet.adopt = func(changes: Dictionary) -> void:
+		steps.append(changes.maps.size())
+		so_far.call(changes)
 	var a := await _fetch(url, with, Package.pack_response(sending))
 	_check(a.code == 200 and steps == [2] and t.data.types[-1] == tree and worlds[1].data.heights[500] == 7.0, "Both changed maps arrive in one step %s" % a.content.get_string_from_utf8().left(200))
 	_check(Package.state(worlds[2].data) == old[1], "The third stays as it is")

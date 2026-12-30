@@ -7,18 +7,52 @@ extends Resource
 ## All positions are local coordinates of the terrain node, whose origin is at the center of the map.
 
 enum Ground { MEADOW, DIRT, SAND, ROCK, FOREST_FLOOR, PAVING, ASPHALT, GRAVEL }
-enum Layer { HEIGHT = 1, GROUND = 2, GRASS = 4, OBJECTS = 8, WATER = 16, ZONES = 64, FOLIAGE = 128, COLOR = 256, DECAL = 512, LINES = 1024, AREAS = 2048, EVERYTHING = 4063 }
+enum Layer { HEIGHT = 1, GROUND = 2, GRASS = 4, OBJECTS = 8, WATER = 16, FOLIAGE = 128, COLOR = 256, DECAL = 512, LINES = 1024, EVERYTHING = 1951 }
 enum WaterKind { RIVER, LAKE, SEA, POND } ## From POND on it holds more, see pond_kind().
 const POND_EDGE_MIN := 0.2 ## Minimum height of the shore above the water of a pond, in meters.
 const POND_EDGE_MAX := 2.0
 enum MapSide { NORTH, EAST, SOUTH, WEST }
 
+const CUSTOM_FROM := 8 ## The first custom ground of a map.
+const CUSTOM_SLOTS := 16 ## This many custom grounds fit on one map, and as many custom curbs. The appearance can offer many more.
+const CURB_FROM := TerrainAppearance.CURB_FIXED ## The first custom curb of a map.
 const GROUND_NAMES: Array[StringName] = [&"Meadow", &"Dirt", &"Sand", &"Rock", &"Forest floor", &"Paving", &"Asphalt", &"Gravel"]
 const CELL := 0.5 ## Distance between height points in meters.
 const SIZES: Array[int] = [64, 128, 192, 256]
 const NO_WATER := -10000.0
+## Everything that is stored for each point: which layers it belongs to, how many values a point has, and whether it continues
+## into the new area when the map gets larger. A new field only needs a line here and, if it can be empty, one in _create_for().
+const FIELDS := {
+	&"heights": [Layer.HEIGHT, 1, true],
+	&"ground_a": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"ground_b": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"ground_c": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"ground_d": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"ground_e": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"ground_f": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"slope_kind": [Layer.GROUND | Layer.GRASS, 1, true],
+	&"slope_coverage": [Layer.GROUND | Layer.GRASS, 1, true],
+	&"road_ground": [Layer.GROUND | Layer.GRASS, 1, true],
+	&"road_edge": [Layer.GROUND | Layer.GRASS, 1, true],
+	&"road_curb": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"grass_shape": [Layer.GROUND | Layer.GRASS, 4, true],
+	&"grass_kind": [Layer.GROUND | Layer.GRASS, 1, true],
+	&"water": [Layer.WATER, 1, false],
+	&"water_target": [Layer.WATER, 1, false],
+	&"water_kind": [Layer.WATER, 1, false],
+	&"wall_edge": [Layer.WATER, 1, false],
+	&"current_x": [Layer.WATER, 1, false],
+	&"current_z": [Layer.WATER, 1, false],
+	&"tint": [Layer.COLOR, 4, false],
+}
+## Everything else that strokes change, with its layers. These lists are always stored as a whole, only of foliage a part.
+const LISTS := {
+	&"ground_slots": Layer.GROUND | Layer.GRASS, &"curb_slots": Layer.GROUND | Layer.GRASS,
+	&"grass_types": Layer.GROUND | Layer.GRASS, &"types": Layer.OBJECTS, &"objects": Layer.OBJECTS, &"falls": Layer.WATER, &"decal_types": Layer.DECAL, &"decal": Layer.DECAL,
+	&"foliage_types": Layer.FOLIAGE, &"foliage": Layer.FOLIAGE, &"lines": Layer.LINES,
+}
 const STEP_SIZE := 6 ## Values per object: x, z, rotation, scale, length in m (chains only), random number for the variant.
-const REVISION := 2
+const REVISION := 3
 const CURRENT_MAX := 6.0 ## Meters per second.
 ## Values per decal: position, normal, rotation, size, random number for the image, on the ground, on a foreign model.
 const DECAL_STEP := 11
@@ -29,10 +63,17 @@ const GRASS_WIDTH := 11.0 ## Usual width of a blade at the ground in centimeters
 const GRASS_TIERS := Vector4(10.0, 80.0, 8.0, 1.0) ## How many steps per unit fit into the bytes of grass_shape.
 const DEFAULT_GRASS := Vector4(GRASS_TUFT, GRASS_HEIGHT, GRASS_WIDTH, GRASS_BLADES)
 const TALL_GRASS_FROM := 0.5 ## From this height in meters on, grass counts as tall.
+const CURB_STEP := 0.1 ## Curbs are a multiple of this wide, at most CURB_WIDEST.
+const CURB_WIDEST := 3.0
+const CURB_RISE := 0.05 ## Steps for how much higher than the road they are, at most CURB_HIGHEST. The shader uses the same value.
+const CURB_HIGHEST := 0.35
+const CURB_RAMP := 0.5 ## The collision climbs a raised curb over this many meters, otherwise characters would get stuck at it.
+const CURB_ROUND := 32.0
 const EDGE_RANGE := 1.25 ## The distance to a hard edge is known up to this many meters on both sides. The shader uses the same value.
-const AREA_MAX := 31 ## How many bits fit per point.
+const GRASS_MAX := 255 ## How many models a byte per point can tell apart.
 
-## Layout of the file. Up to version 1, chains had a factor instead of the length.
+## Layout of the file. Up to version 1, chains had a factor instead of the length. Up to version 2, maps refer to scripts for
+## spawn zones and areas that no longer exist, which saving them once removes.
 @export_storage var revision := 1
 @export_storage var size := 128
 @export_storage var heights := PackedFloat32Array()
@@ -53,6 +94,11 @@ const AREA_MAX := 31 ## How many bits fit per point.
 ## The same for 16 to 19 and 20 to 23. Only filled if that many custom grounds are painted, and never without ground_c.
 @export_storage var ground_e := PackedByteArray()
 @export_storage var ground_f := PackedByteArray()
+## Which surface of the appearance each custom ground of this map stands for, two bytes each, 0: none yet. Empty: the one with the same
+## number, as in all maps from before an appearance could hold more surfaces than a map.
+@export_storage var ground_slots := PackedByteArray(): set = _set_ground_slots
+## The same for the custom curbs in road_curb.
+@export_storage var curb_slots := PackedByteArray()
 ## Texture of the rock per point: 0 is the default from the appearance, otherwise the index of the slope texture plus 1.
 ## Only visible where it is steep or rock is painted. Empty as long as nothing is painted.
 @export_storage var slope_kind := PackedByteArray()
@@ -63,6 +109,12 @@ const AREA_MAX := 31 ## How many bits fit per point.
 ## see edge_byte(). Empty as long as there are none.
 @export_storage var road_ground := PackedByteArray()
 @export_storage var road_edge := PackedByteArray()
+## Curbs of roads, four bytes per point: which one (0 is none) and how high it is, how far inside the road the point lies, how far
+## along it and how wide the curb is, see curb_bytes(). Empty as long as there are none.
+@export_storage var road_curb := PackedByteArray()
+## Vertical walls of ponds: how far inside the wall each point lies, see edge_byte(). 0 is too far outside to matter. Only counts
+## where the pond still is, see wall_side(). Empty as long as there are none.
+@export_storage var wall_edge := PackedByteArray()
 @export_storage var types: Array[TerrainObjectType] = []
 ## The placed objects for each type, see STEP_SIZE.
 @export_storage var objects: Array[PackedFloat32Array] = []
@@ -85,14 +137,6 @@ const AREA_MAX := 31 ## How many bits fit per point.
 ## Dense growth: the density per point for each type, 0 to 255.
 @export_storage var foliage_types: Array[TerrainFoliageType] = []
 @export_storage var foliage: Array[PackedByteArray] = []
-## Number of the spawn zone per point, 0 is none. Empty as long as none is painted.
-@export_storage var zones := PackedByteArray()
-## Zone number 1 is at index 0.
-@export_storage var zone_types: Array[TerrainSpawnZone] = []
-## Towns, routes and events per point as bits, because they may overlap. Empty as long as none are painted.
-@export_storage var areas := PackedInt32Array()
-## Bit 0 belongs to index 0.
-@export_storage var area_types: Array[TerrainArea] = []
 ## Sides already connected, as bits, so that a second one does not distort the first again.
 @export_storage var connected := 0
 ## Scene the map belongs to. Only used to warn about accidentally shared maps.
@@ -122,15 +166,14 @@ func everything() -> Rect2i:
 
 
 func is_valid() -> bool:
-	var n := points()
-	return heights.size() == n * n and ground_a.size() == n * n * 4 and ground_b.size() == n * n * 4 and types.size() == objects.size() and (water.is_empty() or water.size() == n * n) \
-			and (zones.is_empty() or zones.size() == n * n) and (areas.is_empty() or areas.size() == n * n) and foliage.size() == foliage_types.size() \
-			and (tint.is_empty() or tint.size() == n * n * 4) and decal.size() == decal_types.size() \
-			and ground_c.size() == ground_d.size() and (ground_c.is_empty() or ground_c.size() == n * n * 4) \
-			and ground_e.size() == ground_f.size() and (ground_e.is_empty() or ground_e.size() == ground_c.size()) \
-			and (slope_kind.is_empty() or slope_kind.size() == n * n) and (slope_coverage.is_empty() or slope_coverage.size() == n * n) \
-			and road_ground.size() == road_edge.size() and (road_edge.is_empty() or road_edge.size() == n * n) \
-			and (grass_shape.is_empty() or grass_shape.size() == n * n * 4) and (grass_kind.is_empty() or grass_kind.size() == n * n)
+	var amount := points() * points()
+	for what: StringName in FIELDS:
+		var there: int = get(what).size()
+		if there != amount * FIELDS[what][1] and (there > 0 or what in [&"heights", &"ground_a", &"ground_b"]):
+			return false
+	return ground_slots.size() in [0, CUSTOM_SLOTS * 2] and curb_slots.size() in [0, CUSTOM_SLOTS * 2] and types.size() == objects.size() and foliage.size() == foliage_types.size() and decal.size() == decal_types.size() \
+			and ground_c.is_empty() == ground_d.is_empty() and ground_e.is_empty() == ground_f.is_empty() and (ground_e.is_empty() or not ground_c.is_empty()) \
+			and road_ground.is_empty() == road_edge.is_empty() and (road_curb.is_empty() or not road_edge.is_empty())
 
 
 func is_on_map(pos: Vector2) -> bool:
@@ -193,8 +236,7 @@ func triangle_at(pos: Vector2) -> Vector3:
 
 
 func ensure_tint() -> void:
-	if tint.is_empty():
-		tint.resize(ground_a.size())
+	_create([&"tint"])
 
 
 func _nearest_point(pos: Vector2) -> int:
@@ -220,6 +262,16 @@ func ground_at(pos: Vector2) -> int:
 	for k in range(1, shares.size()):
 		shares[0] -= shares[k]
 	return shares.find(shares.max())
+
+
+## Does a path lie at this grid point? Dirt, rock, paving, asphalt, gravel and custom grounds count, nothing grows there by itself.
+func is_path(i: int) -> bool:
+	i *= 4
+	var share := ground_a[i] + ground_a[i + 2] + ground_b[i] + ground_b[i + 1] + ground_b[i + 2]
+	for field: PackedByteArray in [ground_c, ground_d, ground_e, ground_f]:
+		if field:
+			share += field[i] + field[i + 1] + field[i + 2] + field[i + 3]
+	return share > 100
 
 
 func grass_at(pos: Vector2) -> bool:
@@ -250,13 +302,13 @@ static func _default_grass_shape(points_: int) -> PackedByteArray:
 	return word_list.to_byte_array()
 
 
-## Number of a model for grass_kind, 0 for blades (null). More than 255 do not fit, then -1.
+## Number of a model for grass_kind, 0 for blades (null). -1 if no more fit.
 func grass_index(type: TerrainGrassType) -> int:
 	if type == null:
 		return 0
 	var index := grass_types.find(type)
 	if index < 0:
-		if grass_types.size() >= 255:
+		if grass_types.size() >= GRASS_MAX:
 			return -1
 		grass_types.append(type)
 		index = grass_types.size() - 1
@@ -270,13 +322,11 @@ func grass_type_at(i: int) -> TerrainGrassType:
 
 
 func ensure_grass_kind() -> void:
-	if grass_kind.is_empty():
-		grass_kind.resize(heights.size())
+	_create([&"grass_kind"])
 
 
 func ensure_grass_shape() -> void:
-	if grass_shape.is_empty():
-		grass_shape = _default_grass_shape(heights.size())
+	_create([&"grass_shape"])
 
 
 
@@ -290,9 +340,7 @@ func water_at(pos: Vector2) -> float:
 
 ## Creates the water storage. Only with the first lake, so that dry maps stay small.
 func ensure_water() -> void:
-	if water.is_empty():
-		water.resize(heights.size())
-		water.fill(NO_WATER)
+	_create([&"water"])
 	if water_target.size() != water.size():
 		# New or from an older map: what is already there counts as a lake with its current depth.
 		water_target.resize(water.size())
@@ -309,9 +357,9 @@ func water_kind_at(pos: Vector2) -> int:
 	return water_kind[_nearest_point(pos)] if water_kind else WaterKind.LAKE
 
 
-## A pond remembers in its kind whether its water is clear and how high the shore stands above it.
-static func pond_kind(clear: bool, edge: float) -> int:
-	return WaterKind.POND + int(clear) + 2 * roundi((clampf(edge, POND_EDGE_MIN, POND_EDGE_MAX) - POND_EDGE_MIN) * 10.0)
+## A pond remembers in its kind whether its water is clear, how high the shore stands above it and whether its walls are vertical.
+static func pond_kind(clear: bool, edge: float, upright := false) -> int:
+	return WaterKind.POND + int(clear) + 2 * roundi((clampf(edge, POND_EDGE_MIN, POND_EDGE_MAX) - POND_EDGE_MIN) * 10.0) + 64 * int(upright)
 
 
 static func is_pond(kind: int) -> bool:
@@ -324,14 +372,35 @@ static func is_clear(kind: int) -> bool:
 
 ## Height of the shore above the water of a pond.
 static func pond_edge(kind: int) -> float:
-	return POND_EDGE_MIN + ((kind - WaterKind.POND) >> 1) * 0.1
+	return POND_EDGE_MIN + ((kind - WaterKind.POND & 63) >> 1) * 0.1
+
+
+static func is_upright(kind: int) -> bool:
+	return kind >= WaterKind.POND + 64
+
+
+## Where a point lies at the vertical wall of a pond: 1 in the basin, -1 on the ground beside it, 0 if there is none.
+func wall_side(i: int) -> int:
+	if wall_edge.is_empty() or wall_edge[i] == 0:
+		return 0
+	if wall_edge[i] < 128:
+		return -1
+	return 1 if water[i] > NO_WATER and is_upright(water_kind[i]) else 0
+
+
+## Like edge_byte(), but always on the same side as the water, even right at the edge.
+static func wall_byte(inside: float) -> int:
+	return maxi(edge_byte(inside), 128) if inside > 0.0 else mini(edge_byte(inside), 127)
+
+
+func ensure_walls() -> void:
+	ensure_water()
+	_create([&"wall_edge"])
 
 
 ## Creates the storage for the current, only with the first river.
 func ensure_current() -> void:
-	if current_x.size() != heights.size():
-		current_x.resize(heights.size())
-		current_z.resize(heights.size())
+	_create([&"current_x", &"current_z"])
 
 
 func set_current(i: int, v: Vector2) -> void:
@@ -380,34 +449,275 @@ func foliage_index(type: TerrainFoliageType) -> int:
 	return index
 
 
+#region Custom grounds
+
+## The number of a ground in the appearance, 0 if it stands for none there.
+func surface_of(ground: int) -> int:
+	return _number_in(ground_slots, ground, CUSTOM_FROM)
+
+
+## The ground that stands for a surface of the appearance on this map, -1 if there is none yet.
+func ground_of(surface: int) -> int:
+	return _slot_of(ground_slots, surface, CUSTOM_FROM, _is_used)
+
+
+## The same, but creates it if necessary. -1 if the map already uses as many others as it can hold.
+func take_ground(surface: int) -> int:
+	return _take_slot(&"ground_slots", surface, CUSTOM_FROM, _is_used)
+
+
+## Would take_ground() find a place?
+func has_room_for(surface: int) -> bool:
+	return _has_slot_for(ground_slots, surface, CUSTOM_FROM, _is_used)
+
+
+## The same for curbs: the number in the appearance, see TerrainAppearance.curbs().
+func curb_type_of(curb: int) -> int:
+	return _number_in(curb_slots, curb, CURB_FROM)
+
+
+func take_curb(type: int) -> int:
+	return _take_slot(&"curb_slots", type, CURB_FROM, _is_curb_used)
+
+
+func has_room_for_curb(type: int) -> bool:
+	return _has_slot_for(curb_slots, type, CURB_FROM, _is_curb_used)
+
+
+static func _number_in(slots: PackedByteArray, here: int, from: int) -> int:
+	return slots.decode_u16((here - from) * 2) if here >= from and slots else here
+
+
+static func _slot_of(slots: PackedByteArray, number: int, from: int, is_used: Callable) -> int:
+	if number < from:
+		return number
+	if slots.is_empty():
+		return number if number < from + CUSTOM_SLOTS and is_used.call(number) else -1
+	for k in CUSTOM_SLOTS:
+		if slots.decode_u16(k * 2) == number:
+			return from + k
+	return -1
+
+
+static func _has_slot_for(slots: PackedByteArray, number: int, from: int, is_used: Callable) -> bool:
+	return _slot_of(slots, number, from, is_used) >= 0 \
+			or range(from, from + CUSTOM_SLOTS).any(func(i: int) -> bool: return _number_in(slots, i, from) == 0 or not is_used.call(i))
+
+
+func _take_slot(what: StringName, number: int, from: int, is_used: Callable) -> int:
+	var slots: PackedByteArray = get(what).duplicate()
+	var there := _slot_of(slots, number, from, is_used)
+	if there >= 0:
+		return there
+	if slots.is_empty():
+		slots.resize(CUSTOM_SLOTS * 2)
+		for k in CUSTOM_SLOTS:
+			if is_used.call(from + k):
+				slots.encode_u16(k * 2, from + k)
+	var all := range(from, from + CUSTOM_SLOTS)
+	var free_slot := all.find_custom(func(i: int) -> bool: return _number_in(slots, i, from) == 0)
+	if free_slot < 0: # Painted over in the meantime? Then another one can take its place.
+		free_slot = all.find_custom(func(i: int) -> bool: return not is_used.call(i))
+	if free_slot < 0:
+		return -1
+	slots.encode_u16(free_slot * 2, number)
+	set(what, slots)
+	return from + free_slot
+
+
+## For a short time there was only one byte for each of them.
+func _set_ground_slots(value: PackedByteArray) -> void:
+	ground_slots = value
+	if value.size() == CUSTOM_SLOTS:
+		ground_slots = PackedByteArray()
+		for number in value:
+			ground_slots.append_array(PackedByteArray([number, 0]))
+
+
+## Is a custom ground painted anywhere, or could moving a line bring it back?
+func _is_used(ground: int) -> bool:
+	var i := ground - CUSTOM_FROM
+	var field: PackedByteArray = [ground_c, ground_d, ground_e, ground_f][i / 4]
+	if _is_filled(_channel(field, i % 4, 4)) or road_ground.has(ground):
+		return true
+	return lines.any(func(l: TerrainLine) -> bool:
+		if l.kind != TerrainLine.Kind.ROAD and l.kind != TerrainLine.Kind.RIVER:
+			return false
+		var per := l.ground_before.size() / maxi(l.ground_positions.size(), 1)
+		return l.settings.get(&"ground") == ground and l.kind == TerrainLine.Kind.ROAD or i + 8 < per and _is_filled(_channel(l.ground_before, i + 8, per)))
+
+
+func _is_curb_used(curb: int) -> bool:
+	return _has_curb(_channel(road_curb, 0, 4), curb) or lines.any(func(l: TerrainLine) -> bool:
+		var per := l.edge_before.size() / maxi(l.edge_positions.size(), 1) # Ground, distance and the four bytes of the curb.
+		return l.settings.get(&"curb", 0) == curb or per > 2 and _has_curb(_channel(l.edge_before, 2, per), curb))
+
+
+## Is this curb among the first bytes of curb_bytes(), no matter how high?
+static func _has_curb(bytes: PackedByteArray, curb: int) -> bool:
+	return range(0, 256, 32).any(func(high: int) -> bool: return bytes.has(curb | high))
+
+
+## Every "per"-th value of a field. As an image it takes no loop.
+static func _channel(field: PackedByteArray, channel: int, per: int) -> PackedByteArray:
+	if field.is_empty():
+		return field
+	var amount := field.size() / per
+	return Image.create_from_data(per, amount, false, Image.FORMAT_R8, field).get_region(Rect2i(channel, 0, 1, amount)).get_data()
+
+
+static func _is_filled(field: PackedByteArray) -> bool:
+	return field.count(0) < field.size()
+
+
+## The shares of the surfaces of the appearance at a point, only those above 0: number -> 1 to 255.
+func surfaces_at(i: int) -> Dictionary:
+	var out := {}
+	var first := CUSTOM_FROM
+	for field: PackedByteArray in [ground_c, ground_d, ground_e, ground_f] if ground_c else []:
+		if field and field.decode_u32(i * 4):
+			for c in 4:
+				if field[i * 4 + c] and surface_of(first + c):
+					out[surface_of(first + c)] = field[i * 4 + c]
+		first += 4
+	return out
+
+#endregion
+
+
 func ensure_custom_grounds() -> void:
-	if ground_c.is_empty():
-		ground_c.resize(ground_a.size())
-		ground_d.resize(ground_a.size())
+	_create([&"ground_c", &"ground_d"])
 
 
 ## Also the slots from 16 on.
 func ensure_more_grounds() -> void:
-	ensure_custom_grounds()
-	if ground_e.is_empty():
-		ground_e.resize(ground_a.size())
-		ground_f.resize(ground_a.size())
+	_create([&"ground_c", &"ground_d", &"ground_e", &"ground_f"])
 
 
 func ensure_slope_kinds() -> void:
-	if slope_kind.is_empty():
-		slope_kind.resize(heights.size())
+	_create([&"slope_kind"])
 
 
 func ensure_coverage() -> void:
-	if slope_coverage.is_empty():
-		slope_coverage.resize(heights.size())
+	_create([&"slope_coverage"])
 
 
 func ensure_road_edges() -> void:
-	if road_edge.is_empty():
-		road_ground.resize(heights.size())
-		road_edge.resize(heights.size())
+	_create([&"road_ground", &"road_edge"])
+
+
+func ensure_road_curbs() -> void:
+	_create([&"road_ground", &"road_edge", &"road_curb"])
+
+
+## Fields are only created when something needs them, so that simple maps stay small.
+func _create(fields: Array[StringName]) -> void:
+	for what in fields:
+		if get(what).is_empty():
+			set(what, _blank(what, heights.size()))
+
+
+## Creates a field along with those it belongs to.
+func _create_for(what: StringName) -> void:
+	match what:
+		&"ground_c", &"ground_d": ensure_custom_grounds()
+		&"ground_e", &"ground_f": ensure_more_grounds()
+		&"road_ground", &"road_edge": ensure_road_edges()
+		&"road_curb": ensure_road_curbs()
+		&"water", &"water_target", &"water_kind": ensure_water()
+		&"current_x", &"current_z": ensure_current()
+		&"wall_edge": ensure_walls()
+		_: _create([what])
+
+
+## What a field holds where nothing has been stored yet, for this many points.
+static func _blank(what: StringName, amount: int) -> Variant:
+	if what == &"grass_shape":
+		return _default_grass_shape(amount)
+	var out: Variant = PackedFloat32Array() if what in [&"heights", &"water", &"water_target"] else PackedByteArray()
+	out.resize(amount * FIELDS[what][1])
+	if what == &"water":
+		out.fill(NO_WATER)
+	elif what == &"water_kind":
+		out.fill(WaterKind.LAKE)
+	return out
+
+
+static func curb_depth(inside: float) -> int:
+	return clampi(roundi((inside + 1.0) * 51.0), 0, 255)
+
+
+## One point of road_curb. "inside" goes from -1 to 4 m, the way along the road starts over after CURB_ROUND meters, and the width
+## has steps of CURB_STEP and the height steps of CURB_RISE. terrain.gdshader reads it.
+static func curb_bytes(kind: int, inside: float, along: float, width: float, high := 0.0) -> PackedByteArray:
+	var way := posmod(roundi(along / CURB_ROUND * 2048.0), 2048)
+	return PackedByteArray([kind | clampi(roundi(high / CURB_RISE), 0, 7) << 5 if kind else 0, curb_depth(inside), way & 255, way >> 8 | clampi(roundi(width / CURB_STEP) - 1, 0, 31) << 3])
+
+
+## How far beyond its curb a grid point lies in a road, in steps of 1/510 m. Without a curb the edge of the road counts. In whole
+## numbers, as terrain.gdshader has to come to exactly the same result.
+func beyond_curb(i: int) -> int:
+	i *= 4
+	return road_curb[i + 1] * 10 - 510 - (((road_curb[i + 3] >> 3) + 1) * 51 if road_curb[i] else 0)
+
+
+## How much lower than the ground beside it a road with a raised curb lies at a grid point, in meters. "heights" does not know about
+## it, so the curb can be changed at any time. Only valid if there is a road_curb.
+func lowered(i: int) -> float:
+	var high := road_curb[i * 4] >> 5
+	return high * CURB_RISE if high and road_edge[i] >= 128 and beyond_curb(i) > 0 else 0.0
+
+
+## The same for the collision: a ramp over this many meters instead of a step.
+func lowered_ramp(i: int, ramp := CURB_RAMP) -> float:
+	var deep := lowered(i)
+	return deep * minf(beyond_curb(i) / (510.0 * ramp), 1.0) if deep else 0.0
+
+
+## Is there a vertical step between a lowered grid point and this one, which is not? No if another road goes on there.
+func is_beside_curb(i: int) -> bool:
+	return beyond_curb(i) <= 0 and (road_edge[i] < 128 or road_curb[i * 4] >= 32)
+
+
+## The height you see at this spot. Like height_at(), but roads with a raised curb lie lower and walls of ponds are vertical.
+func standing_height(pos: Vector2) -> float:
+	var high := height_at(pos)
+	if (road_curb.is_empty() and wall_edge.is_empty()) or not is_on_map(pos):
+		return high
+	var n := points()
+	var p := (pos + Vector2.ONE * size * 0.5) / CELL
+	var x := mini(int(p.x), n - 2)
+	var z := mini(int(p.y), n - 2)
+	var i := z * n + x
+	if wall_edge:
+		var sides := [i, i + 1, i + n, i + n + 1].map(wall_side)
+		if 1 in sides and -1 in sides and not 0 in sides:
+			var way := 0.0
+			var total := Vector2.ZERO # Heights and weights on the ground, then in the basin.
+			var weights := Vector2.ZERO
+			for k in 4:
+				var corner := i + k % 2 + k / 2 * n
+				var weight := (p.x - x if k % 2 else 1.0 - p.x + x) * (p.y - z if k / 2 else 1.0 - p.y + z)
+				way += edge_distance(wall_edge[corner]) * weight
+				total[int(sides[k] == 1)] += heights[corner] * maxf(weight, 0.001)
+				weights[int(sides[k] == 1)] += maxf(weight, 0.001)
+			return total[int(way > 0.0)] / weights[int(way > 0.0)]
+	if road_curb.is_empty():
+		return high
+	if road_curb[i * 4] | road_curb[i * 4 + 4] | road_curb[(i + n) * 4] | road_curb[(i + n) * 4 + 4] < 32:
+		return high
+	var deep := Vector4.ZERO
+	var beyond := Vector4.ZERO
+	var step := false
+	for k in 4:
+		var corner := i + k % 2 + k / 2 * n
+		deep[k] = lowered(corner)
+		beyond[k] = beyond_curb(corner)
+		step = step or deep[k] == 0.0 and is_beside_curb(corner)
+	var share := Vector4((1.0 - p.x + x) * (1.0 - p.y + z), (p.x - x) * (1.0 - p.y + z), (1.0 - p.x + x) * (p.y - z), (p.x - x) * (p.y - z))
+	if step:
+		return high - (deep[deep.max_axis_index()] if beyond.dot(share) > 0.0 else 0.0)
+	return high - deep.dot(share)
 
 
 ## Distance to a hard edge in meters as a byte, positive on the road. 0 is too far away to matter.
@@ -443,61 +753,6 @@ func slope_kind_at(pos: Vector2) -> int:
 	return slope_kind[_nearest_point(pos)] - 1 if slope_kind else -1
 
 
-## Number of the spawn zone at this spot, 0 without a zone.
-func zone_at(pos: Vector2) -> int:
-	return zones[_nearest_point(pos)] if zones and is_on_map(pos) else 0
-
-
-func ensure_zones() -> void:
-	if zones.is_empty():
-		zones.resize(heights.size())
-
-
-## State for write() in which this zone is no longer painted anywhere. The numbers after it move up.
-func without_zone(zone: TerrainSpawnZone) -> Dictionary:
-	var z := read(everything(), Layer.ZONES)
-	var spot := zone_types.find(zone)
-	if spot < 0:
-		return z
-	z.zone_types.remove_at(spot)
-	var create_new := PackedByteArray()
-	if z.zone_types:
-		create_new = zones.duplicate()
-		for i in create_new.size():
-			if create_new[i] > spot:
-				create_new[i] = 0 if create_new[i] == spot + 1 else create_new[i] - 1
-	z.zones = create_new
-	return z
-
-
-## All areas at this spot as bits, see area_types.
-func area_bits(pos: Vector2) -> int:
-	return areas[_nearest_point(pos)] if areas and is_on_map(pos) else 0
-
-
-func ensure_areas() -> void:
-	if areas.is_empty():
-		areas.resize(heights.size())
-
-
-## State for write() in which this area is no longer painted anywhere. The bits after it move up.
-func without_area(area: TerrainArea) -> Dictionary:
-	var z := read(everything(), Layer.AREAS)
-	var spot := area_types.find(area)
-	if spot < 0:
-		return z
-	z.area_types.remove_at(spot)
-	var create_new := PackedInt32Array()
-	if z.area_types:
-		create_new = areas.duplicate()
-		var before := (1 << spot) - 1
-		for i in create_new.size():
-			if create_new[i]:
-				create_new[i] = (create_new[i] & before) | ((create_new[i] >> (spot + 1)) << spot)
-	z.areas = create_new
-	return z
-
-
 ## The direction across a segment, to the right as seen from a to b.
 static func right_of(a: Vector2, b: Vector2) -> Vector2:
 	var d := (b - a).normalized()
@@ -522,19 +777,19 @@ func ray(start: Vector3, direction: Vector3, range_m := 2000.0) -> Vector3:
 	var before := of
 	while t <= until:
 		var p := start + direction * t
-		var spacing := p.y - height_at(Vector2(p.x, p.z))
+		var spacing := p.y - standing_height(Vector2(p.x, p.z))
 		if spacing <= 0.0:
 			if t == of:
 				return Vector3.INF # Camera below the terrain or view from the side.
 			for k in 12:
 				var center := (before + t) * 0.5
 				p = start + direction * center
-				if p.y > height_at(Vector2(p.x, p.z)):
+				if p.y > standing_height(Vector2(p.x, p.z)):
 					before = center
 				else:
 					t = center
 			p = start + direction * t
-			p.y = height_at(Vector2(p.x, p.z))
+			p.y = standing_height(Vector2(p.x, p.z))
 			return p
 		before = t
 		t += clampf(spacing * 0.25, CELL * 0.5, 8.0)
@@ -548,278 +803,89 @@ func ray(start: Vector3, direction: Vector3, range_m := 2000.0) -> Vector3:
 ## Copies the values of a region. "layers_mask" is a combination of Layer values.
 func read(region: Rect2i, layers_mask: int) -> Dictionary:
 	var z := { region = region }
-	if layers_mask & Layer.HEIGHT:
-		z.heights = _cut_f(heights, region)
-	if layers_mask & (Layer.GROUND | Layer.GRASS):
-		z.ground_a = _cut_b(ground_a, region)
-		z.ground_b = _cut_b(ground_b, region)
-		z.grass_shape = PackedByteArray() if grass_shape.is_empty() else _cut_b(grass_shape, region)
-		z.grass_kind = PackedByteArray() if grass_kind.is_empty() else _cut_z(grass_kind, region)
-		z.grass_types = grass_types.duplicate()
-		z.ground_c = PackedByteArray() if ground_c.is_empty() else _cut_b(ground_c, region)
-		z.ground_d = PackedByteArray() if ground_d.is_empty() else _cut_b(ground_d, region)
-		z.ground_e = PackedByteArray() if ground_e.is_empty() else _cut_b(ground_e, region)
-		z.ground_f = PackedByteArray() if ground_f.is_empty() else _cut_b(ground_f, region)
-		z.slope_kind = PackedByteArray() if slope_kind.is_empty() else _cut_z(slope_kind, region)
-		z.slope_coverage = PackedByteArray() if slope_coverage.is_empty() else _cut_z(slope_coverage, region)
-		z.road_ground = PackedByteArray() if road_ground.is_empty() else _cut_z(road_ground, region)
-		z.road_edge = PackedByteArray() if road_edge.is_empty() else _cut_z(road_edge, region)
-	if layers_mask & Layer.OBJECTS:
-		z.types = types.duplicate()
-		z.objects = objects.duplicate()
-	if layers_mask & Layer.WATER:
-		z.water = PackedFloat32Array() if water.is_empty() else _cut_f(water, region)
-		z.falls = falls.duplicate()
-		z.water_target = PackedFloat32Array() if water_target.is_empty() else _cut_f(water_target, region)
-		z.water_kind = PackedByteArray() if water_kind.is_empty() else _cut_z(water_kind, region)
-		z.current_x = PackedByteArray() if current_x.is_empty() else _cut_z(current_x, region)
-		z.current_z = PackedByteArray() if current_z.is_empty() else _cut_z(current_z, region)
-	if layers_mask & Layer.COLOR:
-		z.tint = PackedByteArray() if tint.is_empty() else _cut_b(tint, region)
-	if layers_mask & Layer.DECAL:
-		z.decal_types = decal_types.duplicate()
-		z.decal = decal.duplicate()
-	if layers_mask & Layer.FOLIAGE:
-		var fields: Array[PackedByteArray] = []
-		for field in foliage:
-			fields.append(_cut_z(field, region))
-		z.foliage_types = foliage_types.duplicate()
-		z.foliage = fields
-	if layers_mask & Layer.LINES:
-		z.lines = lines.duplicate()
-	if layers_mask & Layer.ZONES:
-		z.zones = PackedByteArray() if zones.is_empty() else _cut_z(zones, region)
-		z.zone_types = zone_types.duplicate()
-	if layers_mask & Layer.AREAS:
-		z.areas = PackedInt32Array() if areas.is_empty() else _cut_i(areas, region)
-		z.area_types = area_types.duplicate()
+	for what: StringName in FIELDS:
+		if layers_mask & FIELDS[what][0]:
+			z[what] = _cut(get(what), region, FIELDS[what][1])
+	for what: StringName in LISTS:
+		if layers_mask & LISTS[what]:
+			z[what] = _copy_of(get(what))
+	if z.has("foliage"):
+		for k in foliage.size():
+			z.foliage[k] = _cut(foliage[k], region, 1)
 	return z
 
 
 func write(z: Dictionary) -> void:
 	var region: Rect2i = z.region
-	if z.has("size"):
-		size = z.size
-	if z.has("heights"):
+	size = z.get("size", size)
+	connected = z.get("connected", connected)
+	for what: StringName in FIELDS:
+		if not z.has(what):
+			continue
+		var source: Variant = z[what]
 		if region == everything():
-			heights = (z.heights as PackedFloat32Array).duplicate()
-		else:
-			_set_f(heights, z.heights, region)
-	if z.has("ground_a"):
-		if region == everything():
-			ground_a = (z.ground_a as PackedByteArray).duplicate()
-			ground_b = (z.ground_b as PackedByteArray).duplicate()
-			ground_c = (z.ground_c as PackedByteArray).duplicate()
-			ground_d = (z.ground_d as PackedByteArray).duplicate()
-			ground_e = (z.ground_e as PackedByteArray).duplicate()
-			ground_f = (z.ground_f as PackedByteArray).duplicate()
-		else:
-			_set_b(ground_a, z.ground_a, region)
-			_set_b(ground_b, z.ground_b, region)
-			if z.ground_c or ground_c:
-				ensure_custom_grounds()
-				var empty := PackedByteArray()
-				empty.resize(z.ground_a.size())
-				_set_b(ground_c, z.ground_c if z.ground_c else empty, region)
-				_set_b(ground_d, z.ground_d if z.ground_d else empty, region)
-				if z.ground_e or ground_e:
-					ensure_more_grounds()
-					_set_b(ground_e, z.ground_e if z.ground_e else empty, region)
-					_set_b(ground_f, z.ground_f if z.ground_f else empty, region)
-	if z.has("grass_shape"):
-		if region == everything():
-			grass_shape = (z.grass_shape as PackedByteArray).duplicate()
-		elif z.grass_shape or grass_shape:
-			ensure_grass_shape()
-			var shape: PackedByteArray = z.grass_shape
-			if shape.is_empty(): # Back then the usual grass still grew everywhere.
-				shape = _default_grass_shape(region.get_area())
-			_set_b(grass_shape, shape, region)
-	if z.has("grass_kind"):
-		grass_types = (z.grass_types as Array[TerrainGrassType]).duplicate()
-		if region == everything():
-			grass_kind = (z.grass_kind as PackedByteArray).duplicate()
-		elif z.grass_kind or grass_kind:
-			ensure_grass_kind()
-			var kind: PackedByteArray = z.grass_kind
-			if kind.is_empty():
-				kind = PackedByteArray()
-				kind.resize(region.get_area())
-			_set_z(grass_kind, kind, region)
-	if z.has("slope_kind"):
-		if region == everything():
-			slope_kind = (z.slope_kind as PackedByteArray).duplicate()
-		elif z.slope_kind or slope_kind:
-			ensure_slope_kinds()
-			_set_z(slope_kind, z.slope_kind, region)
-	if z.has("slope_coverage"):
-		if region == everything():
-			slope_coverage = (z.slope_coverage as PackedByteArray).duplicate()
-		elif z.slope_coverage or slope_coverage:
-			ensure_coverage()
-			_set_z(slope_coverage, z.slope_coverage, region)
-	if z.has("road_edge"):
-		if region == everything():
-			road_ground = (z.road_ground as PackedByteArray).duplicate()
-			road_edge = (z.road_edge as PackedByteArray).duplicate()
-		elif z.road_edge or road_edge:
-			ensure_road_edges()
-			var without := PackedByteArray()
-			without.resize(region.get_area())
-			_set_z(road_ground, z.road_ground if z.road_ground else without, region)
-			_set_z(road_edge, z.road_edge if z.road_edge else without, region)
-	if z.has("objects"):
-		types = (z.types as Array[TerrainObjectType]).duplicate()
-		objects = (z.objects as Array[PackedFloat32Array]).duplicate()
-	if z.has("water"):
-		if region == everything():
-			water = (z.water as PackedFloat32Array).duplicate()
-			water_target = (z.water_target as PackedFloat32Array).duplicate()
-			water_kind = (z.water_kind as PackedByteArray).duplicate()
-		elif z.water or water:
-			ensure_water()
-			var mirror: PackedFloat32Array = z.water
-			if mirror.is_empty(): # When this state was created, the map had no water at all yet.
-				mirror = PackedFloat32Array()
-				mirror.resize(region.get_area())
-				mirror.fill(NO_WATER)
-			_set_f(water, mirror, region)
-			if z.water_target:
-				_set_f(water_target, z.water_target, region)
-				_set_z(water_kind, z.water_kind, region)
-	if z.has("current_x"):
-		if region == everything():
-			current_x = (z.current_x as PackedByteArray).duplicate()
-			current_z = (z.current_z as PackedByteArray).duplicate()
-		elif z.current_x or current_x:
-			ensure_current()
-			var still := PackedByteArray()
-			still.resize(region.get_area())
-			_set_z(current_x, z.current_x if z.current_x else still, region)
-			_set_z(current_z, z.current_z if z.current_z else still, region)
-	if z.has("falls"):
-		falls = (z.falls as PackedFloat32Array).duplicate()
-	if z.has("connected"):
-		connected = z.connected
-	if z.has("zones"):
-		zone_types = (z.zone_types as Array[TerrainSpawnZone]).duplicate()
-		if region == everything():
-			zones = (z.zones as PackedByteArray).duplicate()
-		else:
-			ensure_zones()
-			_set_z(zones, z.zones, region)
-	if z.has("areas"):
-		area_types = (z.area_types as Array[TerrainArea]).duplicate()
-		if region == everything():
-			areas = (z.areas as PackedInt32Array).duplicate()
-		else:
-			ensure_areas()
-			_set_i(areas, z.areas, region)
-	if z.has("tint"):
-		if region == everything():
-			tint = (z.tint as PackedByteArray).duplicate()
-		elif z.tint or tint: # Otherwise nothing was tinted and nothing will be.
-			ensure_tint()
-			var q: PackedByteArray = z.tint
-			if q.is_empty():
-				q.resize(region.get_area() * 4)
-			_set_b(tint, q, region)
-	if z.has("decal"):
-		decal_types = (z.decal_types as Array[TerrainDecalType]).duplicate()
-		decal = (z.decal as Array[PackedFloat32Array]).duplicate()
+			set(what, source.duplicate())
+		elif source or get(what):
+			if source.is_empty(): # When this state was created, the map had no such field yet.
+				if what in [&"water_target", &"water_kind"] and z.water:
+					continue # From an old version. It was a lake then, see ensure_water().
+				source = _blank(what, region.get_area())
+			_create_for(what)
+			set(what, _with_patch(get(what), source, region, FIELDS[what][1]))
+	for what: StringName in LISTS:
+		if z.has(what) and what != &"foliage":
+			set(what, _copy_of(z[what]))
 	if z.has("foliage"):
-		var type_new := z.foliage_types as Array[TerrainFoliageType]
-		var fields := z.foliage as Array[PackedByteArray]
-		foliage_types = type_new.duplicate()
-		foliage.resize(fields.size())
-		for k in fields.size():
-			if region == everything():
-				foliage[k] = fields[k].duplicate()
-			else:
-				if foliage[k].size() != heights.size():
-					foliage[k].resize(heights.size())
-				_set_z(foliage[k], fields[k], region)
-	if z.has("lines"):
-		lines = (z.lines as Array[TerrainLine]).duplicate()
+		foliage.resize(z.foliage.size())
+		for k in foliage.size():
+			if foliage[k].size() != heights.size():
+				foliage[k].resize(heights.size())
+			foliage[k] = z.foliage[k].duplicate() if region == everything() else _with_patch(foliage[k], z.foliage[k], region, 1)
 	modified = true
 
 
-func _cut_f(source: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
-	if r == everything():
-		return source.duplicate()
-	var n := points()
-	var out := PackedFloat32Array()
-	for y in range(r.position.y, r.end.y):
-		out.append_array(source.slice(y * n + r.position.x, y * n + r.end.x))
+## Copy of everything that strokes change. Fields only take up memory again once one of the two changes.
+func snapshot() -> TerrainData:
+	var out := TerrainData.new()
+	out.size = size
+	for what: StringName in FIELDS.keys() + LISTS.keys():
+		out.set(what, _copy_of(get(what)))
 	return out
 
 
-func _cut_b(source: PackedByteArray, r: Rect2i) -> PackedByteArray:
-	if r == everything():
-		return source.duplicate()
-	var n := points()
-	var out := PackedByteArray()
-	for y in range(r.position.y, r.end.y):
-		out.append_array(source.slice((y * n + r.position.x) * 4, (y * n + r.end.x) * 4))
+static func _copy_of(value: Variant) -> Variant:
+	var out: Variant = value.duplicate()
+	if value is Array and value and typeof(value[0]) >= TYPE_PACKED_BYTE_ARRAY:
+		for k in out.size(): # Otherwise both lists would hold the same arrays.
+			out[k] = out[k].duplicate()
 	return out
 
 
-func _cut_z(source: PackedByteArray, r: Rect2i) -> PackedByteArray:
-	if r == everything():
+## The part of a field that lies in this region, "per" is the number of values per point.
+func _cut(source: Variant, r: Rect2i, per: int) -> Variant:
+	if r == everything() or source.is_empty():
 		return source.duplicate()
-	var n := points()
-	var out := PackedByteArray()
+	var n := points() * per
+	var out: Variant = source.slice(0, 0)
 	for y in range(r.position.y, r.end.y):
-		out.append_array(source.slice(y * n + r.position.x, y * n + r.end.x))
+		out.append_array(source.slice(y * n + r.position.x * per, y * n + r.end.x * per))
 	return out
 
 
-func _cut_i(source: PackedInt32Array, r: Rect2i) -> PackedInt32Array:
-	if r == everything():
-		return source.duplicate()
-	var n := points()
-	var out := PackedInt32Array()
-	for y in range(r.position.y, r.end.y):
-		out.append_array(source.slice(y * n + r.position.x, y * n + r.end.x))
-	return out
-
-
-## Empty sources mean 0 everywhere.
-func _set_i(target: PackedInt32Array, q: PackedInt32Array, r: Rect2i) -> void:
-	var n := points()
-	var k := 0
-	for y in range(r.position.y, r.end.y):
-		for i in range(y * n + r.position.x, y * n + r.end.x):
-			target[i] = q[k] if q else 0
-			k += 1
-
-
-## Empty sources mean 0 everywhere.
-func _set_z(target: PackedByteArray, q: PackedByteArray, r: Rect2i) -> void:
-	var n := points()
-	var k := 0
-	for y in range(r.position.y, r.end.y):
-		for i in range(y * n + r.position.x, y * n + r.end.x):
-			target[i] = q[k] if q else 0
-			k += 1
-
-
-func _set_f(target: PackedFloat32Array, q: PackedFloat32Array, r: Rect2i) -> void:
-	var n := points()
-	var k := 0
-	for y in range(r.position.y, r.end.y):
-		for i in range(y * n + r.position.x, y * n + r.end.x):
-			target[i] = q[k]
-			k += 1
-
-
-func _set_b(target: PackedByteArray, q: PackedByteArray, r: Rect2i) -> void:
-	var n := points()
-	var k := 0
-	for y in range(r.position.y, r.end.y):
-		for i in range((y * n + r.position.x) * 4, (y * n + r.end.x) * 4):
-			target[i] = q[k]
-			k += 1
+## The field with another content in this region. Whole rows are put together, that is much faster than point by point.
+func _with_patch(field: Variant, patch: Variant, r: Rect2i, per: int) -> Variant:
+	if not r.has_area():
+		return field
+	var n := points() * per
+	var row := r.size.x * per
+	var there := r.position.y * n + r.position.x * per
+	var out: Variant = field.slice(0, there)
+	for k in r.size.y:
+		out.append_array(patch.slice(k * row, (k + 1) * row))
+		var next: int = there + n if k < r.size.y - 1 else field.size()
+		out.append_array(field.slice(there + row, next))
+		there += n
+	return out.slice(0) # While growing it reserves up to twice the memory.
 
 #endregion
 
@@ -827,94 +893,24 @@ func _set_b(target: PackedByteArray, q: PackedByteArray, r: Rect2i) -> void:
 ## Returns the map in a new size as a state for write(). The center stays where it is.
 func in_size(new_size: int) -> Dictionary:
 	var d := TerrainData.create_new(new_size)
-	var n_old := points()
-	var n_new := d.points()
-	var offset := (n_new - n_old) / 2
-	var h := d.heights
-	var a := d.ground_a
-	var b := d.ground_b
-	if water:
-		d.ensure_water()
-	if current_x:
-		d.ensure_current()
-	var w := d.water
-	if ground_c:
-		d.ensure_custom_grounds()
-	var new_foliage: Array[PackedByteArray] = []
+	var n := d.points()
+	var offset := (n - points()) / 2
+	for what: StringName in FIELDS:
+		d.set(what, _resized(get(what), n, FIELDS[what][1], FIELDS[what][2], _blank(what, 1)))
+	for z in n if offset > 0 else 0: # No tall grass in the new area.
+		for x in n:
+			if mini(x, z) < offset or maxi(x, z) >= n - offset:
+				d.ground_b[(z * n + x) * 4 + 3] = 0
+	d.ground_slots = ground_slots
+	d.curb_slots = curb_slots
+	d.grass_types = grass_types
+	d.types = types
+	d.falls = d._stretches_on_map(falls)
+	d.decal_types = decal_types
+	d.foliage_types = foliage_types
+	var still := PackedByteArray([0])
 	for field in foliage:
-		var empty := PackedByteArray()
-		empty.resize(n_new * n_new)
-		new_foliage.append(empty)
-	if tint:
-		d.ensure_tint()
-	var new_tint := d.tint
-	if zones:
-		d.ensure_zones()
-	var new_zones := d.zones
-	if areas:
-		d.ensure_areas()
-	var new_areas := d.areas
-	if ground_e:
-		d.ensure_more_grounds()
-	if slope_kind:
-		d.ensure_slope_kinds()
-	if slope_coverage:
-		d.ensure_coverage()
-	if road_edge:
-		d.ensure_road_edges()
-	if grass_shape:
-		d.ensure_grass_shape()
-	if grass_kind:
-		d.ensure_grass_kind()
-	var custom_c := d.ground_c
-	var custom_d := d.ground_d
-	for y in n_new:
-		var y_old := clampi(y - offset, 0, n_old - 1)
-		for x in n_new:
-			# New areas continue the edge values so that no ledge appears.
-			var i := y_old * n_old + clampi(x - offset, 0, n_old - 1)
-			var k := y * n_new + x
-			h[k] = heights[i]
-			if grass_kind:
-				d.grass_kind[k] = grass_kind[i]
-			if slope_kind:
-				d.slope_kind[k] = slope_kind[i]
-			if slope_coverage:
-				d.slope_coverage[k] = slope_coverage[i]
-			if road_edge:
-				d.road_ground[k] = road_ground[i]
-				d.road_edge[k] = road_edge[i]
-			var inner := y - offset == y_old and x - offset >= 0 and x - offset < n_old
-			for c in 4:
-				a[k * 4 + c] = ground_a[i * 4 + c]
-				if c < 3 or inner:
-					b[k * 4 + c] = ground_b[i * 4 + c]
-				if grass_shape:
-					d.grass_shape[k * 4 + c] = grass_shape[i * 4 + c]
-				if ground_c:
-					custom_c[k * 4 + c] = ground_c[i * 4 + c]
-					custom_d[k * 4 + c] = ground_d[i * 4 + c]
-				if ground_e:
-					d.ground_e[k * 4 + c] = ground_e[i * 4 + c]
-					d.ground_f[k * 4 + c] = ground_f[i * 4 + c]
-			if inner and water:
-				w[k] = water[i]
-				if water_target:
-					d.water_target[k] = water_target[i]
-					d.water_kind[k] = water_kind[i]
-			if inner and current_x:
-				d.current_x[k] = current_x[i]
-				d.current_z[k] = current_z[i]
-			if inner:
-				for f in foliage.size():
-					new_foliage[f][k] = foliage[f][i]
-			if inner and tint:
-				for c in 4:
-					new_tint[k * 4 + c] = tint[i * 4 + c]
-			if inner and zones:
-				new_zones[k] = zones[i]
-			if inner and areas:
-				new_areas[k] = areas[i]
+		d.foliage.append(_resized(field, n, 1, false, still))
 	var new_objects: Array[PackedFloat32Array] = []
 	for list in objects:
 		var remains := PackedFloat32Array()
@@ -922,6 +918,7 @@ func in_size(new_size: int) -> Dictionary:
 			if d.is_on_map(Vector2(list[i], list[i + 1])):
 				remains.append_array(list.slice(i, i + STEP_SIZE))
 		new_objects.append(remains)
+	d.objects = new_objects
 	var new_decals: Array[PackedFloat32Array] = []
 	for list in decal:
 		var remains := PackedFloat32Array()
@@ -929,17 +926,40 @@ func in_size(new_size: int) -> Dictionary:
 			if d.is_on_map(Vector2(list[i], list[i + 2])):
 				remains.append_array(list.slice(i, i + DECAL_STEP))
 		new_decals.append(remains)
-	return {
-		region = d.everything(), size = new_size, heights = h, ground_a = a, ground_b = b,
-		types = types.duplicate(), objects = new_objects, water = w, falls = d._stretches_on_map(falls), ground_c = custom_c, ground_d = custom_d, ground_e = d.ground_e, ground_f = d.ground_f, slope_kind = d.slope_kind, slope_coverage = d.slope_coverage, grass_shape = d.grass_shape,
-		road_ground = d.road_ground, road_edge = d.road_edge,
-		grass_kind = d.grass_kind, grass_types = grass_types.duplicate(),
-		zones = new_zones, zone_types = zone_types.duplicate(), connected = 0,
-		areas = new_areas, area_types = area_types.duplicate(),
-		water_target = d.water_target, water_kind = d.water_kind, current_x = d.current_x, current_z = d.current_z,
-		tint = new_tint, decal_types = decal_types.duplicate(), decal = new_decals,
-		foliage = new_foliage, foliage_types = foliage_types.duplicate(),
-	}
+	d.decal = new_decals
+	var out := d.total()
+	out.erase(&"lines") # Their points do not depend on the size.
+	return out
+
+
+## A field for a map with "n" points per edge around the same center. New areas continue the edge values so that no ledge
+## appears, or hold "blank".
+func _resized(source: Variant, n: int, per: int, continues: bool, blank: Variant) -> Variant:
+	if source.is_empty():
+		return source.duplicate()
+	var old := points()
+	var offset := (n - old) / 2
+	var out: Variant = source.slice(0, 0)
+	for y in n:
+		var from := clampi(y - offset, 0, old - 1) * old * per
+		var row: Variant = source.slice(from, from + old * per)
+		if offset > 0:
+			var left: Variant = _repeated(row.slice(0, per) if continues else blank, offset)
+			var right: Variant = _repeated(row.slice(-per) if continues else blank, offset)
+			if not continues and (y < offset or y >= n - offset):
+				row = _repeated(blank, old)
+			left.append_array(row)
+			left.append_array(right)
+			row = left
+		out.append_array(row.slice(maxi(-offset, 0) * per, (maxi(-offset, 0) + n) * per))
+	return out.slice(0) # While growing it reserves up to twice the memory.
+
+
+static func _repeated(point: Variant, amount: int) -> Variant:
+	var out: Variant = point.duplicate()
+	while out.size() < point.size() * amount:
+		out.append_array(out)
+	return out.slice(0, point.size() * amount)
 
 
 func _stretches_on_map(stretches: PackedFloat32Array) -> PackedFloat32Array:
@@ -1001,10 +1021,16 @@ func connect_side(side: MapSide, neighbor: TerrainData, transition := 8.0, lengt
 		ensure_water()
 	if neighbor.current_x:
 		ensure_current()
-	if neighbor.ground_c:
-		ensure_custom_grounds()
-	if neighbor.ground_e:
-		ensure_more_grounds()
+	var surfaces := {} # Next door the same number may stand for something else.
+	for l in over_there:
+		surfaces.merge(neighbor.surfaces_at(neighbor._edge_point(across, l, 0)))
+	for surface: int in surfaces:
+		if take_ground(surface) >= CUSTOM_FROM + CUSTOM_SLOTS / 2:
+			ensure_more_grounds()
+		else:
+			ensure_custom_grounds()
+	var beside_it := PackedInt32Array()
+	beside_it.resize(CUSTOM_SLOTS)
 	if neighbor.tint:
 		ensure_tint()
 	if neighbor.slope_kind:
@@ -1027,6 +1053,10 @@ func connect_side(side: MapSide, neighbor: TerrainData, transition := 8.0, lengt
 		var steepness := clampf((neighbor.heights[j] - neighbor.heights[inner]) / CELL, -1.0, 1.0)
 		var mirror := neighbor.water[j] if neighbor.water else NO_WATER
 		var sideways := 1.0 - smoothstep(0.0, float(depth), float(beside))
+		if ground_c:
+			var shares := neighbor.surfaces_at(j)
+			for c in CUSTOM_SLOTS:
+				beside_it[c] = shares.get(surface_of(CUSTOM_FROM + c), 0)
 		for t in depth:
 			var i := _edge_point(side, lengthwise, t)
 			var share := (1.0 - smoothstep(0.0, float(depth), float(t))) * sideways * _protection(side, lengthwise, t)
@@ -1042,11 +1072,11 @@ func connect_side(side: MapSide, neighbor: TerrainData, transition := 8.0, lengt
 				if c < 3:
 					ground_b[k + c] = roundi(lerpf(ground_b[k + c], neighbor.ground_b[m + c], opaque))
 				if ground_c:
-					ground_c[k + c] = roundi(lerpf(ground_c[k + c], neighbor.ground_c[m + c] if neighbor.ground_c else 0, opaque))
-					ground_d[k + c] = roundi(lerpf(ground_d[k + c], neighbor.ground_d[m + c] if neighbor.ground_d else 0, opaque))
+					ground_c[k + c] = roundi(lerpf(ground_c[k + c], beside_it[c], opaque))
+					ground_d[k + c] = roundi(lerpf(ground_d[k + c], beside_it[4 + c], opaque))
 				if ground_e:
-					ground_e[k + c] = roundi(lerpf(ground_e[k + c], neighbor.ground_e[m + c] if neighbor.ground_e else 0, opaque))
-					ground_f[k + c] = roundi(lerpf(ground_f[k + c], neighbor.ground_f[m + c] if neighbor.ground_f else 0, opaque))
+					ground_e[k + c] = roundi(lerpf(ground_e[k + c], beside_it[8 + c], opaque))
+					ground_f[k + c] = roundi(lerpf(ground_f[k + c], beside_it[12 + c], opaque))
 			if tint:
 				for c in 4:
 					tint[k + c] = roundi(lerpf(tint[k + c], neighbor.tint[m + c] if neighbor.tint else 0, opaque))

@@ -4,7 +4,7 @@ class_name TerrainFoliageType
 extends Resource
 ## Dense growth for the foliage brush, e.g. flowers, short grass or ferns. Made from models, images or both.
 
-enum Wo { LAND, UNDER_WATER }
+enum Where { LAND, UNDER_WATER }
 
 const CUSTOM_ITEMS := "res://terrain_objects/foliage"
 const BUNDLED := "res://addons/terrain_editor/foliage"
@@ -33,7 +33,7 @@ const BUNDLED := "res://addons/terrain_editor/foliage"
 @export_range(10.0, 150.0, 5.0, "suffix:m") var view_distance := 50.0: set = _set_view_distance
 @export var shadow := false: set = _set_shadow
 @export_group("Location")
-@export var where := Wo.LAND: set = _set_where_value
+@export var where := Where.LAND: set = _set_where_value
 ## Also grows on roads and paths.
 @export var on_paths := false: set = _set_on_paths
 ## Also grows in sand, e.g. dune grass.
@@ -68,6 +68,6 @@ func _set_wind(w: float) -> void: wind = w; emit_changed()
 func _set_bends_away(w: bool) -> void: bends_away = w; emit_changed()
 func _set_view_distance(w: float) -> void: view_distance = w; emit_changed()
 func _set_shadow(w: bool) -> void: shadow = w; emit_changed()
-func _set_where_value(w: Wo) -> void: where = w; emit_changed()
+func _set_where_value(w: Where) -> void: where = w; emit_changed()
 func _set_on_sand(w: bool) -> void: on_sand = w; emit_changed()
 func _set_on_paths(w: bool) -> void: on_paths = w; emit_changed()

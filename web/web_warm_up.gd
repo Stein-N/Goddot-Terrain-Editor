@@ -8,7 +8,7 @@ extends RefCounted
 
 const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
 const DecalImage := preload("web_decal.gd")
-const Catalog := preload("web_catalog.gd")
+const Options := preload("res://addons/terrain_editor/terrain_options.gd")
 const Objects := preload("web_objects.gd")
 const W := Brush.Tool
 const IMAGES := 3 ## It stays there for this many frames.
@@ -38,9 +38,9 @@ static func prepare_textures(tree: SceneTree, list: Array[TerrainAppearance], re
 
 
 ## Splits all models that can be placed and remembers them in terrain.supply. "report" receives text, progress and goal.
-static func prepare_models(terrain: TerrainWorld, catalog: Catalog, report: Callable) -> void:
+static func prepare_models(terrain: TerrainWorld, options: Options, report: Callable) -> void:
 	var scenes := {}
-	for type in catalog.objects:
+	for type in options.types:
 		for scene in type.scenes:
 			if scene:
 				scenes[scene] = true
@@ -54,7 +54,7 @@ static func prepare_models(terrain: TerrainWorld, catalog: Catalog, report: Call
 			report.call("Preparing models", there, scenes.size())
 			await terrain.get_tree().process_frame
 			dist = Time.get_ticks_usec()
-		terrain._get_template(scene)
+		terrain._objects.get_template(scene)
 		there += 1
 	report.call("Preparing models", there, scenes.size())
 
@@ -119,7 +119,7 @@ static func _wait_for_shader(tree: SceneTree) -> void:
 
 
 ## Thorough in the app (terrain.everything_ready), in the browser only the essentials and the models from the scene.
-static func run(camera: Camera3D, catalog: Catalog, terrain: TerrainWorld = null, report := Callable(), further_items: Array[Mesh] = []) -> void:
+static func run(camera: Camera3D, options: Options, terrain: TerrainWorld = null, report := Callable(), further_items: Array[Mesh] = []) -> void:
 	var thorough := terrain != null and terrain.everything_ready
 	if thorough or further_items:
 		await _draw_models(terrain, camera, report, further_items)
@@ -130,11 +130,9 @@ static func run(camera: Camera3D, catalog: Catalog, terrain: TerrainWorld = null
 	t.only_draw = true
 	t.ground_shader = 2
 	t.remember_hittable = true
-	t.spawn_monsters = false
-	t.area_music = false
 	t.parallax = false
-	t.appearance = catalog.appearance
-	t.data = _map(catalog)
+	t.appearance = options.appearance()
+	t.data = _map(options)
 	camera.get_parent().add_child(t)
 	# Close to the camera, further away many things fade out.
 	t.global_position = camera.global_position - camera.global_basis.z * 22.0 - Vector3(0, 3, 0)
@@ -143,15 +141,13 @@ static func run(camera: Camera3D, catalog: Catalog, terrain: TerrainWorld = null
 	image.terrain = t
 	t.add_child(image)
 	image.rebuild()
-	if catalog.shapes:
-		t.show_shape(Vector2.ZERO, 4.0, ImageTexture.create_from_image(catalog.shapes.values()[0]), 0.0, 1.0)
+	if options.shapes:
+		t.show_shape(Vector2.ZERO, 4.0, ImageTexture.create_from_image(options.shapes.values()[0]), 0.0, 1.0)
 	for child in t._falls.get_children():
 		if child is GPUParticles3D:
 			_kept.append(child.process_material)
-		elif child is AudioStreamPlayer3D:
-			child.queue_free()
 	# The ground has a different shader depending on the textures used.
-	var custom_items: bool = catalog.appearance != null and catalog.appearance.grounds().size() > TerrainAppearance.IS_FIXED
+	var custom_items: bool = options.appearance() != null and options.appearance().grounds().size() > TerrainAppearance.IS_FIXED
 	var grounds: Array[Material] = []
 	for kind: Array in [[8, true]] + ([[12, false], [12, true]] if custom_items else []):
 		var ground := ShaderMaterial.new()
@@ -183,14 +179,14 @@ static func _app_grounds(terrain: TerrainWorld) -> Array[Material]:
 		ground.shader = TerrainWorld._get_shader(slots, true, true, true, is_fixed, false, true, true)
 		out.append(ground)
 	var a := terrain.appearance if terrain.appearance else TerrainAppearance.new()
-	for index in a.grounds():
+	for index in TerrainWorld.ready_surfaces(a, terrain.data):
 		if a.read(index, &"texture_image"):
 			TerrainWorld._middle_color(a.read(index, &"texture_image"))
 	return out
 
 
 ## A ledge over which a river falls, next to it a lake, grass, growth, decals and each object once.
-static func _map(catalog: Catalog) -> TerrainData:
+static func _map(options: Options) -> TerrainData:
 	var d := TerrainData.create_new(64)
 	var n := d.points()
 	for i in d.heights.size():
@@ -208,7 +204,7 @@ static func _map(catalog: Catalog) -> TerrainData:
 		p.begin(d, kind[1])
 		p.dab(kind[1], 0.5)
 		p.finish()
-	for type in catalog.foliage:
+	for type in options.foliage_types:
 		var field := PackedByteArray()
 		field.resize(n * n)
 		for z in range(n / 2 - 4, n / 2 + 4):
@@ -216,8 +212,8 @@ static func _map(catalog: Catalog) -> TerrainData:
 				field[z * n + x] = 255
 		d.foliage_types.append(type)
 		d.foliage.append(field)
-	for k in catalog.objects.size():
-		var type := catalog.objects[k]
+	for k in options.types.size():
+		var type := options.types[k]
 		var pos := Vector2(k % 6 * 3.0 - 8.0, k / 6 * 3.0)
 		var list := PackedFloat32Array([pos.x, pos.y, 0.0, 1.0, 1.0, 0.0])
 		if type.kind == TerrainObjectType.Kind.CHAIN: # One straight piece and two in a curve, they are drawn differently.
@@ -226,7 +222,7 @@ static func _map(catalog: Catalog) -> TerrainData:
 			list.append_array(PackedFloat32Array([pos.x, pos.y + 1.5, 0.0, 1.0, 1.0, 0.0, b.x, b.y, 0.4, 1.0, 1.0, 0.0]))
 		d.types.append(type)
 		d.objects.append(list)
-	for type in catalog.decal.slice(0, 1):
+	for type in options.decal_types.slice(0, 1):
 		var values := PackedFloat32Array([-3.0, 0.0, 3.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0])
 		values.resize(TerrainData.DECAL_STEP)
 		d.decal_types.append(type)

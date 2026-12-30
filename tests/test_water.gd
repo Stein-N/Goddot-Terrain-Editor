@@ -84,7 +84,7 @@ func _visible_falls(d: TerrainData) -> int:
 	var mesh := t._falls.mesh
 	var tris := mesh.get_faces().size() / 3 if mesh else 0
 	# The water surface itself must not be steep anywhere, otherwise splinters stick out next to the fall.
-	for patch_area in t._water:
+	for patch_area in t._water.surfaces:
 		if patch_area.mesh:
 			var f := patch_area.mesh.get_faces()
 			for i in range(0, f.size(), 3):
@@ -259,7 +259,7 @@ func _measure_water() -> void:
 ## Values of a channel (0: before the edge, 1: in the pool) at all water points: [position, lane, time, proximity].
 func _current(t: TerrainWorld, channel: int) -> Array:
 	var out := []
-	for w in t._water:
+	for w in t._water.surfaces:
 		if w.mesh:
 			var fields := (w.mesh as ArrayMesh).surface_get_arrays(0)
 			var values: PackedFloat32Array = fields[Mesh.ARRAY_CUSTOM0 + channel]
@@ -271,7 +271,7 @@ func _current(t: TerrainWorld, channel: int) -> Array:
 ## Heights of the visible water surface at this position.
 func _water_surface(t: TerrainWorld, pos: Vector2) -> Array[float]:
 	var out: Array[float] = []
-	for w in t._water:
+	for w in t._water.surfaces:
 		if w.mesh == null or not w.mesh.get_aabb().grow(0.1).intersects_segment(Vector3(pos.x, 50, pos.y), Vector3(pos.x, -50, pos.y)):
 			continue
 		var fields := (w.mesh as ArrayMesh).surface_get_arrays(0)
@@ -315,8 +315,8 @@ func _check_transition() -> void:
 	var t := TerrainWorld.new()
 	t.data = d
 	root.add_child(t)
-	_check(t._fall_list.size() == 1, "One visible waterfall")
-	var drop: Dictionary = t._fall_list[0]
+	_check(t._falls.list.size() == 1, "One visible waterfall")
+	var drop: Dictionary = t._falls.list[0]
 	var rim: float = drop.center.x
 
 	# As wide as the river: rim of the sheet behind the edge compared with the bank before it.
@@ -355,7 +355,7 @@ func _check_transition() -> void:
 		if positions[i].x < rim:
 			cloth_before += 1
 			var v := PackedFloat32Array()
-			TerrainWorld._append_current(v, PackedFloat32Array(), t._fall_list, positions[i])
+			TerrainWorld.Waterfalls.append_current(v, PackedFloat32Array(), t._falls.list, positions[i])
 			seam = maxf(seam, maxf(absf(v[0] - tracks[i].x), absf(v[1] - tracks[i].y)))
 	var width := 0
 	while tracks[width + 1].y == tracks[0].y:
@@ -367,7 +367,7 @@ func _check_transition() -> void:
 
 	# No water hangs in the air next to the edge.
 	var has_connector := 0
-	for w in t._water:
+	for w in t._water.surfaces:
 		if w.mesh:
 			var f := (w.mesh as ArrayMesh).surface_get_arrays(0)
 			for i in f[Mesh.ARRAY_VERTEX].size():
@@ -392,7 +392,7 @@ func _check_transition() -> void:
 		var w := TerrainWorld.new()
 		w.data = e
 		root.add_child(w)
-		var f: Dictionary = w._fall_list[0]
+		var f: Dictionary = w._falls.list[0]
 		thicknesses.append(snappedf(f.thick, 0.01))
 		# The body is closed and does not reach into the cliff.
 		var front_side_: PackedVector3Array = (w._falls.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
@@ -407,7 +407,7 @@ func _check_transition() -> void:
 		_check(thickest > f.thick * 0.5 and in_rock == 0, "River %.0f m wide: %.2f m thick waterfall, clear of the rock (%d)" % [river[0] * 2, thickest, in_rock])
 		for thickness: float in [0.3, 1.0, 3.0]:
 			w.waterfall_thickness = thickness
-			w._build_falls()
+			w._falls.build()
 			air.append(snappedf(_air_at_foot(w), 0.01))
 		w.free()
 	_check(air.all(func(l: float) -> bool: return l < -0.05 and l > -0.8), "The fall ends just under water, even where the shader lifts it %s" % [air])
@@ -422,7 +422,7 @@ func _check_transition() -> void:
 	var u := TerrainWorld.new()
 	u.data = slope
 	root.add_child(u)
-	var widths := u._fall_list.map(func(f: Dictionary) -> float: return snappedf(f.a.distance_to(f.b), 0.01))
+	var widths := u._falls.list.map(func(f: Dictionary) -> float: return snappedf(f.a.distance_to(f.b), 0.01))
 	_check(widths.size() >= 2 and widths.max() - widths[0] < 0.2, "Successive falls stay equally wide %s" % [widths])
 	_check(_air_at_foot(u) < 0.0, "On a steep slope each one ends under water too (%.2f m)" % _air_at_foot(u))
 	u.free()
@@ -437,7 +437,7 @@ func _check_transition() -> void:
 		var w := TerrainWorld.new()
 		w.data = e
 		root.add_child(w)
-		var f: Dictionary = w._fall_list[1]
+		var f: Dictionary = w._falls.list[1]
 		var gradient: float = e.water_at(f.center - f.front_side * 2.0) - f.top
 		var spacing := [INF, -INF]
 		for o: Vector3 in (w._falls.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]:
@@ -481,7 +481,7 @@ func _outline(t: TerrainWorld, f: Dictionary, columns: int) -> Array[PackedByteA
 		image[z].resize(columns)
 	var lengthwise := Vector2(f.front_side.y, -f.front_side.x)
 	var patches: Array[Array] = [[t._falls.mesh, Mesh.ARRAY_TEX_UV2]]
-	for w in t._water:
+	for w in t._water.surfaces:
 		if w.mesh:
 			patches.append([w.mesh, Mesh.ARRAY_TEX_UV])
 	for patch_area in patches:
@@ -530,7 +530,7 @@ func _check_fall_edge() -> void:
 		root.add_child(t)
 		var openings := 0
 		var jump := 0.0
-		for f in t._fall_list:
+		for f in t._falls.list:
 			var columns := int((f.a.distance_to(f.b) + 3.0) / 0.05)
 			var before := [-1, -1]
 			for text_row in _outline(t, f, columns):
@@ -541,7 +541,7 @@ func _check_fall_edge() -> void:
 					if before[s] > 0 and before[s] < columns - 1 and edges[s] > 0 and edges[s] < columns - 1:
 						jump = maxf(jump, absi(edges[s] - before[s]) * 0.05)
 				before = edges
-		_check(t._fall_list.size() > 0 and openings <= 2 and jump < 0.26, "Cliff %.1f, river %.1f, %d falls: no gaps (%d), largest jump in the rim %.2f m" % [drop[0], drop[1], t._fall_list.size(), openings, jump])
+		_check(t._falls.list.size() > 0 and openings <= 2 and jump < 0.26, "Cliff %.1f, river %.1f, %d falls: no gaps (%d), largest jump in the rim %.2f m" % [drop[0], drop[1], t._falls.list.size(), openings, jump])
 		t.free()
 
 
@@ -587,10 +587,10 @@ func _check_rocks() -> void:
 	t.data = d
 	root.add_child(t)
 	var first_item := _rock_layers(t)
-	_check(t._fall_list.size() == 2 and first_item.size() >= 16, "Two waterfalls get rocks by themselves (%d)" % first_item.size())
+	_check(t._falls.list.size() == 2 and first_item.size() >= 16, "Two waterfalls get rocks by themselves (%d)" % first_item.size())
 	# Each fall relative to its own center: the patterns must differ.
 	var pattern := []
-	for f in t._fall_list:
+	for f in t._falls.list:
 		pattern.append(Rocks.distribute(f, 1.0, 0).map(func(b: Dictionary) -> Vector3: return (b.pose.origin - Vector3(f.center.x, 0, f.center.y)).snappedf(0.05)))
 	_check(pattern[0] != pattern[1], "The two look different")
 	var second_item := TerrainWorld.new()
@@ -605,7 +605,7 @@ func _check_rocks() -> void:
 	# The gaps at the sides are closed, the middle stays clear.
 	var openings := 0
 	var in_the_way := 0
-	for f in t._fall_list:
+	for f in t._falls.list:
 		var half: float = f.a.distance_to(f.b) * 0.5
 		var chunks := Rocks.distribute(f, 1.0, 7)
 		for side: float in [-1.0, 1.0]:
@@ -624,11 +624,11 @@ func _check_rocks() -> void:
 	var ray := PhysicsRayQueryParameters3D.new()
 	for i in 4:
 		await physics_frame
-	var chunks: Dictionary = Rocks.distribute(t._fall_list[0], 1.0, 7)[0]
+	var chunks: Dictionary = Rocks.distribute(t._falls.list[0], 1.0, 7)[0]
 	ray.from = chunks.pose.origin + Vector3.UP * 5.0
 	ray.to = chunks.pose.origin
 	var hit := t.get_world_3d().direct_space_state.intersect_ray(ray)
-	_check(hit and hit.collider == t._rock_body, "You cannot walk through them")
+	_check(hit and hit.collider == t._falls.rock_body, "You cannot walk through them")
 	var things: Array[RigidBody3D] = []
 	for i in 6:
 		var k := RigidBody3D.new()
@@ -650,7 +650,7 @@ func _check_rocks() -> void:
 		bottom += int(k.position.y < 1.0)
 		further += int(k.position.x > 0.0)
 		# Only a boulder that lies in its way downstream holds it back.
-		for f in t._fall_list:
+		for f in t._falls.list:
 			for b in Rocks.distribute(f, 1.0, 7):
 				var dist: Vector3 = b.pose.origin - k.position
 				has_connector += int(dist.dot(Vector3(f.front_side.x, 0, f.front_side.y)) > 0.0 and dist.length() < b.radius * 0.88 + 0.35)
@@ -662,5 +662,5 @@ func _check_rocks() -> void:
 	var custom_items := t._falls.get_children().filter(func(k: Node) -> bool: return k is MultiMeshInstance3D and not k.is_queued_for_deletion())
 	_check(custom_items.size() >= 1 and custom_items.all(func(k: MultiMeshInstance3D) -> bool: return k.material_override == null and k.multimesh.mesh not in Rocks.shapes()), "Custom models possible")
 	t.waterfall_rocks = false
-	_check(_rock_layers(t).is_empty() and t._rock_body == null and t._falls.mesh != null, "Can be switched off")
+	_check(_rock_layers(t).is_empty() and t._falls.rock_body == null and t._falls.mesh != null, "Can be switched off")
 	t.free()

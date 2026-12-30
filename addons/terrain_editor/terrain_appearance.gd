@@ -7,7 +7,7 @@ extends Resource
 ## The toolbar creates this appearance. New maps adopt it.
 const SHARED := "res://terrain_objects/appearance.tres"
 const IS_FIXED := 8 ## This many grounds are built in.
-const CUSTOM_MAX := 16 ## Custom grounds and roads together.
+const CUSTOM_MAX := 256 ## Custom grounds and roads together. A map uses at most TerrainData.CUSTOM_SLOTS of them.
 const SLOPE_MAX := 24 ## Custom slope textures.
 ## Included textures for slopes. The numbers are stored in the maps, so please only add at the end.
 ## Number 0 is also the ground "Rock". "depth" is the depth of the relief in meters.
@@ -24,10 +24,23 @@ const SLOPE_KINDS: Array[Dictionary] = [
 const SLOPE_TILE := 10.0 ## Side length of their tiles in meters.
 const SLOPE_FIXED := 8
 ## Custom slope textures are addressed like grounds, their numbers start here.
-const SLOPE := 100
+const SLOPE := 1000
 ## And from here on whatever has been replaced in the included slope textures. SLOPE_REPLACEMENT + 2 belongs to Slate.
 ## Rock face has nothing here, it is the ground "Rock".
-const SLOPE_REPLACEMENT := 200
+const SLOPE_REPLACEMENT := 2000
+## Included curbs for roads, number 1 is the first one. The numbers are stored in the maps, so please only add at the end.
+## "width" is the usual one in meters. How long a tile is follows from the shape of its texture.
+const CURB_KINDS: Array[Dictionary] = [
+	{ name = "Concrete", file = "concrete", width = 0.2 },
+	{ name = "Granite", file = "granite", width = 0.3 },
+	{ name = "Cobbles", file = "cobblestones", width = 0.3 },
+	{ name = "Bricks", file = "bricks", width = 0.2 },
+	{ name = "Sidewalk", file = "sidewalk", width = 1.5 },
+]
+const CURB_FIXED := 16 ## The first number of the custom curbs, up to there is room for included ones.
+const CURB_MAX := 256 ## A map uses at most TerrainData.CUSTOM_SLOTS of them.
+## Curbs are addressed like grounds, CURB + 1 is Concrete.
+const CURB := 3000
 
 @export_group("Colors")
 ## Recolor the included textures. No effect on custom textures.
@@ -56,12 +69,12 @@ const SLOPE_REPLACEMENT := 200
 @export var height_images: Array[Texture2D] = [null, null, null, null, null, null, null, null]: set = _set_height_images
 ## Strength of normal map and parallax for each ground, 0 to 3. Also applies to the included textures.
 @export var reliefs := PackedFloat32Array([1, 1, 1, 1, 1, 1, 1, 1]): set = _set_reliefs
-## Light edge on paving and asphalt.
-@export var curb := true: set = _set_curb
 
 @export_group("Custom types")
 ## Custom roads, paths and grounds. The painted maps depend on the order, please do not rearrange.
 @export var custom_items: Array[TerrainGroundType] = []: set = _set_custom_grounds
+## Custom curbs for roads. The painted maps depend on the order, please do not rearrange.
+@export var custom_curbs: Array[TerrainGroundType] = []: set = _set_custom_curbs
 
 @export_group("Slopes")
 ## All slopes that have nothing else painted on them get this texture.
@@ -91,6 +104,9 @@ func grounds() -> PackedInt32Array:
 
 
 func custom_entry(ground: int) -> TerrainGroundType:
+	if ground >= CURB:
+		var i := ground - CURB - CURB_FIXED
+		return custom_curbs[i] if i >= 0 and i < custom_curbs.size() else null
 	if ground >= SLOPE_REPLACEMENT:
 		return slope_replacement[ground - SLOPE_REPLACEMENT] if ground - SLOPE_REPLACEMENT < slope_replacement.size() else null
 	if ground >= SLOPE:
@@ -128,6 +144,28 @@ func free_slope() -> int:
 	return -1
 
 
+## The numbers of all usable curbs, first the included ones.
+func curbs() -> PackedInt32Array:
+	var out := PackedInt32Array(range(1, CURB_KINDS.size() + 1))
+	for i in mini(custom_curbs.size(), CURB_MAX):
+		if custom_curbs[i]:
+			out.append(CURB_FIXED + i)
+	return out
+
+
+## How long a tile of a curb is compared to its width.
+func curb_ratio(kind: int) -> float:
+	var t: Texture2D = read(CURB + kind, &"texture_image") if kind in curbs() else null
+	return t.get_width() / float(t.get_height()) if t else 0.0
+
+
+func free_curb() -> int:
+	for i in CURB_MAX:
+		if i >= custom_curbs.size() or custom_curbs[i] == null:
+			return CURB + CURB_FIXED + i
+	return -1
+
+
 ## Shows the names of the slope textures in the inspector instead of their numbers.
 func _validate_property(property: Dictionary) -> void:
 	if property.name == &"default_slope":
@@ -135,17 +173,20 @@ func _validate_property(property: Dictionary) -> void:
 		property.hint_string = ",".join(Array(slopes()).map(func(kind: int) -> String: return "%s:%d" % [slope_name(kind).replace(",", " ").replace(":", " "), kind]))
 
 
-## Reads a property of a ground: name, texture_image, normal_image, height_image, relief, size, color, lose, curb.
+## Reads a property of a ground: name, texture_image, normal_image, height_image, relief, size, color, loose.
 func read(ground: int, what: StringName) -> Variant:
 	if what == &"default_slope":
 		return default_slope
-	if ground >= SLOPE_REPLACEMENT and what != &"textursatz":
+	if ground > CURB and ground <= CURB + CURB_KINDS.size():
+		var included := CURB_KINDS[ground - CURB - 1]
+		return load("res://addons/terrain_editor/grounds/curb_%s.res" % included.file) if what == &"texture_image" else { &"relief": 1.0 }.get(what, included.get(what))
+	if ground >= SLOPE_REPLACEMENT and ground < CURB and what != &"texture_set":
 		var kind := SLOPE_KINDS[ground - SLOPE_REPLACEMENT]
 		var replacement := custom_entry(ground)
 		if what == &"name" or (what == &"color" and (replacement == null or replacement.texture_image == null)):
 			return kind[what]
 		return replacement.get(what) if replacement else { &"relief": 1.0, &"size": kind.tile }.get(what)
-	if ground >= IS_FIXED and what != &"textursatz":
+	if ground >= IS_FIXED and what != &"texture_set":
 		var type := custom_entry(ground)
 		return type.get(what) if type else null
 	match what:
@@ -153,12 +194,11 @@ func read(ground: int, what: StringName) -> Variant:
 		&"texture_image": return textures[ground] if ground < textures.size() else null
 		&"size": return texture_sizes[ground] if ground < texture_sizes.size() else 2.0
 		&"color": return colors()[ground]
-		&"textursatz": return { texture_image = read(ground, &"texture_image"), normal_image = read(ground, &"normal_image"), height_image = read(ground, &"height_image") }
+		&"texture_set": return { texture_image = read(ground, &"texture_image"), normal_image = read(ground, &"normal_image"), height_image = read(ground, &"height_image") }
 		&"normal_image": return normal_images[ground] if ground < normal_images.size() else null
 		&"height_image": return height_images[ground] if ground < height_images.size() else null
 		&"relief": return reliefs[ground] if ground < reliefs.size() else 1.0
 		&"loose": return ground < 5 or ground == 7
-		&"curb": return curb and ground in [5, 6]
 	return null
 
 
@@ -167,11 +207,11 @@ func assign(ground: int, what: StringName, value: Variant) -> void:
 	if what == &"default_slope":
 		default_slope = value
 		return
-	if what == &"textursatz":
+	if what == &"texture_set":
 		for part: StringName in value:
 			assign(ground, part, value[part])
 		return
-	if ground >= SLOPE_REPLACEMENT and custom_entry(ground) == null:
+	if ground >= SLOPE_REPLACEMENT and ground < CURB and custom_entry(ground) == null:
 		var create_new := TerrainGroundType.new()
 		create_new.name = SLOPE_KINDS[ground - SLOPE_REPLACEMENT].name
 		create_new.size = SLOPE_KINDS[ground - SLOPE_REPLACEMENT].tile
@@ -211,23 +251,18 @@ func assign(ground: int, what: StringName, value: Variant) -> void:
 				list.append(1.0)
 			list[ground] = value
 			reliefs = list
-		&"curb":
-			curb = value
 
 
 ## Fills a custom slot, or frees it with null. Other slots do not shift.
 func set_custom(ground: int, type: TerrainGroundType) -> void:
 	modified = true
-	var at_slope := ground >= SLOPE
-	var slot := ground - (SLOPE if at_slope else IS_FIXED)
-	var list := (custom_slopes if at_slope else custom_items).duplicate()
+	var field := &"custom_curbs" if ground >= CURB else &"custom_slopes" if ground >= SLOPE else &"custom_items"
+	var slot := ground - (CURB + CURB_FIXED if ground >= CURB else SLOPE if ground >= SLOPE else IS_FIXED)
+	var list: Array[TerrainGroundType] = get(field).duplicate()
 	if list.size() <= slot:
 		list.resize(slot + 1)
 	list[slot] = type
-	if at_slope:
-		custom_slopes = list
-	else:
-		custom_items = list
+	set(field, list)
 
 
 func colors() -> PackedColorArray:
@@ -258,6 +293,12 @@ func _set_custom_grounds(w: Array[TerrainGroundType]) -> void:
 	emit_changed()
 
 
+func _set_custom_curbs(w: Array[TerrainGroundType]) -> void:
+	_observe(custom_curbs, w)
+	custom_curbs = w
+	emit_changed()
+
+
 func _set_custom_slopes(w: Array[TerrainGroundType]) -> void:
 	_observe(custom_slopes, w)
 	custom_slopes = w
@@ -280,5 +321,4 @@ func _observe(older_item: Array[TerrainGroundType], newly_found: Array[TerrainGr
 			type.changed.connect(emit_changed)
 
 
-func _set_curb(w: bool) -> void: curb = w; emit_changed()
 func _set_angle(w: float) -> void: rock_from_angle = w; emit_changed()

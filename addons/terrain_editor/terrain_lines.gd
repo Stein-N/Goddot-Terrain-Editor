@@ -14,7 +14,7 @@ const HIT := 0.35 ## Two parts of a row are this close to each other, see terrai
 ## These brush values define a line.
 const SETTINGS := {
 	TerrainLine.Kind.RIVER: [&"radius", &"depth", &"depth_mode", &"depth_from", &"depth_to", &"variation_amount", &"current", &"shore_walkable", &"sandy_shore"],
-	TerrainLine.Kind.ROAD: [&"radius", &"ground", &"road_flatten", &"ends_height", &"irregular", &"irregular_shape", &"hard_edge"],
+	TerrainLine.Kind.ROAD: [&"radius", &"ground", &"road_flatten", &"ends_height", &"irregular", &"irregular_shape", &"hard_edge", &"curb", &"curb_width", &"curb_height", &"curb_ratio"],
 }
 const LAYER_ROW := Data.Layer.OBJECTS | Data.Layer.LINES
 const LAYERS_MASK := Data.Layer.HEIGHT | Data.Layer.GROUND | Data.Layer.GRASS | Data.Layer.WATER | Data.Layer.LINES
@@ -84,17 +84,20 @@ static func remember(kind: TerrainLine.Kind, brush: RefCounted, path: PackedVect
 		l.ground_after.append_array(_ground(create_new, i, per_spot))
 	spots.clear()
 	if create_new.road_edge:
-		var before := [old.road_ground, old.road_edge]
-		if old.road_edge.is_empty(): # This is the first road with a hard edge.
-			before = [PackedByteArray(), PackedByteArray()]
-			for field: PackedByteArray in before:
-				field.resize(n * n)
-		_differences(before[0], create_new.road_ground, 1, region, n, spots)
-		_differences(before[1], create_new.road_edge, 1, region, n, spots)
+		var fields: Array[StringName] = [&"road_ground", &"road_edge"]
+		if create_new.road_curb:
+			fields.append(&"road_curb")
+		var before := {}
+		for what in fields: # Empty if this is the first road of its kind.
+			before[what] = old.get(what).duplicate()
+			before[what].resize(create_new.get(what).size())
+			_differences(before[what], create_new.get(what), 4 if what == &"road_curb" else 1, region, n, spots)
 		for i: int in spots:
 			l.edge_positions.append(_target_pos(i, n))
-			l.edge_before.append_array(PackedByteArray([before[0][i], before[1][i]]))
-			l.edge_after.append_array(PackedByteArray([create_new.road_ground[i], create_new.road_edge[i]]))
+			for what in fields:
+				var per := 4 if what == &"road_curb" else 1
+				l.edge_before.append_array(before[what].slice(i * per, i * per + per))
+				l.edge_after.append_array(create_new.get(what).slice(i * per, i * per + per))
 		spots.clear()
 	if create_new.water and old.water:
 		_differences(old.water, create_new.water, 1, region, n, spots)
@@ -285,7 +288,7 @@ static func simplify_line(path: PackedVector2Array) -> PackedVector2Array:
 static func change(d: TerrainData, spot: int, create_new: TerrainLine, way := -1, added := {}) -> Dictionary:
 	if d.lines[spot].kind == TerrainLine.Kind.ROW:
 		return _change_row(d, spot, create_new, way, added)
-	var before := _copy(d)
+	var before := d.snapshot()
 	var lines: Array[TerrainLine] = d.lines.duplicate()
 	for k: int in added:
 		lines[k] = added[k]
@@ -711,15 +714,21 @@ static func _take_back(d: TerrainData, l: TerrainLine) -> Rect2i:
 					d.ground_e[i * 4 + c] = l.ground_before[k * per + 16 + c]
 					d.ground_f[i * 4 + c] = l.ground_before[k * per + 20 + c]
 		region = _extend(region, i, n)
+	var per_edge := l.edge_before.size() / maxi(l.edge_positions.size(), 1) # Ground and distance, with curbs four more.
 	if l.edge_positions:
 		d.ensure_road_edges()
+	if per_edge > 2:
+		d.ensure_road_curbs()
 	for k in l.edge_positions.size():
 		var i := _from_pos(l.edge_positions[k], n)
 		if i < 0:
 			continue
-		if d.road_ground[i] == l.edge_after[k * 2] and d.road_edge[i] == l.edge_after[k * 2 + 1]:
-			d.road_ground[i] = l.edge_before[k * 2]
-			d.road_edge[i] = l.edge_before[k * 2 + 1]
+		var here := k * per_edge
+		if d.road_ground[i] == l.edge_after[here] and d.road_edge[i] == l.edge_after[here + 1]:
+			d.road_ground[i] = l.edge_before[here]
+			d.road_edge[i] = l.edge_before[here + 1]
+			for c in per_edge - 2:
+				d.road_curb[i * 4 + c] = l.edge_before[here + 2 + c]
 		region = _extend(region, i, n)
 	if l.water_positions:
 		d.ensure_water()
@@ -798,18 +807,8 @@ static func _do_touch(a: TerrainLine, b: TerrainLine, covering := false) -> bool
 	return false
 
 
-const FIELDS: Array[StringName] = [&"heights", &"ground_a", &"ground_b", &"ground_c", &"ground_d", &"ground_e", &"ground_f", &"slope_kind", &"slope_coverage", &"road_ground", &"road_edge", &"grass_shape", &"grass_kind", &"grass_types", &"water", &"water_target", &"water_kind", &"current_x", &"current_z", &"falls", &"lines"]
-
-static func _copy(d: TerrainData) -> TerrainData:
-	var k := TerrainData.new()
-	k.size = d.size
-	for what in FIELDS:
-		k.set(what, d.get(what).duplicate())
-	return k
-
-
 static func _adopt(d: TerrainData, of: TerrainData) -> void:
-	for what in FIELDS:
+	for what: StringName in Data.FIELDS.keys() + Data.LISTS.keys():
 		d.set(what, of.get(what))
 
 

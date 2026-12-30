@@ -292,12 +292,12 @@ func _check_waves() -> void:
 		await physics_frame
 	var fast := Waves._rings.size()
 	_check(fast > 10, "Swimming leaves a wake (%d rings)" % fast)
-	var circle: Vector4 = t._water_material.get_shader_parameter(&"ring_circle")
-	_check(circle.w > 10.0 and second_item._water_material.get_shader_parameter(&"ring_circle") == circle, "The shader of both maps receives them")
+	var circle: Vector4 = t._water.material.get_shader_parameter(&"ring_circle")
+	_check(circle.w > 10.0 and second_item._water.material.get_shader_parameter(&"ring_circle") == circle, "The shader of both maps receives them")
 	k.position = Vector3(0, 5, 20)
 	for i in 200:
 		await physics_frame
-	_check(Waves._rings.is_empty() and t._water_material.get_shader_parameter(&"ring_circle").w == 0.0, "After that the water becomes smooth again")
+	_check(Waves._rings.is_empty() and t._water.material.get_shader_parameter(&"ring_circle").w == 0.0, "After that the water becomes smooth again")
 	for i in 200:
 		t.make_wave(Vector3(22, 0, 0))
 	t.make_wave(Vector3(0, 0, 20))
@@ -348,7 +348,7 @@ func _measure_tempo() -> void:
 	for i in 200:
 		Waves._image = -1
 		Waves.further(0.0)
-		Waves.apply_settings(t._water_material)
+		Waves.apply_settings(t._water.material)
 	print("  64 rings per frame: %.1f us" % ((Time.get_ticks_usec() - a) / 200.0))
 	k.free()
 	t.free()

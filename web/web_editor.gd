@@ -1,39 +1,28 @@
 extends Node3D
 ## Terrain editor for the browser. Paints with the same brush as the add-on and hands out the map as a .res file.
 ##
-## The toolbar is HTML and lives in huelle.html. Pointers and commands come from there, because only the browser knows
+## The toolbar is HTML and lives in shell.html. Pointers and commands come from there, because only the browser knows
 ## whether a pen, a finger or a mouse touches the picture. The pen paints, fingers move the camera.
-## Spawn zones, areas and building sites are missing here: they need scenes and files from the Godot project.
 ##
 ## Up to four connected maps come from Godot at once. A stroke across the border paints on all maps that it
 ## reaches and that are currently visible, each with its own brush.
 
 const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
-const BrushShape := preload("res://addons/terrain_editor/terrain_brush_shape.gd")
+const Cursor := preload("res://addons/terrain_editor/terrain_cursor.gd")
 const Package := preload("res://addons/terrain_editor/terrain_package.gd")
-const Catalog := preload("web_catalog.gd")
+const Options := preload("res://addons/terrain_editor/terrain_options.gd")
+const Edits := preload("res://addons/terrain_editor/terrain_edits.gd")
+const BuildingSite := preload("res://addons/terrain_editor/terrain_building_site.gd")
 const DecalImage := preload("web_decal.gd")
 const WarmUp := preload("web_warm_up.gd")
-const LineImage := preload("web_lines.gd")
+const LineEditor := preload("res://addons/terrain_editor/terrain_line_editor.gd")
 const Lines := preload("res://addons/terrain_editor/terrain_lines.gd")
 const World := preload("web_world.gd")
 const Borders := preload("res://addons/terrain_editor/terrain_borders.gd")
 const Objects := preload("web_objects.gd")
-const Slopes := preload("res://addons/terrain_editor/terrain_slopes.gd")
+const Tools := preload("res://addons/terrain_editor/terrain_tools.gd")
 const W := Brush.Tool
-const TOOLS := {
-	higher = W.RAISE, lower = W.LOWER, smoothing = W.SMOOTH, flattening = W.FLATTEN, plateau = W.PLATEAU, ramp = W.RAMP, slope = W.SLOPE,
-	ground = W.GROUND, road = W.ROAD, tint = W.TINT, decal = W.DECAL,
-	river = W.RIVER, lake = W.LAKE, sea = W.SEA, shore = W.SHORE,
-	slope_texture = W.SLOPE_TEXTURE, wall = W.WALL, jetty = W.JETTY, bridge = W.BRIDGE, tree = W.TREE, bush = W.BUSH, plant = W.PLANT, item = W.OBJECT,
-	scattering = W.SCATTER, foliage = W.FOLIAGE, grass = W.GRASS,
-	eraser = W.ERASER, line = W.LINE, connection = W.CONNECT, shifting = W.SELECTION,
-}
-const ROWS := [W.WALL, W.JETTY, W.BRIDGE, W.BUSH, W.PLANT, W.OBJECT] ## All of them place a row, just from different types.
 enum Tut { PAINTS, DRAGS_LINE, STAMPS, STICKS_TO, DRAGS_POINT, DRAGS_PATCH, DRAGS_OBJECT, DRAGS_WATER } ## What the currently active pointer is doing.
-const COLOR := Color(1.0, 0.95, 0.4)
-const COLOR_REMOVE := Color(1.0, 0.4, 0.35)
-const COLOR_SMOOTH := Color(0.45, 0.8, 1.0)
 const SAFE_COPY := "user://safe_copy.res" ## Lives in the browser's storage and comes back after reloading.
 const UNSENT := "user://unsent.bin" ## The same if the map comes from Godot: the state that is still missing there.
 const IMAGES := 60 ## The editor draws no more frames per second than this, which saves battery and keeps the tablet cool.
@@ -41,19 +30,26 @@ const REST: Array[Vector2i] = [Vector2i(60, 10), Vector2i(15, 30)] ## After this
 const BRUSH_PATH := 6.0 ## Pen points closer together than this are dropped while painting, in points on the screen.
 const STEPS := 60 ## This many strokes can be undone.
 const EDGE_RANGE := 12.0 ## How far a stroke reaches beyond the brush at most, for example with shores and embankments.
-const NO_SLIDER := 0.5 ## Radius for tools without a size, as in the add-on.
 
 @onready var _camera: Camera3D = $Camera
 
-var _web: Object ## The interface: "terrainWeb" from huelle.html in the browser, app/app_web.gd in the app, otherwise null.
+var _web: Object ## The interface: "terrainWeb" from shell.html in the browser, app/app_web.gd in the app, otherwise null.
 var _parts := Callable() ## Only in the app: returns custom models and images for their checksum.
-var _catalog: Catalog
+var _options := Options.new() ## All settings and the controls for them, the same as in Godot.
+var _cursor := Cursor.new(_options)
+var _edits := Edits.new() ## Changed types and textures.
+var _appearance: TerrainAppearance
 var _worlds: Array[World] = []
-var _w: World ## The selected map. The last stroke began on it, and the menu applies to it.
+var _w: World: ## The selected map. The last stroke began on it, and the menu applies to it.
+	set(value):
+		_w = value
+		_options.terrain = value.terrain
+		_options.shader = value.settings.get(&"ground_shader", 0)
+		_controls_old = true
 var _below: World ## The map under the pointer.
 var _terrain: TerrainWorld:
 	get: return _w.terrain
-var _lines: LineImage:
+var _lines: LineEditor:
 	get: return _w.lines
 var _brush: Brush:
 	get: return _w.brush
@@ -62,30 +58,12 @@ var _scaling := 1.0
 var _arrival: Array[Dictionary] = [] ## Maps from Godot that still have to be set up.
 var _borders: Borders ## Between all visible maps, null: search again first.
 var _border_worlds: Array[World] = []
-var _active_tool: int = W.RAISE
-
-## Settings from the toolbar, see E in huelle.html. The type of the initial value determines how it is read.
-var _e := {
-	size = 8.0, strength = 40.0, smoothing_strength = 50.0, angular = false, reverse = false, smoothing = false, straight = false, angle = false,
-	ground = 1, step_height = 2.0, limited = false, shape = "", stamps = true, stamp_height = 6.0, shape_rotation = 0.0, shape_randomize = false,
-	steepness = false, steepness_from = 0.0, steepness_to = 30.0, use_fixed_height = false, fixed_height = 0.0, picks_height = false,
-	slope = 0, unrest = 40.0, slope_transition = 2.0, road_flatten = true, road_irregular = 0.0, road_hard = false, also_ground = false,
-	depth_mode = 0, depth = 1.5, depth_from = 1.0, depth_to = 3.0, variation_amount = 25.0, walkable = true, current = 1.0, sandy_shore = true,
-	pond = false, pond_clear = true, pond_edge = 0.6, pond_bed = 1,
-	foliage = "0", scattering = "", only_suitable = true, type = 0, spacing = 3.0, rows = 1, decal = 0, dispersion = 0.0,
-	color = "#b89e4d", side = 0, transition = 10.0, borders = false,
-	finger = false, pressure = true, objects = true, names = true, object_rotates = false, lines = 0.0, snaps = false,
-	grass_model = -1, model_density = 5.0, model_height = 0.5, model_width = 100.0,
-	grass_blades = TerrainData.GRASS_BLADES, grass_tuft = TerrainData.GRASS_TUFT, grass_height = TerrainData.GRASS_HEIGHT, grass_width = TerrainData.GRASS_WIDTH,
-	tree_size = 100.0, tree_rotation = 0.0, tree_randomize = true,
-	patch_area = false, outline = false, equal_sided = false, patch_height = 2.0, patch_edge = 3.0,
-}
-var _slopes: Slopes ## The slopes of the selected map, only with the tool for them.
-var _slope_state := []
-var _slope_index := -1
-var _tree_model := 0 ## Model and size of the next tree, see _randomize_tree().
-var _tree_factor := 1.0
-var _tint_shape: Image
+var _active_tool: int:
+	get: return _options.active_tool
+var _controls_old := false ## The page still shows the previous controls.
+var _page_ready := false
+var _pictures_sent := {} ## The page has these images already.
+var _docking := LineEditor.Docking.new()
 
 var _pointer := {} ## Number of the pointer -> { kind, pos, key_event, rests }. "pos" goes from 0 to 1 across the picture.
 var _painter := -1 ## This pointer is painting right now.
@@ -112,8 +90,6 @@ var _sticker_open: Array[Dictionary] = [] ## Parts of a step whose decals only f
 var _backlog := PackedStringArray() ## Messages whose turn only comes afterwards.
 var _hit := {} ## Surface under the pointer while applying decals, with its map as "world".
 var _last_hit := {}
-var _shape_texture: ImageTexture
-var _shape_for := []
 
 var _objects := Objects.new() ## What else is in the scene in Godot.
 var _sent_objects := []
@@ -154,7 +130,8 @@ var _report_in := 0.0
 
 func _enter_tree() -> void:
 	# Both must be set before the terrain builds itself.
-	_catalog = Catalog.new()
+	TerrainConnector.in_editor = true
+	_connect_options()
 	var t: TerrainWorld = $TerrainWorld
 	t.remember_hittable = true
 	t.only_draw = true
@@ -171,7 +148,7 @@ func _enter_tree() -> void:
 			_arrival = _take_package(Marshalls.base64_to_raw(package))
 	if _arrival and not t.everything_ready: # In the app only once the models are prepared.
 		t.data = _arrival[0].data
-	t.appearance = _catalog.appearance
+	t.appearance = _appearance
 
 
 func _ready() -> void:
@@ -194,7 +171,7 @@ func _ready() -> void:
 		_sharpness_min = minf(0.8 / density, 1.0)
 	if _terrain.everything_ready:
 		_is_loading = true
-		await WarmUp.prepare_models(_terrain, _catalog, _report_progress)
+		await WarmUp.prepare_models(_terrain, _options, _report_progress)
 	_set_on_ground(_arrival)
 	_arrival = []
 	if _worlds.size() > 1:
@@ -202,9 +179,9 @@ func _ready() -> void:
 	else:
 		_place_camera()
 	if _web:
-		await WarmUp.run(_camera, _catalog, _terrain, _report_progress, _objects.meshes())
+		await WarmUp.run(_camera, _options, _terrain, _report_progress, _objects.meshes())
 		_is_loading = false
-		_web.ready(_catalog.as_json(), _w.name)
+		start_page()
 		if _godot:
 			_web.unsent(_unsent)
 			if _old_revision:
@@ -235,6 +212,8 @@ func _process(delta: float) -> void:
 				_handle_messages(_backlog[i])
 			i += 1
 		_backlog = _backlog.slice(i)
+	if _controls_old and _page_ready:
+		_show_controls()
 	if _painter >= 0 and _tut == Tut.PAINTS:
 		_paint_further(minf(delta, 0.1))
 	if _band_new:
@@ -346,50 +325,199 @@ func _handle_messages(text_row: String) -> void:
 			_take_pointer(t[1], t[2].to_int(), t[3], Vector2(t[4].to_float(), t[5].to_float()), t[6].to_float(), t[7].to_int(), t[8] == "1", t[9] == "1")
 		"r": # Mouse wheel
 			_zoom_in(exp(t[1].to_float() * 0.0015))
-		"e": # Setting
-			_apply_settings(t[1], t[2])
+		"o": # Control: ID, 1 as long as it is being dragged and then 2, value as JSON
+			if t[2] == "2":
+				_controls_old = true
+				return
+			if t[2] == "0":
+				_finish_everything()
+			_options.act(t[1], JSON.parse_string(text_row.split("|", true, 3)[3]), t[2] == "1")
+		"f": # Files for a control
+			_take_files(t[1], String(_web.opened()))
 		"b": # Command
 			_command(t[1], text_row.split("|", true, 2)[2])
 
 
-func _apply_settings(what: String, value: String) -> void:
-	if what == "active_tool":
-		_finish_everything()
-		_active_tool = TOOLS.get(value, W.RAISE)
-		for w in _worlds:
-			w.lines.on = _active_tool == W.LINE
-			w.lines.connects = false
-			w.image.show_preview(null, {}, {})
-		_choose_slope(-1)
-		_objects.on = _active_tool == W.SELECTION
-		_report_objects()
-		if _active_tool == W.SLOPE_TEXTURE:
-			_read_slopes()
-	elif _e.has(what):
-		if what == "borders" and value == "1" and not _e.borders:
-			_match_borders()
-		match typeof(_e[what]):
-			TYPE_BOOL: _e[what] = value == "1"
-			TYPE_INT: _e[what] = value.to_int()
-			TYPE_FLOAT: _e[what] = value.to_float()
-			_: _e[what] = value
-	match what:
-		"objects":
-			_objects.visible = _e.objects
-			_objects.grips.queue_redraw()
-		"names":
-			_objects.names = _e.names
-		"object_rotates":
-			_objects.rotates = _e.object_rotates
-		"lines":
+func _connect_options() -> void:
+	_options.on_touch = true
+	_options.own = _edits.keep_files
+	_options.store = func(type: Resource, _folder: String, _stem: String) -> Resource:
+		type.set_meta(&"key", Edits.NEW + "%08x%08x" % [randi(), randi()])
+		_edits.remember(type, &"name")
+		_modified([])
+		return type
+	_options.save = _edits.remember
+	_options.get_appearance = func() -> TerrainAppearance:
+		if _terrain.appearance == null:
+			_appearance = TerrainAppearance.new()
 			for w in _worlds:
-				w.terrain.show_contour_lines(_e.lines)
-		"snaps":
-			for w in _worlds:
-				w.lines.snaps = _e.snaps
-			_objects.snaps = _e.snaps
-		"finished": _report_depth() # The toolbar has sent everything that belongs together.
+				if w.terrain.appearance == null:
+					w.terrain.appearance = _appearance
+		return _terrain.appearance
+	_options.count_maps = func() -> int: return _visible_items().size()
+	_options.has_neighbor = func(side: int) -> bool: return _world_beside(side) != null
+	_options.changed.connect(func() -> void: _controls_old = true)
+	_options.tool_switched.connect(_tool_switched)
+	_options.adjusted.connect(_show_brush)
+	_options.value_set.connect(func(id: String, value: Variant) -> void:
+		if _web:
+			_web.value(id, value))
+	_options.hint_set.connect(func(id: String, text: String, warns: bool) -> void:
+		if _web:
+			_web.hint_text(id, text, warns))
+	_options.reported.connect(func(text: String, error: bool) -> void:
+		if error:
+			_hint(text)
+		else:
+			_notice(text))
+	_options.edited.connect(_edit_type)
+	_options.requested.connect(_requested)
+	_options.load_types()
+	if ResourceLoader.exists(TerrainAppearance.SHARED):
+		_appearance = load(TerrainAppearance.SHARED) as TerrainAppearance
+	_docking.all = func() -> Array: return _objects.connectors.values()
+	_docking.path_of = func(v: TerrainConnector) -> String: return _objects.connectors.find_key(v)
+	_docking.find = func(path: String) -> TerrainConnector: return _objects.connectors.get(path)
+
+
+func _tool_switched() -> void:
+	_finish_everything()
+	for w in _worlds:
+		w.lines.on = _active_tool == W.LINE
+		w.lines.connects = false
+		w.image.show_preview(null, {}, {})
+	_choose_slope(-1)
+	_objects.on = _active_tool == W.SELECTION
+	_report_objects()
+	if _active_tool == W.SLOPE_TEXTURE:
+		_read_slopes()
 	_show_brush()
+
+
+## Tells a page that has just loaded everything it needs.
+func start_page() -> void:
+	_page_ready = true
+	_pictures_sent.clear()
+	_web.ready(_w.name)
+	_report_objects()
+	_controls_old = true
+
+
+## Sends the page everything it shows. Images only travel once.
+func _show_controls() -> void:
+	_controls_old = false
+	var view: Dictionary = _as_plain(_options.view())
+	var pictures := {}
+	for key: String in _options.images:
+		if not _pictures_sent.has(key):
+			_pictures_sent[key] = true
+			var image := _options.images[key].duplicate() as Image
+			if image.get_width() > 72:
+				image.resize(72, 72, Image.INTERPOLATE_LANCZOS)
+			pictures[key] = "data:image/png;base64," + Marshalls.raw_to_base64(image.save_png_to_buffer())
+	view.merge({ pictures = pictures, draws = _options.draws_line() or _active_tool == W.RAMP, straight = _options.straight or _active_tool == W.RAMP, hides_ink = _options.angle or _options.draws_outline() })
+	_web.controls(JSON.stringify(view))
+
+
+## JSON does not know colors.
+static func _as_plain(value: Variant) -> Variant:
+	if value is Color:
+		return "#" + value.to_html(false)
+	if value is Array:
+		return value.map(_as_plain)
+	if value is Dictionary:
+		var out := {}
+		for key: String in value:
+			out[key] = _as_plain(value[key])
+		return out
+	return value
+
+
+## Files from the device as JSON, each { name, data } with Base64.
+func _take_files(id: String, content: String) -> void:
+	_finish_everything()
+	var list: Variant = JSON.parse_string(content)
+	var files := []
+	for f: Variant in list if list is Array else []:
+		var name_ := String(f.name).get_file()
+		var bytes := Marshalls.base64_to_raw(f.data)
+		if bytes.size() > Edits.MAX_FILE:
+			_hint("%s is too large. At most %d MB fit." % [name_, Edits.MAX_FILE / 1048576])
+			continue
+		var file: Resource = _read_content(bytes) if name_.get_extension() == "res" else Edits.file_from({ name = name_, bytes = bytes })
+		if file:
+			files.append(file)
+		elif name_.get_extension() != "res":
+			_hint("%s cannot be read. Models have to be GLB files." % name_)
+	if files:
+		_options.take_files(id, files)
+
+
+## Calls a change to a type or a texture and remembers it as a step.
+func _edit_type(title: String, redo: Callable, undo: Callable, merge: bool) -> void:
+	redo.call()
+	if merge and _back and _back[-1].get("title", "") == title:
+		_back[-1].edit[0] = redo
+		_ahead.clear()
+	else:
+		_remember_step({ parts = [], edit = [redo, undo], title = title })
+	_after_edit()
+
+
+func _after_edit() -> void:
+	for w in _worlds:
+		w.image.rebuild() # The decals do not notice it themselves.
+	_modified([])
+
+
+## What the controls cannot do themselves.
+func _requested(what: StringName, value: Variant) -> void:
+	match what:
+		&"line": _adjust_line(value)
+		&"connects":
+			_lines.connects = value and _lines.index >= 0
+			_report_line()
+		&"detach": _lines.detach()
+		&"remove_point": _lines.delete_point()
+		&"remove_line": _lines.assign(null)
+		&"slope_index": _choose_slope(value)
+		&"slope_texture": _set_slope_texture(value)
+		&"new_map": _begin_neighbor()
+		&"match_file": _connect_side(value)
+		&"match_borders":
+			var amount := _match_borders()
+			_notice("%d maps matched." % amount if amount else "All visible borders already match.")
+		&"holds_borders":
+			if value:
+				_match_borders()
+		&"map_size": _change_size(int(value))
+		&"grid": _change_settings([_w], &"grid_size", int(value))
+		&"shader": _change_settings(_worlds.duplicate(), &"ground_shader", int(value))
+		&"contour_lines":
+			for w in _worlds:
+				w.terrain.show_contour_lines(value)
+		&"snaps":
+			for w in _worlds:
+				w.lines.snaps = value
+			_objects.snaps = value
+		&"show_objects":
+			_objects.visible = value
+			_objects.grips.queue_redraw()
+		&"show_names": _objects.names = value
+		&"object_rotates": _objects.rotates = value
+		&"object_models": _web.ask_models()
+		&"object": # Selected from the list: look at it right away.
+			_objects.choose(clampi(int(value), -1, _objects.list.size() - 1))
+			if _objects.index >= 0:
+				_target = _objects.list[_objects.index].pose * (_objects.list[_objects.index].box as AABB).get_center()
+				_spacing = clampf((_objects.list[_objects.index].box as AABB).size.length() * 6.0, 8.0, 80.0)
+				_place_camera()
+			_report_objects()
+		_ when _objects.index >= 0:
+			match what:
+				&"object_undo": _set_object(_objects.list[_objects.index].previous) # To where it is in Godot.
+				&"object_ground": _set_object(_objects.on_ground())
+				&"fit_ground": _fit_ground()
 
 
 func _command(what: String, value: String) -> void:
@@ -410,7 +538,7 @@ func _command(what: String, value: String) -> void:
 		"size":
 			_change_size(value.to_int())
 		"open_file":
-			var map := _read_content(String(_web.opened()))
+			var map := _read_content(Marshalls.base64_to_raw(String(_web.opened())))
 			if map and _worlds.size() > 1 and map.size != _terrain.data.size:
 				_hint("Only a map of %d × %d m fits here next to the others. This one is %d × %d m." % [_terrain.data.size, _terrain.data.size, map.size, map.size])
 			elif map:
@@ -420,6 +548,7 @@ func _command(what: String, value: String) -> void:
 		"sending":
 			for w in _worlds:
 				w.sent_at = w.strokes
+			_edits.mark_sent()
 			_sent_objects = _objects.moved_items()
 			_web.at_godot(Marshalls.raw_to_base64(_response()))
 		"sent":
@@ -428,19 +557,6 @@ func _command(what: String, value: String) -> void:
 			var maps := _take_package(Marshalls.base64_to_raw(String(_web.package())), false)
 			if maps:
 				_take_fetched(maps)
-		"item": # Selected from the list: look at it right away.
-			_objects.choose(clampi(value.to_int(), -1, _objects.list.size() - 1))
-			if _objects.index >= 0:
-				_target = _objects.list[_objects.index].pose * (_objects.list[_objects.index].box as AABB).get_center()
-				_spacing = clampf((_objects.list[_objects.index].box as AABB).size.length() * 6.0, 8.0, 80.0)
-				_place_camera()
-			_report_objects()
-		"object_undo": # To where it is in Godot.
-			if _objects.index >= 0:
-				_set_object(_objects.list[_objects.index].previous)
-		"object_ground":
-			if _objects.index >= 0:
-				_set_object(_objects.on_ground())
 		"old_revision":
 			_take_old_revision()
 		"camera":
@@ -450,42 +566,6 @@ func _command(what: String, value: String) -> void:
 			_show_field(_w.patch_area())
 		"map_visible":
 			_toggle_map(_worlds[clampi(value.get_slice("|", 0).to_int(), 0, _worlds.size() - 1)], value.ends_with("|1"))
-		"matching":
-			_web.matched(_match_borders())
-		"attach_map":
-			var neighbor := _read_content(String(_web.opened()))
-			if neighbor:
-				_connect_side(neighbor)
-		"neighbor":
-			_begin_neighbors()
-		"shape_image":
-			_take_shape_image(String(_web.opened()))
-		"tint_shape":
-			_tint_shape = _read_image(String(_web.opened()))
-			if _tint_shape:
-				_tint_shape.convert(Image.FORMAT_RGBA8)
-				_tint_shape.resize(128, 128, Image.INTERPOLATE_LANCZOS)
-			_web.tint_shape(_tint_shape != null)
-		"remove_tint_shape":
-			_tint_shape = null
-			_web.tint_shape(false)
-		"line":
-			_adjust_line(value)
-		"line_new":
-			_lines.apply_settings({})
-		"slope":
-			_choose_slope(value.to_int())
-		"slope_texture":
-			_set_slope_texture(value.to_int())
-		"connecting":
-			_lines.connects = value == "1" and _lines.index >= 0
-			_report_line()
-		"remove_line":
-			_lines.assign(null)
-		"detaching":
-			_lines.detach()
-		"remove_point":
-			_lines.delete_point()
 
 #endregion
 
@@ -504,7 +584,7 @@ func _take_pointer(operation: String, index: int, kind: String, pos: Vector2, pr
 			else: # Mouse or pen is only hovering.
 				_find_pos(pos)
 				_show_brush(shift, strg)
-		"up", "way":
+		"up", "cancel":
 			if index == _painter:
 				if operation == "up" and _tut != Tut.STICKS_TO:
 					_drag(pos)
@@ -522,7 +602,8 @@ func _take_pointer(operation: String, index: int, kind: String, pos: Vector2, pr
 
 
 func _set_at_start(index: int, kind: String, pos: Vector2, pressure: float, key_event: int, shift: bool, strg: bool) -> void:
-	var paints: bool = (kind == "pen" or (kind == "mouse" and key_event == 0) or (kind == "touch" and _e.finger)) and _active_tool != W.CONNECT
+	_options.close()
+	var paints: bool = (kind == "pen" or (kind == "mouse" and key_event == 0) or (kind == "touch" and _options.finger)) and _active_tool != W.CONNECT
 	if kind == "touch" and _painter >= 0:
 		if _pointer[_painter].kind != "touch":
 			_pointer[index] = { kind = kind, pos = pos, key_event = key_event, rests = true } # The palm of the hand while painting with the pen.
@@ -538,7 +619,7 @@ func _set_at_start(index: int, kind: String, pos: Vector2, pressure: float, key_
 	if _painter >= 0:
 		_finish_stroke()
 	_find_pos(pos)
-	if not _begin(index, pos, pressure, shift != _e.reverse, shift, strg):
+	if not _begin(index, pos, pressure, shift != _options.reverse, shift, strg):
 		return
 	for other: int in _pointer:
 		if other != index:
@@ -562,7 +643,7 @@ func _begin(index: int, image: Vector2, pressure: float, reverse: bool, shift: b
 		_tut = Tut.DRAGS_POINT
 		return true
 	if _active_tool == W.DECAL:
-		if _hit.is_empty() or _catalog.decal.is_empty():
+		if _hit.is_empty() or _options.decal_type == null:
 			return false
 		_choose_world(_hit.world)
 		_painter = index
@@ -574,32 +655,29 @@ func _begin(index: int, image: Vector2, pressure: float, reverse: bool, shift: b
 		return true
 	if _pos == Vector2.INF:
 		return false
-	if _e.picks_height:
-		_e.picks_height = false
-		_e.use_fixed_height = true
-		_e.fixed_height = snappedf(_below.terrain.data.height_at(_below.local(_pos)), 0.05)
-		_web.height_picked(_e.fixed_height)
+	if _options.picks_height:
+		_options.adopt_height(_below.terrain.data.height_at(_below.local(_pos)))
 		_pointer[index].rests = true
 		return true
 	_choose_world(_below)
 	if _active_tool == W.SLOPE_TEXTURE:
 		_read_slopes()
-		_choose_slope(_slopes.at(_w.local(_pos)))
+		_choose_slope(_options.slopes.at(_w.local(_pos)))
 		_pointer[index].rests = true
 		return true
 	if _color_remains:
 		_remove_band()
 	_painter = index
 	_pressure = pressure
-	_reversed = reverse
-	_smooth_surface = _can_smooth() and (strg or _e.smoothing)
+	_reversed = reverse and not (shift and strg and _active_tool in Tools.PLACED) # Together they mean steps of 45°.
+	_smooth_surface = _options.can_smooth() and (strg or _options.smoothing)
 	_start_height = _height_at(_pos)
 	_starting = _pos
-	if (_stamps() and not _smooth_surface) or _active_tool == W.TREE:
+	if (_options.is_stamp() and not _smooth_surface) or _options.places(_reversed):
 		_tut = Tut.STAMPS # Placing happens on release. That way you can see beforehand what will be created even without a mouse.
 		_show_brush()
 		return true
-	if _drags_patch():
+	if _options.drags_patch():
 		_tut = Tut.DRAGS_PATCH # Filling only happens on release.
 		_show_brush()
 		return true
@@ -611,8 +689,8 @@ func _begin(index: int, image: Vector2, pressure: float, reverse: bool, shift: b
 	if Brush.is_line(_brush.active_tool):
 		_tut = Tut.DRAGS_LINE
 		_path = PackedVector2Array([_pos])
-		_straight = strg or _e.straight or _e.angle or _active_tool == W.RAMP
-		_angle = _e.angle or (strg and shift)
+		_straight = strg or _options.straight or _options.angle or _active_tool == W.RAMP
+		_angle = _options.angle or (strg and shift)
 		_band_new = true
 	elif _brush.active_tool in [W.LAKE, W.SEA]:
 		_tut = Tut.DRAGS_WATER # Basin, shore and water are only created on release, until then there is color on the ground.
@@ -639,7 +717,7 @@ func _drag(image: Vector2) -> void:
 			_find_pos(image)
 			_make_equal_sided()
 			_show_brush()
-		Tut.DRAGS_LINE when _draws_outline():
+		Tut.DRAGS_LINE when _options.draws_outline():
 			_find_pos(image)
 			_make_equal_sided()
 			_band_new = true
@@ -666,7 +744,7 @@ func _drag(image: Vector2) -> void:
 
 
 func _make_equal_sided() -> void:
-	if _e.equal_sided:
+	if _options.equal_sided:
 		var dist := _pos - _starting
 		var broad := maxf(absf(dist.x), absf(dist.y))
 		_pos = _starting + Vector2(broad if dist.x >= 0.0 else -broad, broad if dist.y >= 0.0 else -broad)
@@ -714,223 +792,54 @@ func _find_pos(image: Vector2) -> void:
 
 
 func _show_brush(shift := false, strg := false) -> void:
-	var drags_open := _painter >= 0 and _tut == Tut.DRAGS_PATCH
-	var half := ((_pos - _starting) * 0.5).abs().max(Vector2.ONE * 0.1) if drags_open else Vector2.ZERO
 	var paints := _painter >= 0
-	var way: bool = _reversed if paints else shift != _e.reverse
-	var smooth_surface: bool = _smooth_surface if paints else _can_smooth() and (strg or _e.smoothing)
-	var free_slot := _pos != Vector2.INF
-	_show_shape(free_slot and _stamp_shape() != null and not smooth_surface and (not paints or _tut == Tut.STAMPS), way)
-	if _active_tool == W.DECAL:
-		_show_nearest_decal(way)
-	if _show_tree(way):
-		return
-	var color := COLOR_SMOOTH if smooth_surface else (COLOR_REMOVE if way or _active_tool == W.ERASER else COLOR)
-	for w in _visible_items(): # The circle continues across the border.
-		if not free_slot or _active_tool in [W.LINE, W.CONNECT, W.DECAL, W.SELECTION]:
-			w.terrain.show_brush(Vector2.ZERO, 0.0, false, COLOR)
-		elif _e.picks_height or _active_tool == W.SLOPE_TEXTURE:
-			w.terrain.show_brush(w.local(_pos), 0.25, false, COLOR)
-		elif drags_open:
-			w.terrain.show_brush(w.local((_pos + _starting) * 0.5), minf(half.x, half.y), _e.angular, color, _steepness_range(), half)
-		elif _drags_patch():
-			w.terrain.show_brush(w.local(_pos), 0.25, _e.angular, color)
+	var removes: bool = _reversed if paints else shift != _options.reverse
+	var smooths: bool = _smooth_surface if paints else _options.can_smooth() and (strg or _options.smoothing)
+	var corner := _starting if paints and _tut == Tut.DRAGS_PATCH else Vector2.INF
+	var shows_shape: bool = _pos != Vector2.INF and _options.has_shape() and not smooths and (not paints or _tut == Tut.STAMPS)
+	for w in _visible_items(): # The shape continues across the border.
+		if shows_shape and w.patch_area().grow(_options.radius()).has_point(_pos):
+			_cursor.show_shape(w.terrain, w.local(_pos), removes, _height_at(_pos) - w.pos.y)
 		else:
-			w.terrain.show_brush(w.local(_pos), _radius(), _e.angular and _has_corners(), color, _steepness_range() if not smooth_surface else Vector2(0.0, 90.0))
+			Cursor.hide_shape(w.terrain)
+	if _active_tool == W.DECAL:
+		_show_nearest_decal(removes)
+	if _show_placed(removes):
+		return
+	for w in _visible_items(): # So does the circle.
+		_cursor.show_brush(w.terrain, w.local(_pos), removes, smooths, w.local(corner))
 
 
-## Shows the tree that will be placed next, or the one that disappears. Returns false for other tools.
-func _show_tree(way: bool) -> bool:
-	var here := _world_at(_pos) if _active_tool == W.TREE and _pos != Vector2.INF else null
+## Shows what will be placed next, or what disappears. Returns false for other tools.
+func _show_placed(removes: bool) -> bool:
+	var here := _world_at(_pos) if _options.places(removes) and _pos != Vector2.INF else null
 	for w in _worlds:
-		if w != here or way:
+		if w != here or removes:
 			w.terrain.show_object(null)
 		if here and w != here:
-			w.terrain.show_brush(Vector2.ZERO, 0.0, false, COLOR)
+			Cursor.hide(w.terrain)
 	if here == null:
 		return false
-	var pos := here.local(_pos)
-	if not way:
-		_apply_to_brush(false, here.brush)
-		here.terrain.show_object(here.brush.type, pos, here.brush.placed_rotation, here.brush.placed_scale, _tree_model)
-		here.terrain.show_brush(pos, 0.25, false, COLOR)
-		return true
-	var d := here.terrain.data
-	var spot := Brush.nearest_tree(d, pos)
-	if spot.x >= 0:
-		pos = Vector2(d.objects[spot.x][spot.y], d.objects[spot.x][spot.y + 1])
-	here.terrain.show_brush(pos, 1.0 if spot.x >= 0 else 0.25, false, COLOR_REMOVE)
+	_cursor.show_placed(here.terrain, here.local(_pos), removes)
 	return true
 
 
-func _tree_scale() -> float:
-	return _e.tree_size / 100.0 * (_tree_factor if _e.tree_randomize else 1.0)
-
-
-func _randomize_tree(type: TerrainObjectType) -> void:
-	if not _e.tree_randomize or type == null:
-		return
-	_tree_model = randi() % 10000
-	_tree_factor = randf_range(type.scale_min, type.scale_max)
-	_e.tree_rotation = float(randi_range(0, 359))
-	if _web:
-		_web.value("tree_rotation", _e.tree_rotation)
-
-
-func _show_shape(on: bool, reverse: bool) -> void:
-	if on:
-		var for_whom := [_stamp_shape(), _radius()]
-		if _shape_for != for_whom:
-			_shape_for = for_whom
-			_shape_texture = ImageTexture.create_from_image(BrushShape.for_radius(for_whom[0], for_whom[1]))
-	var high := (_active_tool == W.RAISE) != reverse
-	for w in _visible_items():
-		if on and w.patch_area().grow(_radius()).has_point(_pos):
-			w.terrain.show_shape(w.local(_pos), _radius(), _shape_texture, deg_to_rad(_e.shape_rotation), _e.stamp_height if high and _e.stamps else 0.0,
-					_height_at(_pos) - w.pos.y if _e.limited else INF, COLOR if high else COLOR_REMOVE)
-		else:
-			w.terrain.show_shape(Vector2.ZERO, 0.0, null)
-
-
-func _show_nearest_decal(way: bool) -> void:
+func _show_nearest_decal(removes: bool) -> void:
 	var world: World = _hit.get("world")
 	for w in _worlds:
-		if w != world or _catalog.decal.is_empty() or _painter >= 0:
+		if w != world or _options.decal_type == null or _painter >= 0:
 			w.image.show_preview(null, {}, {})
-	if world == null or _catalog.decal.is_empty() or _painter >= 0:
+	if world == null or _options.decal_type == null or _painter >= 0:
 		return
 	var p := world.brush
-	_apply_to_brush(false, p)
+	_options.apply(p, _terrain, false)
 	var a := p.nearest_decal
 	if a.is_empty() or a.get("type") != p.decal_type or a.get("basis") != p.radius:
 		p.randomize_decal()
 		a = p.nearest_decal
 		a.type = p.decal_type
 		a.basis = p.radius
-	world.image.show_preview(p.decal_type, a, _hit, way)
-
-#endregion
-
-#region Settings
-
-func _radius() -> float:
-	return clampf(_e.size, 0.1, 100.0) * 0.5 if _e.size > 0.0 else NO_SLIDER
-
-
-func _stamp_shape() -> Image:
-	return _catalog.shapes.get(_e.shape) if _active_tool in [W.RAISE, W.LOWER] else null
-
-
-func _stamps() -> bool:
-	return _stamp_shape() != null and _e.stamps
-
-
-func _can_smooth() -> bool:
-	return not _drags_patch() and _active_tool in [W.RAISE, W.LOWER, W.SMOOTH, W.FLATTEN, W.PLATEAU, W.LAKE, W.SEA, W.SLOPE]
-
-
-## Does the tool drag out an area instead of painting?
-func _drags_patch() -> bool:
-	return _e.patch_area and _active_tool in Brush.PATCHES and _stamp_shape() == null
-
-
-## Does the line tool drag out a ring or rectangle that stays empty inside?
-func _draws_outline() -> bool:
-	return _e.outline and _active_tool in Brush.OUTLINES
-
-
-func _has_corners() -> bool:
-	return _stamp_shape() == null and _active_tool in [W.RAISE, W.LOWER, W.FLATTEN, W.PLATEAU, W.GROUND, W.GRASS, W.ERASER, W.LAKE, W.SEA, W.FOLIAGE, W.TINT]
-
-
-func _steepness_range() -> Vector2:
-	return Vector2(_e.steepness_from, _e.steepness_to) if _e.steepness and _active_tool in [W.GROUND, W.TINT] else Vector2(0.0, 90.0)
-
-
-## Transfers all settings to the brush, like apply_settings() in leiste.gd.
-func _apply_to_brush(smoothing: bool, p := _brush) -> void:
-	p.active_tool = ((W.SHORE if _active_tool in [W.LAKE, W.SEA] else W.SMOOTH) if smoothing else (W.ROW if _active_tool in ROWS else _active_tool)) as Brush.Tool
-	p.radius = _radius()
-	p.strength = clampf((1.0 if p.active_tool == W.SHORE and smoothing else (_e.smoothing_strength if smoothing else _e.strength) / 100.0), 0.01, 1.0)
-	p.angular = _e.angular and (_has_corners() or _drags_patch())
-	p.ground = _e.ground
-	p.step_height = _e.step_height
-	p.limited = _e.limited
-	p.shape = _stamp_shape()
-	p.shape_rotation = deg_to_rad(_e.shape_rotation)
-	p.stamp_height = _e.patch_height if _drags_patch() else (_e.stamp_height if _e.stamps else 0.0)
-	p.patch_edge = _e.patch_edge
-	var region := _steepness_range()
-	p.steepness_from = region.x
-	p.steepness_to = region.y
-	p.fixed_height = _e.fixed_height if _e.use_fixed_height else NAN
-	p.slope = _e.slope
-	p.rock_from = _rock_from()
-	p.unrest = _e.unrest / 100.0
-	p.slope_transition = _e.slope_transition
-	p.road_flatten = _e.road_flatten
-	p.irregular = _e.road_irregular / 100.0
-	p.hard_edge = _e.road_hard
-	p.grass_blades = _e.grass_blades
-	p.grass_tuft = _e.grass_tuft
-	p.grass_height = _e.grass_height
-	p.grass_width = _e.grass_width
-	p.grass_type = _catalog.grass[_e.grass_model] if _e.grass_model >= 0 and _e.grass_model < _catalog.grass.size() else null
-	if p.grass_type:
-		p.grass_blades = 1.0
-		p.grass_tuft = _e.model_density
-		p.grass_height = _e.model_height
-		p.grass_width = _e.model_width / 10.0
-	p.placed_rotation = deg_to_rad(_e.tree_rotation)
-	p.placed_scale = _tree_scale()
-	p.placed_model = _tree_model
-	p.also_ground = _e.also_ground
-	p.depth_mode = _e.depth_mode
-	p.depth = _e.depth
-	p.depth_from = _e.depth_from
-	p.depth_to = _e.depth_to
-	p.variation_amount = _e.variation_amount / 100.0
-	p.shore_walkable = _e.walkable
-	p.current = _e.current
-	p.sandy_shore = _e.sandy_shore
-	p.pond = _e.pond and _active_tool == W.LAKE
-	p.pond_clear = _e.pond_clear
-	p.pond_edge = _e.pond_edge
-	p.pond_bed = _e.pond_bed
-	p.foliage_types.assign(_chosen_items(_catalog.foliage, _e.foliage))
-	p.scatter_types.assign(_chosen_items(_catalog.objects, _e.scattering))
-	p.only_suitable = _e.only_suitable
-	p.tint_color = Color(_e.color)
-	p.shape_image = _tint_shape
-	p.decal_type = _catalog.decal[clampi(_e.decal, 0, _catalog.decal.size() - 1)] if _catalog.decal else null
-	p.dispersion = _e.dispersion
-	p.type = _catalog.objects[_e.type] if _e.type >= 0 and _e.type < _catalog.objects.size() else null # -1: there is none for this tool.
-	p.rows = _e.rows
-	if p.type:
-		p.spacing = _terrain.length_of(p.type) if p.type.kind == TerrainObjectType.Kind.CHAIN else _e.spacing
-
-
-func _chosen_items(all: Array, number_ids: String) -> Array:
-	var out := []
-	for index in number_ids.split(",", false):
-		if index.to_int() < all.size():
-			out.append(all[index.to_int()])
-	return out
-
-
-## Says how wide the water must be for the desired depth.
-func _report_depth() -> void:
-	if _web == null or not _active_tool in [W.RIVER, W.LAKE, W.SEA]:
-		return
-	var kind: int = { W.RIVER: TerrainData.WaterKind.RIVER, W.LAKE: TerrainData.WaterKind.LAKE, W.SEA: TerrainData.WaterKind.SEA }[_active_tool]
-	var deep: float = maxf(_e.depth_from, _e.depth_to) if _e.depth_mode == Brush.Depth.FROM_TO else _e.depth
-	if _e.depth_mode == Brush.Depth.NATURAL:
-		deep *= 1.0 + _e.variation_amount / 100.0
-	deep = minf(deep, Brush.MAX_DEPTH[kind])
-	var is_pond: bool = _e.pond and _active_tool == W.LAKE
-	var width := Brush.required_width(deep, kind, _e.walkable and not is_pond, _e.pond_edge if is_pond else Brush.SHORE)
-	var slim: bool = _active_tool == W.RIVER and _e.size < width
-	_web.depth("For a depth of %s m, paint at least %d m wide.%s" % [String.num(deep, 1).trim_suffix(".0").replace(".", ","), ceili(width), " The river is narrower right now and becomes shallower." if slim else ""], slim)
+	world.image.show_preview(p.decal_type, a, _hit, removes)
 
 #endregion
 
@@ -978,8 +887,13 @@ func _paint_water() -> void:
 
 ## Lets the current stroke paint on this map too. All follow the height at which it began.
 func _begin_on(w: World) -> void:
-	_apply_to_brush(_smooth_surface, w.brush)
+	_options.apply(w.brush, _terrain, _smooth_surface)
 	w.brush.reverse = _reversed
+	if _options.places(_reversed): # Also while drawing rows.
+		w.brush.active_tool = W.PLACE
+	var full := w.brush.full_message(w.terrain.data)
+	if full:
+		_hint(full)
 	w.brush.push_button = w.terrain._decal.key_at
 	w.brush.begin(w.terrain.data, w.local(_starting))
 	if w != _w:
@@ -1009,8 +923,8 @@ func _dab_once(pos: Vector2, dt: float) -> void:
 
 
 func _dab(positions: PackedVector2Array, dt: float) -> void:
-	if Brush.acts_continuously(_brush.active_tool, _brush.slope) and _e.pressure and _pointer[_painter].kind == "pen":
-		_brush.strength = (_e.smoothing_strength if _smooth_surface else _e.strength) / 100.0 * lerpf(0.15, 1.6, _pressure)
+	if Brush.acts_continuously(_brush.active_tool, _brush.slope) and _options.pressure and _pointer[_painter].kind == "pen":
+		_brush.strength = _options.strengths.get(_brush.active_tool, 0.0) / 100.0 * lerpf(0.15, 1.6, _pressure)
 	for pos in positions:
 		_dab_once(pos, dt / positions.size())
 	# If the preview takes longer, draw less often so that the brush stays smooth.
@@ -1036,24 +950,10 @@ func _stick() -> void:
 		_starting = w.shared(Vector2(_hit.pos.x, _hit.pos.z))
 		_begin_on(w)
 	var p := w.brush
-	var type := p.decal_type
-	var here := { pos = _hit.pos + w.pos }
 	var previous := p.layers_mask
 	p.layers_mask = 0
-	if _reversed:
-		p.tear_off(_hit.pos, p.radius + 0.2, type)
-	else:
-		var way: Vector3 = here.pos - _last_hit.pos if _last_hit else Vector3.ZERO
-		var range_m := p.radius * 2.0 * type.spacing
-		if p.dispersion > 0.0:
-			range_m = minf(range_m, maxf(p.dispersion * 0.3, 0.1)) # Apply more densely so that the area fills up.
-		elif _last_hit.is_empty() and type.follows_stroke:
-			_last_hit = here # The direction is only known once it moves.
-			p.layers_mask = previous
-			return
-		if _last_hit.is_empty() or way.length() >= range_m:
-			if p.stick(_hit, way) or p.dispersion > 0.0:
-				_last_hit = here
+	var last := p.trail(_hit, { pos = _last_hit.pos - w.pos } if _last_hit else {})
+	_last_hit = { pos = last.pos + w.pos } if last else {}
 	if p.layers_mask:
 		w.image.refresh()
 	p.layers_mask |= previous
@@ -1080,7 +980,7 @@ func _show_line() -> void:
 ## Draws the dragged line on every map it crosses. Each gets all of it and also sees the terrain
 ## of the others, otherwise a road would lie at different heights at the border or rivers would flow towards each other.
 func _drag_line(net_later := false) -> void:
-	if _draws_outline() and not TerrainLine.outline_fits(_starting, _pos):
+	if _options.draws_outline() and not TerrainLine.outline_fits(_starting, _pos):
 		_hint("Drag out a larger shape, at least 2 meters on each side.")
 		return
 	var path := _line()
@@ -1097,27 +997,31 @@ func _drag_line(net_later := false) -> void:
 			path = w.path_shared(w.brush._connect_row(w.path_local(path)))
 	for w in included:
 		w.brush.surroundings = _surroundings.bind(w) if included.size() > 1 else Callable()
-	_anchor(path, included)
+	path = _anchor(path, included)
 	for w in included:
 		w.brush.net_later = net_later
-		w.brush.outline = TerrainLine.outline(w.local(_starting), w.local(_pos), _e.angular) if _draws_outline() else {}
+		w.brush.outline = TerrainLine.outline(w.local(_starting), w.local(_pos), _options.angular) if _options.draws_outline() else {}
 		w.brush.line(w.path_local(path))
 		w.brush.net_later = false
 
 
-## Snaps start and end to an existing line of the same kind.
-func _anchor(path: PackedVector2Array, included: Array[World]) -> void:
+## Docks start and end to a connector or to an existing line of the same kind. Returns the course that leads there.
+func _anchor(path: PackedVector2Array, included: Array[World]) -> PackedVector2Array:
 	var kind: int = { W.RIVER: TerrainLine.Kind.RIVER, W.ROAD: TerrainLine.Kind.ROAD, W.ROW: TerrainLine.Kind.ROW }.get(_brush.active_tool, -1)
 	for w in included:
 		w.brush.partner.clear()
 		w.brush.fixed_ends = Vector2i.ZERO
 		w.brush.connections = [{}, {}]
-	if _draws_outline() or kind < 0 or path.size() < 2 or (kind == TerrainLine.Kind.ROW and (_brush.type == null or _brush.type.kind != TerrainObjectType.Kind.CHAIN)):
-		return
+		w.brush.connector = PackedStringArray()
+		w.brush.directions = PackedVector2Array()
+		w.brush.ends_height = Lines.FREE_SLOT
+	if kind < 0 or path.size() < 2 or not _docks():
+		return path
+	var held := _connectors_at(path[0], path[-1])
 	var before := Vector2.INF
 	for end_point in 2:
 		for w in included:
-			if not w.contains(path[-end_point]):
+			if held[end_point] or not w.contains(path[-end_point]):
 				continue
 			var a := Lines.connection_at(w.terrain.data, w.local(path[-end_point]), kind, _brush.type)
 			if a and w.shared(a.pos).distance_to(before) > 1.0:
@@ -1125,6 +1029,36 @@ func _anchor(path: PackedVector2Array, included: Array[World]) -> void:
 				path[-end_point] = before
 				w.brush.connections[end_point] = a
 				break
+	if held[0] == null and held[1] == null:
+		return path
+	var ends: Array[Dictionary] = [{}, {}]
+	for i in 2:
+		if held[i]: # All maps count from the first one, so its terrain gives shared coordinates.
+			ends[i] = held[i].pose_on(self)
+	var course := Lines.snapped_in(path, ends, _straight)
+	for w in included:
+		w.brush.connector = PackedStringArray(held.map(func(v: TerrainConnector) -> String: return _docking.path_of.call(v) if v else ""))
+		w.brush.directions = course.directions
+		w.brush.ends_height = Vector2(ends[0].height - w.pos.y if ends[0] else INF, ends[1].height - w.pos.y if ends[1] else INF)
+	return course.path
+
+
+## Can the line being drawn dock to something?
+func _docks() -> bool:
+	return not _options.draws_outline() and (_active_tool in [W.RIVER, W.ROAD] or (_brush.type != null and _brush.type.kind == TerrainObjectType.Kind.CHAIN))
+
+
+## The connectors for the start and end of the line being drawn, each null if there is none.
+func _connectors_at(start: Vector2, end: Vector2) -> Array:
+	var out := [null, null]
+	if _active_tool == W.RIVER or not _docks():
+		return out
+	for i in 2:
+		var pos := end if i else start
+		var w := _world_at(pos)
+		var v: TerrainConnector = _docking.at(w.terrain, w.local(pos), null if _active_tool == W.ROAD else _brush.type) if w else null
+		out[i] = v if v != out[0] else null
+	return out
 
 
 ## Height and water level next to a map as they were before the stroke, seen from this map.
@@ -1140,30 +1074,30 @@ func _surroundings(pos: Vector2, of: World) -> Vector2:
 
 func _finish_stroke() -> void:
 	_line_finished = false
+	_docking.hold(null, null)
 	var shown := _line_shown
 	_line_shown = false
 	match _tut:
 		Tut.DRAGS_POINT:
 			_painter = -1
-			_lines.store_bytes()
+			_lines.release()
 			return
 		Tut.DRAGS_OBJECT:
 			_painter = -1
-			var step_size := _objects.store_bytes()
+			var step_size := _objects.release()
 			if step_size:
-				_remember_step({ parts = [], item = step_size })
-				_modified([])
+				_remember_move(step_size)
 			_report_objects()
 			return
 		Tut.STAMPS:
 			_painter = -1
 			_starting = _pos
-			if _active_tool == W.TREE: # Only on the map it is on.
+			if _options.places(_reversed): # Only on the map it is on.
 				_choose_world(_world_at(_pos))
 				_begin_on(_w)
 				_w.brush.dab(_w.local(_pos))
 				if not _reversed:
-					_randomize_tree(_w.brush.type)
+					_options.randomize_placed()
 			else:
 				_begin_on(_w)
 				_dab_once(_pos, 0.033)
@@ -1202,9 +1136,8 @@ func _finish_stroke() -> void:
 		_color_remains = true
 	else:
 		_remove_band() # Only now is the result in place.
-	if _tut == Tut.STAMPS and _active_tool != W.TREE and _e.shape_randomize:
-		_e.shape_rotation = float(randi_range(0, 359))
-		_web.value("shape_rotation", _e.shape_rotation)
+	if _tut == Tut.STAMPS and not _active_tool in Tools.PLACED:
+		_options.randomize_rotation()
 	_show_brush()
 
 
@@ -1246,8 +1179,8 @@ func _remember_step(step_size: Dictionary) -> void:
 
 
 ## Adds a finished step to the undo list, per map { world, previous, following }.
-func _remember(parts: Array[Dictionary]) -> void:
-	_remember_step({ parts = parts })
+func _remember(parts: Array[Dictionary], item := {}) -> void:
+	_remember_step({ parts = parts, item = item } if item else { parts = parts })
 	for t in parts:
 		if t.following.has("heights") or t.following.has("decal") or t.following.has("objects"):
 			_sticker_open.append(t)
@@ -1305,10 +1238,10 @@ static func where_objects(a: Dictionary, b: Dictionary) -> Rect2:
 	return out
 
 
-func _remember_line_step(e: Dictionary, previous_index: int, w: World) -> void:
+func _remember_line_step(e: Dictionary, previous_index: int, _action: String, w: World) -> void:
 	w.terrain.refresh(e.region, e.layers_mask)
 	var parts: Array[Dictionary] = [{ world = w, previous = e.previous, following = e.following, line_previous = previous_index, line_following = e.spot }]
-	if _e.borders and _get_borders().at_edge(_border_worlds.find(w), e.region):
+	if _options.holds_borders and _get_borders().at_edge(_border_worlds.find(w), e.region):
 		parts.append_array(_match_all_borders([w]))
 	_remember(parts)
 
@@ -1320,13 +1253,17 @@ func _apply_state(step_size: Dictionary, destination: String) -> void:
 		if i >= 0:
 			_objects.spot(i, step_size.item[destination])
 			_report_objects()
+	if step_size.has("edit"):
+		step_size.edit[0 if destination == "following" else 1].call()
+		_after_edit()
+		_controls_old = true
 	var parts: Array = step_size.parts.duplicate()
 	if destination == "previous": # Matching happened last, so it is removed first.
 		parts.reverse()
 	for t: Dictionary in parts:
 		_restore_all(t.world, t[destination])
 		if t[destination].has("size"):
-			t.world.terrain.show_contour_lines(_e.lines)
+			t.world.terrain.show_contour_lines(_options.contour_lines)
 			_place_camera()
 	for w in _worlds_in(parts):
 		if w.lines.on:
@@ -1351,8 +1288,8 @@ func _modified(worlds: Array[World]) -> void:
 
 ## Path of the line that is currently being drawn.
 func _line() -> PackedVector2Array:
-	if _draws_outline():
-		var shape := TerrainLine.outline(_starting, _pos, _e.angular)
+	if _options.draws_outline():
+		var shape := TerrainLine.outline(_starting, _pos, _options.angular)
 		return TerrainLine.curve(shape.points, shape.corners)
 	return PackedVector2Array([_path[0], _pos]) if _straight else Brush.smooth_path(_path)
 
@@ -1370,6 +1307,8 @@ func _show_band() -> void:
 	var path := _line()
 	if path.size() < 2 or (path.size() == 2 and path[0].distance_to(path[-1]) < 0.05):
 		return
+	var held := _connectors_at(path[0], path[-1])
+	_docking.hold(held[0], held[1])
 	path = Brush._with_end(Brush.distribute(path, maxf(0.5, _spacing * 0.01)), path[-1])
 	var half := _brush.radius
 	if _brush.active_tool == W.ROW: # Also jetties, walls and trees.
@@ -1550,8 +1489,7 @@ func _set_on_ground(maps: Array[Dictionary]) -> void:
 		if i == _worlds.size():
 			var create_new := World.new()
 			create_new.terrain = TerrainWorld.new()
-			for what: StringName in [&"remember_hittable", &"only_draw", &"sea_later", &"everything_ready", &"supply", &"ground_shader", &"spawn_monsters", &"area_music", &"parallax", &"water_blocks"]:
-				create_new.terrain.set(what, _worlds[0].terrain.get(what))
+			_prepare_terrain(create_new.terrain)
 			_worlds.append(create_new)
 		var w := _worlds[i]
 		w.name = k.name
@@ -1560,6 +1498,11 @@ func _set_on_ground(maps: Array[Dictionary]) -> void:
 		w.pos = k.pos
 		w.replaced = false
 		w.unsent = k.get("unsent", false)
+		w.next_to = k.get("next_to", "")
+		w.side = k.get("side", 0)
+		w.settings_in_godot = { &"grid_size": k.get("grid", 32), &"ground_shader": k.get("shader", 0) }
+		w.settings = w.settings_in_godot.merged(k.get("settings", {}), true)
+		w.terrain.grid_size = w.settings.grid_size
 		if w.terrain.appearance != k.appearance:
 			w.terrain.appearance = k.appearance
 		if w.terrain.data != k.data:
@@ -1578,27 +1521,52 @@ func _set_on_ground(maps: Array[Dictionary]) -> void:
 	_unsent = _has_unsent()
 
 
+func _prepare_terrain(t: TerrainWorld) -> void:
+	for what: StringName in [&"remember_hittable", &"only_draw", &"sea_later", &"everything_ready", &"supply", &"ground_shader", &"parallax", &"water_blocks"]:
+		t.set(what, _worlds[0].terrain.get(what))
+
+
+## Changes something that only Godot and the game notice.
+func _change_settings(worlds: Array, what: StringName, value: int) -> void:
+	var before := worlds.map(func(w: World) -> int: return w.settings.get(what, 0))
+	var assign := func(values: Array) -> void:
+		for i in worlds.size():
+			var w: World = worlds[i]
+			w.settings[what] = values[i]
+			w.terrain.grid_size = w.settings.get(&"grid_size", w.terrain.grid_size)
+		_options.shader = _w.settings.get(&"ground_shader", 0)
+	var after := []
+	after.resize(worlds.size())
+	after.fill(value)
+	assign.call(after)
+	_remember_step({ parts = [], edit = [assign.bind(after), assign.bind(before)] })
+	_modified([])
+
+
 ## Gives a map its decals and lines.
 func _equip(w: World) -> void:
 	if w.image == null:
 		w.image = DecalImage.new()
 		w.image.terrain = w.terrain
 		w.terrain.add_child(w.image)
-		w.lines = LineImage.new()
+		w.lines = LineEditor.new()
+		w.lines.handle_size = 1.4
+		w.lines.reach = 1.8
 		w.lines.terrain = w.terrain
 		w.lines.camera = _camera
 		w.lines.scaling = _scaling
 		w.lines.set_anchors_preset(Control.PRESET_FULL_RECT)
 		w.lines.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		_plane.add_child(w.lines)
-		w.lines.modified.connect(_remember_line_step.bind(w))
+		w.lines.changed.connect(_remember_line_step.bind(w))
 		w.lines.chosen.connect(_report_line)
 		w.lines.reported.connect(_hint)
 	w.image.rebuild()
-	w.lines.snaps = _e.snaps
+	w.lines.docking = _docking
+	w.lines.snaps = _options.snaps
 	w.lines.index = -1
 	w.lines.on = _active_tool == W.LINE
-	w.terrain.show_contour_lines(_e.lines)
+	w.terrain.show_contour_lines(_options.contour_lines)
 
 
 func _choose_world(w: World) -> void:
@@ -1637,7 +1605,7 @@ func _toggle_map(w: World, on: bool) -> void:
 	_hit = {}
 	if not on and w == _w:
 		_w = _visible_items()[0]
-	if on and _e.borders: # It adapts to those that have been painted on in the meantime.
+	if on and _options.holds_borders: # It adapts to those that have been painted on in the meantime.
 		var parts := _match_all_borders(so_far)
 		if parts:
 			_remember(parts)
@@ -1666,7 +1634,7 @@ func _match_all_borders(leads: Array[World] = [], before: Array[TerrainData] = [
 	for w in leads:
 		number_ids.append(_border_worlds.find(w))
 	var parts: Array[Dictionary] = []
-	for s in g.match_borders(_e.transition, number_ids, before):
+	for s in g.match_borders(_options.transition, number_ids, before):
 		var w := _border_worlds[s.map]
 		w.terrain.refresh(s.region, s.layers_mask)
 		parts.append({ world = w, previous = s.previous, following = s.following })
@@ -1686,15 +1654,15 @@ func _match_borders() -> int:
 ## After a stroke: with the option, all neighbors follow. Without it, only what the stroke itself has changed across the
 ## border stays intact. Smoothing, for example, calculates with different neighboring points on each map.
 func _close_seams(painted: Array[World]) -> Array[Dictionary]:
-	if _visible_items().size() < 2 or (painted.size() < 2 and not _e.borders):
+	if _visible_items().size() < 2 or (painted.size() < 2 and not _options.holds_borders):
 		return []
 	var g := _get_borders()
 	if not painted.any(func(w: World) -> bool: return g.at_edge(_border_worlds.find(w), w.brush.region)):
 		return []
 	var before: Array[TerrainData] = []
-	if not _e.borders:
+	if not _options.holds_borders:
 		for w in _border_worlds:
-			before.append(w.brush._previous() if w in painted else w.terrain.data)
+			before.append(w.brush._old if w in painted else w.terrain.data)
 	return _match_all_borders(painted, before)
 
 
@@ -1705,48 +1673,31 @@ func _report_maps() -> void:
 			# All are in the same scene, so the name of the node is enough here.
 			list.append({ name = w.name.get_slice(" – ", 1) if w.name.contains(" – ") else w.name, size = w.terrain.data.size, in_view = w.in_view, chosen = w == _w })
 		_web.maps(JSON.stringify(list))
+	_controls_old = true
 
 #endregion
 
 #region Slopes
 
-func _rock_from() -> float:
-	return _terrain.appearance.rock_from_angle if _terrain.appearance else 45.0
-
-
 ## Finds the slopes of the selected map as soon as its ground has changed.
 func _read_slopes() -> void:
-	var d := _terrain.data
-	var state := [d.get_instance_id(), _rock_from(), hash(d.heights), hash(d.ground_a), hash(d.slope_kind)]
-	if _slopes == null or state != _slope_state:
-		var same: bool = _slopes != null and _slope_state[0] == state[0]
-		var was_before := _slopes.list[_slope_index].spot as Vector2 if same and _slope_index >= 0 else Vector2.INF
-		_slopes = Slopes.new(d, _rock_from())
-		_slope_state = state
-		_slope_index = _slopes.at(was_before) if was_before != Vector2.INF else -1
-	_choose_slope(_slope_index)
+	_cursor.read_slopes(_terrain)
+	_choose_slope(_options.slope_index)
 
 
 func _choose_slope(index: int) -> void:
-	_slope_index = index if _active_tool == W.SLOPE_TEXTURE and _slopes and index < _slopes.list.size() else -1
+	_options.slope_index = index if _active_tool == W.SLOPE_TEXTURE and _options.slopes and index < _options.slopes.list.size() else -1
 	for w in _worlds:
-		w.terrain.show_outline(_slopes.outline(_slope_index) if w == _w and _slope_index >= 0 else PackedByteArray(), COLOR)
-	if _web and _active_tool == W.SLOPE_TEXTURE and _slopes:
-		_web.slopes(JSON.stringify({ index = _slope_index, list = range(_slopes.list.size()).map(func(i: int) -> Dictionary:
-			var h := _slopes.list[i]
-			return { index = i, kind = h.kind, name = "%d · %s · %d m high" % [i + 1, _slopes.vicinity(i), maxi(roundi(h.high - h.deep), 1)] }) }))
+		_cursor.show_slope(w.terrain, w == _w)
+	_controls_old = true
 
 
 func _set_slope_texture(kind: int) -> void:
-	if _slopes == null or _active_tool != W.SLOPE_TEXTURE:
-		return
-	var e := _slopes.assign(_terrain.data, _slope_index, kind)
+	var e := _cursor.set_slope_texture(_terrain, kind)
 	if e.is_empty():
 		return
-	_slope_state[-1] = hash(_terrain.data.slope_kind)
-	_terrain.refresh(e.region, e.layers_mask)
 	var parts: Array[Dictionary] = [{ world = _w, previous = e.previous, following = e.following }]
-	if _e.borders and _get_borders().at_edge(_border_worlds.find(_w), e.region):
+	if _options.holds_borders and _get_borders().at_edge(_border_worlds.find(_w), e.region):
 		parts.append_array(_match_all_borders([_w]))
 	_remember(parts)
 
@@ -1759,38 +1710,17 @@ func _read_map(path: String) -> TerrainData:
 	return map if map and map.is_valid() else null
 
 
-## Reads a map file that the browser has sent as Base64.
-func _read_content(content: String) -> TerrainData:
+## Reads a map file from the device.
+func _read_content(content: PackedByteArray) -> TerrainData:
 	const PATH := "user://opened.res"
 	var file := FileAccess.open(PATH, FileAccess.WRITE)
-	file.store_buffer(Marshalls.base64_to_raw(content))
+	file.store_buffer(content)
 	file.close()
 	var map := _read_map(PATH)
 	DirAccess.remove_absolute(PATH)
 	if map == null:
 		_hint("This file is not a readable map. If it contains your own models or textures from your project, the website does not know them.")
 	return map
-
-
-func _read_image(content: String) -> Image:
-	var image := Image.new()
-	if image.load_png_from_buffer(Marshalls.base64_to_raw(content)) != OK:
-		_hint("This image cannot be read.")
-		return null
-	return image
-
-
-func _take_shape_image(content: String) -> void:
-	var image := _read_image(content)
-	if image == null:
-		return
-	var shape := BrushShape.from_image(image)
-	if shape == null:
-		_hint("This image does not work as a brush shape. It needs bright and dark areas.")
-		return
-	var key := "own_%d" % (_catalog.shapes.size() + 1)
-	_catalog.shapes[key] = shape
-	_web.shape(JSON.stringify(_catalog.shape_as_entry(key)))
 
 
 func _clear_out_steps() -> void:
@@ -1824,37 +1754,55 @@ func _change_size(meter: int) -> void:
 
 ## Matches the edge of this map to a neighbor's map, like _connect_side() in plugin.gd.
 func _connect_side(neighbor: TerrainData) -> void:
-	const LAYERS_MASK := TerrainData.Layer.HEIGHT | TerrainData.Layer.GROUND | TerrainData.Layer.GRASS | TerrainData.Layer.WATER | TerrainData.Layer.COLOR
-	var d := _terrain.data
-	var side := _e.side as TerrainData.MapSide
-	if neighbor.water:
-		d.ensure_water()
-	if neighbor.ground_c:
-		d.ensure_custom_grounds()
-	if neighbor.ground_e:
-		d.ensure_more_grounds()
-	var stripe := d.edge_strip(side, _e.transition)
-	var previous := d.read(stripe, LAYERS_MASK)
-	previous.connected = d.connected
-	d.connect_side(side, neighbor, _e.transition)
-	var following := d.read(stripe, LAYERS_MASK)
-	following.connected = d.connected
-	_terrain.refresh(stripe, LAYERS_MASK)
-	_remember([{ world = _w, previous = previous, following = following }] as Array[Dictionary])
+	var result := Borders.connect_side(_terrain.data, _options.side, neighbor, _options.transition)
+	_terrain.refresh(result.region, Borders.LAYERS_MASK)
+	_remember([{ world = _w, previous = result.previous, following = result.following }] as Array[Dictionary])
 
 
-## Starts the map next to it. Its edge already matches this one.
-func _begin_neighbors() -> void:
-	var old := _terrain.data
-	var side := _e.side as TerrainData.MapSide
-	var d := TerrainData.create_new(old.size)
-	var sum_total := 0.0
-	for i in old.points():
-		sum_total += old.heights[old._edge_point(side, i, 0)]
-	d.heights.fill(sum_total / old.points())
-	d.connect_side(TerrainData.opposite(side), old, _e.transition)
-	_swap_map(d)
+## The visible map on this side of the selected one, or null.
+func _world_beside(side: int) -> World:
+	var way := TerrainData.outside(side as TerrainData.MapSide)
+	return _world_at(_w.shared(Vector2(way) * (_terrain.data.size * 0.5 + 1.0)))
 
+
+## Adds a map on this side. Its edge already matches this one.
+func _begin_neighbor() -> void:
+	if _worlds.size() >= Package.MAX_COUNT:
+		_hint("The tablet can handle at most %d maps at once." % Package.MAX_COUNT)
+		return
+	var way := TerrainData.outside(_options.side as TerrainData.MapSide)
+	var w := World.new()
+	w.terrain = TerrainWorld.new()
+	_prepare_terrain(w.terrain)
+	w.terrain.appearance = _terrain.appearance
+	w.terrain.data = Borders.new_neighbor(_terrain.data, _options.side as TerrainData.MapSide, _options.transition)
+	w.pos = _w.pos + Vector3(way.x, 0, way.y) * _terrain.data.size
+	w.terrain.position = w.pos
+	w.name = "New map %d" % (_worlds.size() + 1)
+	w.map = Edits.NEW + "%08x%08x" % [randi(), randi()]
+	w.next_to = _w.map
+	w.side = _options.side
+	w.settings = _w.settings.duplicate()
+	w.settings_in_godot = w.settings.duplicate()
+	add_child(w.terrain)
+	_equip(w)
+	var show := func(on: bool) -> void:
+		if on:
+			_worlds.append(w)
+		else:
+			if _w == w:
+				_w = _worlds[0]
+			_worlds.erase(w)
+		w.show(on)
+		w.unsent = on
+		_borders = null
+		_below = null
+		_pos = Vector2.INF
+		_show_everything()
+		_report_maps()
+	show.call(true)
+	_remember_step({ parts = [], edit = [show.bind(true), show.bind(false)] })
+	_modified([w])
 
 func _export() -> void:
 	const PATH := "user://export.res"
@@ -1877,9 +1825,16 @@ func _take_package(bytes: PackedByteArray, with_old := true) -> Array[Dictionary
 	if package.error:
 		_hint(package.error)
 		return []
-	_catalog.take(package)
+	_options.take_types(package.types, package.foliage_types, package.decal_types, package.grass_types)
+	for key: String in package.shapes:
+		_options.shapes[key] = package.shapes[key]
+	Package.Import.hidden.clear()
+	for key: String in package.hidden:
+		Package.Import.hidden[key] = true
+	_appearance = package.maps[0].appearance
+	_edits.clear()
 	_godot = { directory = package.directory }
-	_objects.assign(package.objects)
+	_objects.assign(package.objects, package.connectors)
 	_old_revision.clear()
 	var maps: Array[Dictionary] = package.maps
 	if not with_old:
@@ -1889,20 +1844,48 @@ func _take_package(bytes: PackedByteArray, with_old := true) -> Array[Dictionary
 	var a := Package.read_response(old, _godot.directory) if old else { error = "empty" }
 	if a.error:
 		return maps
+	if a.edits:
+		_resume_edits(a.edits, maps)
 	for o: Dictionary in a.objects: # If nobody has moved it in Godot, it also stays where it was here.
 		var i := _objects.find(o.id)
 		if i >= 0 and Objects.Scene.equal(_objects.list[i].previous, o.previous):
 			_objects.spot(i, o.pose)
 	for k: Dictionary in a.maps:
+		if k.next_to: # Godot does not know it yet.
+			var beside := maps.filter(func(m: Dictionary) -> bool: return m.map == k.next_to)
+			if beside and maps.size() < Package.MAX_COUNT:
+				var way := TerrainData.outside(k.side)
+				k.merge({ name = "New map %d" % (maps.size() + 1), pos = beside[0].pos + Vector3(way.x, 0, way.y) * (beside[0].data.size + k.data.size) * 0.5, appearance = beside[0].appearance, grid = beside[0].grid, shader = beside[0].shader, unsent = true })
+				maps.append(k)
+			continue
 		for create_new in maps:
 			if create_new.map != k.map:
 				continue
 			if k.state == create_new.state and not k.replaced: # Nothing has happened in Godot, so things simply continue here.
 				create_new.data = k.data
+				create_new.settings = k.settings
 				create_new.unsent = true
 			else:
 				_old_revision.append(k)
 	return maps
+
+
+## Applies the changes to types and textures that Godot did not get before the page was closed.
+func _resume_edits(content: Dictionary, maps: Array[Dictionary]) -> void:
+	var appearance_of := func(map: String) -> TerrainAppearance:
+		for k in maps:
+			if k.map == map or k == maps[-1]:
+				if k.appearance == null:
+					k.appearance = TerrainAppearance.new()
+				return k.appearance
+		return null
+	var e := Edits.prepare(content, _godot.directory, Edits.file_from, _edits.keep_files, func(type: Resource, _folder: String, _stem: String) -> Resource: return type, func(_what: Resource, _property: Variant) -> void: pass, appearance_of)
+	for step: Array in e.steps:
+		step[0].call()
+	var lists := [_options.types, _options.foliage_types, _options.decal_types, _options.grass_types]
+	for type in _edits.resume(content, _godot.directory, appearance_of):
+		lists[Edits.CLASSES.find(type.get_script())].append(type)
+	_appearance = maps[0].appearance
 
 
 ## Swaps everything for the freshly fetched maps. The app prepares new models and textures beforehand.
@@ -1912,14 +1895,14 @@ func _take_fetched(maps: Array[Dictionary]) -> void:
 		var list: Array[TerrainAppearance] = []
 		list.assign(maps.map(func(k: Dictionary) -> TerrainAppearance: return k.appearance))
 		await WarmUp.prepare_textures(get_tree(), list, _report_progress)
-		await WarmUp.prepare_models(_terrain, _catalog, _report_progress)
+		await WarmUp.prepare_models(_terrain, _options, _report_progress)
 	_set_on_ground(maps)
 	_show_everything()
 	if _terrain.everything_ready or _objects.meshes():
 		_is_loading = true
-		await WarmUp.run(_camera, _catalog, _terrain, _report_progress, _objects.meshes())
+		await WarmUp.run(_camera, _options, _terrain, _report_progress, _objects.meshes())
 		_is_loading = false
-	_web.ready(_catalog.as_json(), _w.name)
+	start_page()
 	_report_status()
 	_report_maps()
 	_report_unsent()
@@ -1941,21 +1924,28 @@ func _take_old_revision() -> void:
 func _response() -> PackedByteArray:
 	var maps: Array[Dictionary] = []
 	for w in _worlds:
-		if w.unsent:
-			maps.append({ data = w.terrain.data, map = w.map, state = w.state, replaced = w.replaced })
-	return Package.pack_response(maps, _objects.moved_items())
+		if w.unsent or w.settings != w.settings_in_godot:
+			maps.append({ data = w.terrain.data, map = w.map, state = w.state, replaced = w.replaced, next_to = w.next_to, side = w.side, settings = w.settings if w.settings != w.settings_in_godot else {} })
+	return Package.pack_response(maps, _objects.moved_items(), {} if _edits.is_empty() else _edits.pack(func(a: TerrainAppearance) -> String:
+		var using := _worlds.filter(func(w: World) -> bool: return w.terrain.appearance == a)
+		return using[0].map if using else ""))
 
 
-## "response" gives the new state in Godot for each map that has arrived.
+## "response" gives the new state in Godot for each map that has arrived, and the keys that new types and maps have there.
 func _is_sent(response: String) -> void:
-	var states: Variant = JSON.parse_string(response)
-	if not states is Dictionary:
+	var r: Variant = JSON.parse_string(response)
+	if not r is Dictionary or not r.get("states") is Dictionary or not r.get("renamed") is Dictionary:
 		return
 	for w in _worlds:
-		if states.has(w.map):
-			w.state = states[w.map]
+		if r.renamed.has(w.map):
+			w.map = r.renamed[w.map]
+			w.next_to = ""
+		if r.states.has(w.map):
+			w.state = r.states[w.map]
 			w.replaced = false
+			w.settings_in_godot = w.settings.duplicate()
 			w.unsent = w.strokes != w.sent_at
+	_edits.confirm(r.renamed)
 	_objects.confirm(_sent_objects)
 	_sent_objects = []
 	_report_unsent()
@@ -1964,7 +1954,7 @@ func _is_sent(response: String) -> void:
 
 
 func _has_unsent() -> bool:
-	return _worlds.any(func(w: World) -> bool: return w.unsent) or not _objects.moved_items().is_empty()
+	return not _edits.is_empty() or _worlds.any(func(w: World) -> bool: return w.unsent or w.settings != w.settings_in_godot) or not _objects.moved_items().is_empty()
 
 
 func _report_unsent() -> void:
@@ -1979,10 +1969,11 @@ func _report_unsent() -> void:
 		_web.unsent(there)
 
 
+## The browser would not store an empty file and keep the previous content instead. A single byte counts as nothing.
 func _write(path: String, content: PackedByteArray) -> void:
 	var file := FileAccess.open(path, FileAccess.WRITE)
 	if file:
-		file.store_buffer(content)
+		file.store_buffer(content if content else PackedByteArray([0]))
 
 #endregion
 
@@ -1993,9 +1984,16 @@ func _hint(text: String) -> void:
 		_web.hint(text)
 
 
+## A short text that disappears again by itself.
+func _notice(text: String) -> void:
+	if _web:
+		_web.notice(text)
+
+
 func _report_status() -> void:
 	if _web:
-		_web.status(not _back.is_empty(), not _ahead.is_empty(), _terrain.data.size)
+		_web.status(not _back.is_empty(), not _ahead.is_empty())
+	_controls_old = true
 
 
 ## Brings the selected object into this transform all at once.
@@ -2004,9 +2002,52 @@ func _set_object(pose: Transform3D) -> void:
 	if step_size.is_empty():
 		return
 	_objects.spot(_objects.index, pose)
-	_remember_step({ parts = [], item = step_size })
-	_modified([])
+	_remember_move(step_size)
 	_report_objects()
+
+
+## The step for a moved object. Lines that dock to one of its connectors come along, as in Godot.
+func _remember_move(item: Dictionary) -> void:
+	var node_ref: Node3D = _objects.list[_objects.find(item.id)].node_ref
+	var moved := {}
+	for v: TerrainConnector in _objects.connectors.values():
+		if v.get_parent() == node_ref:
+			moved[v.get_instance_id()] = [global_transform * (item.previous as Transform3D) * v.transform]
+	var parts: Array[Dictionary] = []
+	for w in _visible_items() if moved else [] as Array[World]:
+		var stuck := []
+		for attempt in w.terrain.data.lines.size() * 2:
+			var plan := _docking.next_slipped(w.terrain, moved, stuck, {})
+			if plan.is_empty():
+				break
+			var e := Lines.change(w.terrain.data, plan.index, plan.create_new)
+			if e.is_empty():
+				stuck.append(w.terrain.data.lines[plan.index])
+				continue
+			w.terrain.refresh(e.region, e.layers_mask)
+			parts.append({ world = w, previous = e.previous, following = e.following })
+		if stuck:
+			_notice("A connected line no longer fits on the map this way and stays where it was.")
+	_remember(parts, item)
+
+
+## Brings the ground to the height of the selected object, as in Godot.
+func _fit_ground() -> void:
+	var building: Array[Node3D] = [_objects.list[_objects.index].node_ref]
+	var parts: Array[Dictionary] = []
+	var hint := ""
+	for w in _visible_items():
+		var e := BuildingSite.fit_to_ground(w.terrain, building)
+		hint = e.hint if e.hint else hint
+		if e.amount:
+			w.terrain.refresh(e.region, e.layers_mask)
+			parts.append({ world = w, previous = e.previous, following = e.following })
+	if hint:
+		_notice(hint)
+	elif parts.is_empty():
+		_notice("It is not on any map or is hidden.")
+	if parts:
+		_remember(parts)
 
 
 ## How far the preparation has got. In the browser _web is a JavaScript object, its functions cannot be passed on.
@@ -2014,11 +2055,11 @@ func _report_progress(text: String, there: int, everything: int) -> void:
 	_web.progress(text, there, everything)
 
 
-## Number and selection of the objects from Godot for the toolbar.
+## Number and selection of the objects from Godot for the controls.
 func _report_objects() -> void:
-	if _web and _active_tool == W.SELECTION:
-		_web.objects(JSON.stringify({ names = _objects.list.map(func(o: Dictionary) -> String: return o.name), index = _objects.index, models = _objects.list.any(func(o: Dictionary) -> bool: return o.model), name = _objects.list[_objects.index].name if _objects.index >= 0 else "",
-				moved = _objects.index >= 0 and _objects.moved_items().any(func(o: Dictionary) -> bool: return o.id == _objects.list[_objects.index].id) }))
+	_options.objects = { names = _objects.list.map(func(o: Dictionary) -> String: return o.name), index = _objects.index, models = _objects.list.any(func(o: Dictionary) -> bool: return o.model),
+			moved = _objects.index >= 0 and _objects.moved_items().any(func(o: Dictionary) -> bool: return o.id == _objects.list[_objects.index].id) }
+	_controls_old = true
 
 
 func _report_state() -> void:
@@ -2032,7 +2073,7 @@ func _report_state() -> void:
 		text = "Height %s m · Steepness %d°" % [("%.2f" % (here - w.pos.y)).replace(".", ","), roundi(w.terrain.data.steepness_at(w.local(_pos)))]
 		if _painter >= 0 and _tut in [Tut.PAINTS, Tut.DRAGS_LINE]:
 			text += " · since start %s m" % ("%+.2f" % (here - _start_height)).replace(".", ",")
-	if _painter >= 0 and (_tut == Tut.DRAGS_PATCH or (_tut == Tut.DRAGS_LINE and _draws_outline())):
+	if _painter >= 0 and (_tut == Tut.DRAGS_PATCH or (_tut == Tut.DRAGS_LINE and _options.draws_outline())):
 		var dist := (_pos - _starting).abs()
 		text += (" · %s %.1f × %.1f m" % ["Area" if _tut == Tut.DRAGS_PATCH else "Size", dist.x, dist.y]).replace(".", ",")
 	if _active_tool == W.SELECTION and _objects.index >= 0:
@@ -2040,54 +2081,21 @@ func _report_state() -> void:
 	_web.state(_frames_per_second, text)
 
 
-## The selected line for the toolbar.
+## The selected line for the controls.
 func _report_line() -> void:
-	if _web == null or not _lines.on:
+	if not _lines.on:
 		return
-	var l := _lines.selected()
-	var out := { amount = _visible_items().reduce(func(amount: int, w: World) -> int: return amount + w.lines.number_ids.size(), 0), point = _lines.point, kind = -1, connects = _lines.connects }
-	if l:
-		out.kind = l.kind
-		if l.type:
-			out.type = _catalog.objects.find(l.type)
-			out.group = l.type.group()
-			out.corner = _lines.point >= 0 and _lines.point < l.corners.size() and l.corners[_lines.point] == 1
-			out.inner = _lines.point >= 0 and (l.is_closed() or (_lines.point > 0 and _lines.point < l.points.size() - 1))
-		out.closed = l.is_closed()
-		out.points = l.points.size()
-		out.junction = _lines.at_point()
-		for what: StringName in l.settings:
-			if typeof(l.settings[what]) in [TYPE_BOOL, TYPE_INT, TYPE_FLOAT]:
-				out[String(what)] = l.settings[what]
-	_web.line(JSON.stringify(out))
+	_options.line = _lines.selected()
+	_options.line_count = _visible_items().reduce(func(amount: int, w: World) -> int: return amount + w.lines.existing.size(), 0)
+	_options.line_point = _lines.point
+	_options.lines_at_point = _lines.lines_at_point()
+	_options.connects = _lines.connects
+	_controls_old = true
 
 
-## Changes arrive as JSON with the names from terrain_lines.gd.
-func _adjust_line(value: String) -> void:
-	var create_new: Variant = JSON.parse_string(value)
-	var l := _lines.selected()
-	if l == null or not create_new is Dictionary:
-		return
-	var out := {}
-	if l.type and create_new.has("type") and int(create_new.type) >= 0 and int(create_new.type) < _catalog.objects.size():
-		out[&"type"] = _catalog.objects[int(create_new.type)]
-		out[&"spacing"] = _terrain.length_of(out[&"type"])
-	if l.type and create_new.has("corner") and (_lines.point > 0 or (_lines.point == 0 and l.is_closed())):
-		var corners := l.corners.duplicate()
-		corners.resize(l.points.size())
-		corners[_lines.point] = int(create_new.corner)
-		out[&"corners"] = corners
-	if l.kind == TerrainLine.Kind.ROAD: # Older roads do not know this yet.
-		if create_new.has("irregular"):
-			out[&"irregular"] = clampf(float(create_new.irregular), 0.0, 1.0)
-		if create_new.has("hard_edge"):
-			out[&"hard_edge"] = bool(create_new.hard_edge)
-		if create_new.has("irregular_shape"):
-			out[&"irregular_shape"] = int(create_new.irregular_shape)
-	for what: String in create_new:
-		if l.settings.has(StringName(what)):
-			out[StringName(what)] = type_convert(create_new[what], typeof(l.settings[StringName(what)]))
-	if out:
-		_lines.apply_settings(out)
+func _adjust_line(settings: Dictionary) -> void:
+	if settings.has(&"type"):
+		settings[&"spacing"] = _terrain.length_of(settings[&"type"])
+	_lines.apply_settings(settings)
 
 #endregion

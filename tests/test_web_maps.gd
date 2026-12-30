@@ -4,6 +4,7 @@ extends SceneTree
 ## Usage: godot --headless --path . --script res://tests/test_web_maps.gd
 
 const Borders := preload("res://addons/terrain_editor/terrain_borders.gd")
+const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
 const Package := preload("res://addons/terrain_editor/terrain_package.gd")
 const DRY := TerrainData.NO_WATER
 
@@ -41,7 +42,7 @@ func _editor(maps: Array[TerrainData], positions: Array[Vector3]) -> Node:
 	root.add_child(e)
 	var list: Array[Dictionary] = []
 	for i in maps.size():
-		list.append({ name = "scene – Map%d" % i, map = "k%d" % i, state = Package.state(maps[i]), pos = positions[i], data = maps[i], appearance = e._catalog.appearance })
+		list.append({ name = "scene – Map%d" % i, map = "k%d" % i, state = Package.state(maps[i]), pos = positions[i], data = maps[i], appearance = e._appearance })
 	e._set_on_ground(list)
 	e._godot = { directory = Package.all_types(maps) }
 	return e
@@ -92,16 +93,17 @@ func _open(e: Node) -> int:
 func _check_as_one() -> void:
 	print("Two maps against one large one")
 	var crosswise: Array = range(9).map(func(i: int) -> Vector2: return Vector2(40.0 + i * 6.0, 4.0 + sin(i) * 3.0))
-	for drop: Array in [["higher", {}], ["smoothing", {}], ["flattening", {}], ["ramp", {}], ["road", {}], ["river", {}], ["lake", {}], ["slope", { slope = 1 }], ["ground", { ground = 3 }], ["sea", {}]]:
+	for drop: Array in [[Brush.Tool.RAISE, {}], [Brush.Tool.SMOOTH, {}], [Brush.Tool.FLATTEN, {}], [Brush.Tool.RAMP, {}], [Brush.Tool.ROAD, {}], [Brush.Tool.RIVER, {}], [Brush.Tool.LAKE, {}], [Brush.Tool.SLOPE, { slope = 1 }], [Brush.Tool.GROUND, { ground = 3 }], [Brush.Tool.SEA, {}]]:
 		var pair: Array[TerrainData] = [_hilly(128, Vector2.ZERO), _hilly(128, Vector2(128, 0))]
 		var one: Array[TerrainData] = [_hilly(256, Vector2(64, 0))]
 		var two := _editor(pair, [Vector3.ZERO, Vector3(128, 0, 0)])
 		var whole := _editor(one, [Vector3.ZERO])
 		for e: Node in [two, whole]:
-			e._apply_settings("active_tool", drop[0])
-			e._e.size = 7.0
-			e._e.strength = 80.0
-			e._e.merge(drop[1], true)
+			e._options.choose(drop[0])
+			e._options.size = 7.0
+			e._options.strength = 80.0
+			for what: String in drop[1]:
+				e._options.set(what, drop[1][what])
 		_drag(two, crosswise)
 		_drag(whole, crosswise.map(func(p: Vector2) -> Vector2: return p - Vector2(64, 0)))
 		var dist := 0.0
@@ -134,8 +136,8 @@ func _check_controls() -> void:
 	var e := _four()
 	_check(_open(e) == 0 and e._field().is_equal_approx(Rect2(-32, -32, 128, 128)), "They lie edge to edge")
 	var old := _states(e)
-	e._apply_settings("active_tool", "higher")
-	e._e.size = 8.0
+	e._options.choose(Brush.Tool.RAISE)
+	e._options.size = 8.0
 	_drag(e, [Vector2(32, 32), Vector2(33, 33)])
 	var create_new := _states(e)
 	_check(range(4).all(func(i: int) -> bool: return old[i] != create_new[i]) and _open(e) == 0 and e._back.size() == 1, "A dab in the middle hits all four")
@@ -165,11 +167,11 @@ func _check_controls() -> void:
 
 	print("What else crosses the border")
 	e = _four()
-	e._apply_settings("active_tool", "road")
+	e._options.choose(Brush.Tool.ROAD)
 	_drag(e, [Vector2(10, 0), Vector2(32, 3), Vector2(55, 0)])
 	var lines: Array = e._worlds.map(func(w: RefCounted) -> int: return w.terrain.data.lines.size())
 	_check(lines == [1, 1, 0, 0], "Each map keeps its piece of the road as a line")
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	var l: TerrainLine = e._worlds[1].terrain.data.lines[0]
 	var grip: Vector2 = e._worlds[1].shared(l.points[l.points.size() / 2])
 	var before: int = e._back.size()
@@ -178,18 +180,19 @@ func _check_controls() -> void:
 	_drag(e, [grip, grip + Vector2(0, 3)])
 	_check(e._back.size() == before + 1 and e._back[-1].parts[0].world == e._worlds[1], "Dragging changes it")
 	e._command("undo", "")
-	e._apply_settings("active_tool", "bush")
+	e._options.choose(Brush.Tool.BUSH)
+	e._options.as_row = true
 	_drag(e, [Vector2(20, -10), Vector2(44, -10)])
 	var amount: Array = e._worlds.map(func(w: RefCounted) -> int: return w.terrain.data.objects.reduce(func(s: int, o: PackedFloat32Array) -> int: return s + o.size() / TerrainData.STEP_SIZE, 0))
 	_check(amount[0] > 0 and amount[1] > 0 and amount[2] == 0, "A row stands on both maps (%s)" % [amount])
-	e._apply_settings("active_tool", "decal")
+	e._options.choose(Brush.Tool.DECAL)
 	_drag(e, [Vector2(20, 50), Vector2(28, 50), Vector2(36, 50), Vector2(44, 50)])
 	var sticker: Array = e._worlds.map(func(w: RefCounted) -> bool: return w.terrain.data.decal.any(func(a: PackedFloat32Array) -> bool: return not a.is_empty()))
 	_check(sticker == [false, false, true, true] and e._back[-1].parts.size() == 2, "Decals stick to both")
-	e._apply_settings("active_tool", "higher")
-	e._e.shape = e._catalog.shapes.keys()[0]
-	e._e.stamps = true
-	e._e.size = 20.0
+	e._options.choose(Brush.Tool.RAISE)
+	e._options.height_shape = e._options.shapes.keys()[0]
+	e._options.stamps = true
+	e._options.size = 20.0
 	_drag(e, [Vector2(32, 32)])
 	_check(e._back[-1].parts.size() == 4 and _open(e) == 0, "A stamp as well")
 	e.free()
@@ -199,25 +202,25 @@ func _check_patch() -> void:
 	print("Areas")
 	var e := _four()
 	var old := _states(e)
-	e._apply_settings("active_tool", "flattening")
-	e._e.patch_area = true
-	e._e.angular = true
-	e._e.strength = 100.0
-	e._e.use_fixed_height = true
-	e._e.fixed_height = 5.0
+	e._options.choose(Brush.Tool.FLATTEN)
+	e._options.as_patch = true
+	e._options.angular = true
+	e._options.strength = 100.0
+	e._options.use_fixed_height = true
+	e._options.fixed_height = 5.0
 	_drag(e, [Vector2(20, 22), Vector2(30, 30), Vector2(44, 42)])
 	var heights: Array = [Vector2(28, 28), Vector2(36, 28), Vector2(28, 36), Vector2(36, 36), Vector2(32, 32)].map(func(p: Vector2) -> float: return e._height_at(p))
 	_check(heights.all(func(h: float) -> bool: return is_equal_approx(h, 5.0)) and _open(e) == 0 and e._back.size() == 1 and e._back[0].parts.size() == 4, "An area across four maps has the same height everywhere %s" % [heights])
 	e._command("undo", "")
 	_check(_states(e) == old, "Undo")
-	e._apply_settings("active_tool", "ground")
-	e._e.ground = 2
-	e._e.equal_sided = true
+	e._options.choose(Brush.Tool.GROUND)
+	e._options.ground = 2
+	e._options.equal_sided = true
 	_drag(e, [Vector2(-20, -10), Vector2(-15, -8), Vector2(-8, -6)])
 	var d: TerrainData = e._worlds[0].terrain.data
 	_check(d.ground_at(Vector2(-10, 0)) == 2 and d.ground_at(Vector2(-10, 4)) != 2, "With equal sides it becomes a square")
 	var before: int = e._back.size()
-	e._e.equal_sided = false
+	e._options.equal_sided = false
 	_drag(e, [Vector2(10, 10)])
 	_check(e._back.size() == before and e._painter < 0, "Just tapping does nothing")
 	e.free()
@@ -227,14 +230,14 @@ func _check_outline() -> void:
 	print("Outlines")
 	var e := _editor([TerrainData.create_new(64)] as Array[TerrainData], [Vector3.ZERO] as Array[Vector3])
 	var d: TerrainData = e._terrain.data
-	e._e.outline = true
-	e._apply_settings("active_tool", "river")
-	e._e.size = 4.0
+	e._options.as_outline = true
+	e._options.choose(Brush.Tool.RIVER)
+	e._options.size = 4.0
 	_drag(e, [Vector2(-10, -8), Vector2(0, 0), Vector2(10, 10)])
 	_check(d.lines.size() == 1 and d.lines[0].is_closed() and d.lines[0].points.size() == 9 and d.water_at(Vector2(0, -8)) > DRY and d.water_at(Vector2(0, 1)) == DRY, "A river as a ring, dry inside")
 	_drag(e, [Vector2(20, 20)])
 	_check(d.lines.size() == 1 and e._back.size() == 1 and e._painter < 0, "Just tapping does nothing")
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [d.lines[0].path_course()[9]])
 	var lines: Node = e._w.lines
 	var ends: PackedVector2Array = lines._handles_on_screen(lines._frame())
@@ -254,17 +257,16 @@ func _check_outline() -> void:
 	e.free()
 	# Over the border of several maps.
 	e = _four()
-	e._e.outline = true
-	e._e.angular = true
-	e._e.equal_sided = true
-	e._apply_settings("active_tool", "wall")
-	e._e.type = e._catalog.objects.find_custom(func(t: TerrainObjectType) -> bool: return t.group() == TerrainObjectType.Category.WALL and t.kind == TerrainObjectType.Kind.CHAIN)
+	e._options.as_outline = true
+	e._options.angular = true
+	e._options.equal_sided = true
+	e._options.choose(Brush.Tool.WALL)
 	_drag(e, [Vector2(22, 22), Vector2(30, 26), Vector2(42, 36)])
 	var amount := 0
 	for w: Variant in e._worlds:
 		for list: PackedFloat32Array in w.terrain.data.objects:
 			amount += list.size() / TerrainData.STEP_SIZE
-	_check(e._back.size() == 1 and e._back[0].parts.size() == 4 and absi(amount - roundi(80.0 / e._terrain.length_of(e._catalog.objects[e._e.type]))) <= 4, "A square wall across four maps, each has its part (%d)" % amount)
+	_check(e._back.size() == 1 and e._back[0].parts.size() == 4 and absi(amount - roundi(80.0 / e._terrain.length_of(e._options.type))) <= 4, "A square wall across four maps, each has its part (%d)" % amount)
 	e._command("undo", "")
 	_check(e._worlds.all(func(w: Variant) -> bool: return w.terrain.data.lines.is_empty()), "Undo on all of them")
 	e.free()
@@ -282,16 +284,16 @@ func _check_slope() -> void:
 		p.dab(Vector2.ZERO)
 		p.finish()
 	var e := _editor(maps, [Vector3.ZERO, Vector3(64, 0, 0)])
-	e._apply_settings("active_tool", "slope_texture")
-	_check(e._slopes.list.size() == 1 and e._slope_index == -1, "When the tool is chosen the slopes are known")
+	e._options.choose(Brush.Tool.SLOPE_TEXTURE)
+	_check(e._options.slopes.list.size() == 1 and e._options.slope_index == -1, "When the tool is chosen the slopes are known")
 	_drag(e, [Vector2(64, 8.2)])
-	_check(e._w == e._worlds[1] and e._slope_index == 0 and e._painter < 0, "Tapping selects the slope together with its map")
-	e._command("slope_texture", "2")
+	_check(e._w == e._worlds[1] and e._options.slope_index == 0 and e._painter < 0, "Tapping selects the slope together with its map")
+	e._options.act("slope_texture_index", 2)
 	_check(maps[1].slope_kind_at(Vector2(0, 8.2)) == 2 and maps[1].slope_kind_at(Vector2(-8.2, 0)) == 2 and maps[0].slope_kind.is_empty(), "It gets the new texture completely, the other does not")
 	e._command("undo", "")
-	_check(maps[1].slope_kind_at(Vector2(0, 8.2)) == -1 and e._slope_index == 0 and e._slopes.list[0].kind == -1, "Undo, it stays selected")
-	e._apply_settings("active_tool", "higher")
-	_check(e._slope_index == -1, "With another tool none is selected anymore")
+	_check(maps[1].slope_kind_at(Vector2(0, 8.2)) == -1 and e._options.slope_index == 0 and e._options.slopes.list[0].kind == -1, "Undo, it stays selected")
+	e._options.choose(Brush.Tool.RAISE)
+	_check(e._options.slope_index == -1, "With another tool none is selected anymore")
 	e.free()
 
 
@@ -299,13 +301,13 @@ func _check_connecting() -> void:
 	print("Connecting lines")
 	var e := _editor([TerrainData.create_new(64)] as Array[TerrainData], [Vector3.ZERO] as Array[Vector3])
 	var d: TerrainData = e._terrain.data
-	e._apply_settings("active_tool", "road")
-	e._e.straight = true
+	e._options.choose(Brush.Tool.ROAD)
+	e._options.straight = true
 	_drag(e, [Vector2(-20, 0), Vector2(-12, 0), Vector2(-4, 0)])
 	_drag(e, [Vector2(4, 2), Vector2(12, 2), Vector2(20, 2)])
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [Vector2(-12, 0)])
-	e._command("connecting", "1")
+	e._options.act("connects")
 	var ready: bool = d.lines.size() == 2 and e._lines.connects
 	_drag(e, [Vector2(12, 2)])
 	_check(ready and d.lines.size() == 1 and not e._lines.connects and d.ground_at(Vector2(0, 1)) == 1, "Tapping the second one makes them one")
@@ -318,78 +320,78 @@ func _check_row_and_tree() -> void:
 	print("Editing rows, trees and grass")
 	var e := _editor([TerrainData.create_new(64), TerrainData.create_new(64)] as Array[TerrainData], [Vector3.ZERO, Vector3(64, 0, 0)] as Array[Vector3])
 	var d: TerrainData = e._terrain.data
-	var index := func(file: String) -> int: return e._catalog.objects.find_custom(func(t: TerrainObjectType) -> bool: return t.resource_path.get_file() == file)
-	e._apply_settings("active_tool", "wall")
-	e._e.type = index.call("2b_brick_wall.tres")
-	e._e.straight = true
+	var type_of := func(file: String) -> TerrainObjectType: return e._options.types.filter(func(t: TerrainObjectType) -> bool: return t.resource_path.get_file() == file)[0]
+	e._options.choose(Brush.Tool.WALL)
+	e._options.type = type_of.call("2b_brick_wall.tres")
+	e._options.straight = true
 	_drag(e, [Vector2(-20, 0), Vector2(-10, 0), Vector2(0, 0)])
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [Vector2(-10, 0)])
 	_drag(e, [Vector2(-10, 0), Vector2(-10, 3), Vector2(-10, 6)])
 	_check(d.lines.size() == 1 and d.lines[0].points.size() == 3 and e._lines.point == 1, "A wall can be bent at a new point")
-	e._adjust_line('{"corner":1}')
+	e._adjust_line({ &"corners": PackedByteArray([0, 1, 0]) })
 	_check(d.lines[0].corners == PackedByteArray([0, 1, 0]), "The point becomes a corner")
-	e._adjust_line('{"type":%d}' % index.call("2c_city_wall.tres"))
+	e._adjust_line({ &"type": type_of.call("2c_city_wall.tres") })
 	_check(d.lines[0].type.name == "City wall" and d.objects[0].is_empty(), "And the wall becomes a city wall")
-	e._command("remove_line", "")
+	e._options.act("remove_line")
 	_check(d.objects.all(func(l: PackedFloat32Array) -> bool: return l.is_empty()), "Deleting")
-	e._apply_settings("active_tool", "grass")
-	e._e.grass_model = 2
-	e._e.model_height = 1.1
+	e._options.choose(Brush.Tool.GRASS)
+	e._options.grass_model = e._options.grass_types[2]
+	e._options.model_height = 1.1
 	_drag(e, [Vector2(-15, 15), Vector2(-14, 15), Vector2(-13, 15)])
-	_check(d.grass_type_at(d._nearest_point(Vector2(-14, 15))) == e._catalog.grass[2] and absf(d.grass_height_at(Vector2(-14, 15)) - 1.1) < 0.02, "Painting a grass model")
-	e._e.grass_model = -1
-	e._apply_settings("active_tool", "road")
-	e._e.road_irregular = 60.0
+	_check(d.grass_type_at(d._nearest_point(Vector2(-14, 15))) == e._options.grass_types[2] and absf(d.grass_height_at(Vector2(-14, 15)) - 1.1) < 0.02, "Painting a grass model")
+	e._options.grass_model = null
+	e._options.choose(Brush.Tool.ROAD)
+	e._options.road_irregular = 60.0
 	_drag(e, [Vector2(-24, -14), Vector2(0, -14), Vector2(24, -14)])
 	var road: TerrainLine = d.lines[-1] if d.lines else null
 	_check(road != null and road.kind == TerrainLine.Kind.ROAD and is_equal_approx(road.settings[&"irregular"], 0.6), "An irregular road")
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [Vector2(4, -14)])
 	d.lines[-1].settings.erase(&"irregular") # Like a road from earlier.
-	e._adjust_line('{"irregular":0.25,"irregular_shape":9}')
+	e._adjust_line({ &"irregular": 0.25, &"irregular_shape": 9 })
 	_check(is_equal_approx(d.lines[-1].settings[&"irregular"], 0.25) and d.lines[-1].settings[&"irregular_shape"] == 9, "The edge can be adjusted later, even on old roads")
-	e._command("remove_line", "")
+	e._options.act("remove_line")
 	# A junction: start on it, move together, detach.
-	e._apply_settings("active_tool", "road")
-	e._e.straight = true
+	e._options.choose(Brush.Tool.ROAD)
+	e._options.straight = true
 	var beforehand := d.lines.size()
 	_drag(e, [Vector2(-24, -14), Vector2(24, -14)])
 	_drag(e, [Vector2(5, 10), Vector2(5, -4), Vector2(5, -13.4)])
 	var main: TerrainLine = d.lines[beforehand]
 	_check(d.lines.size() == beforehand + 2 and main.points.size() == 3 and main.junction_of(1) > 0 and d.lines[beforehand + 1].points[-1].distance_to(main.points[1]) < 0.02, "A road starts in the middle of another")
-	e._apply_settings("active_tool", "line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [Vector2(5, 3)])
 	_drag(e, [Vector2(5, -14), Vector2(8, -10), Vector2(10, -8)])
-	_check(e._lines.at_point() == 2 and d.lines[beforehand].points[1].distance_to(Vector2(10, -8)) < 0.5 and d.lines[beforehand + 1].points[-1] == d.lines[beforehand].points[1], "Both move together %s" % d.lines[beforehand].points)
-	e._command("detaching", "")
+	_check(e._lines.lines_at_point() == 2 and d.lines[beforehand].points[1].distance_to(Vector2(10, -8)) < 0.5 and d.lines[beforehand + 1].points[-1] == d.lines[beforehand].points[1], "Both move together %s" % d.lines[beforehand].points)
+	e._options.act("detach")
 	var state: PackedVector2Array = d.lines[beforehand].points
 	_drag(e, [Vector2(10, -8), Vector2(12, 0), Vector2(14, 4)])
 	_check(d.lines[beforehand].points == state and d.lines[beforehand + 1].points[-1].distance_to(state[1]) > 5.0, "Once detached only one moves")
 	_drag(e, [Vector2(14, 4), Vector2(18, -8), Vector2(20, -13)])
-	_check(e._lines.at_point() == 2, "And attaches itself again")
-	e._command("remove_line", "")
-	e._apply_settings("active_tool", "line")
+	_check(e._lines.lines_at_point() == 2, "And attaches itself again")
+	e._options.act("remove_line")
+	e._options.choose(Brush.Tool.LINE)
 	_drag(e, [Vector2(-18, -13.2)])
-	e._command("remove_line", "")
-	e._apply_settings("active_tool", "tree")
-	e._e.type = index.call("3_broadleaf_tree.tres")
-	e._e.tree_randomize = false
-	e._e.tree_size = 150.0
+	e._options.act("remove_line")
+	e._options.choose(Brush.Tool.TREE)
+	e._options.type = type_of.call("3_broadleaf_tree.tres")
+	e._options.placed_randomize = false
+	e._options.placed_size = 150.0
 	_drag(e, [Vector2(5, 5), Vector2(8, 8), Vector2(12, 9)])
-	var spot: int = d.types.find(e._catalog.objects[e._e.type])
+	var spot: int = d.types.find(e._options.type)
 	var l := d.objects[spot] if spot >= 0 else PackedFloat32Array()
 	_check(l.size() == 6 and Vector2(l[0], l[1]).distance_to(Vector2(12, 9)) < 0.1 and is_equal_approx(l[3], 1.5), "Exactly one tree, where it was released")
 	_drag(e, [Vector2(50, 5)])
 	_check(d.objects[spot].size() == 6 and e._worlds[1].terrain.data.objects.size() == 1, "On the map next to it as well")
 	e._choose_world(e._worlds[0])
-	e._e.reverse = true
+	e._options.reverse = true
 	_drag(e, [Vector2(12.5, 9)])
 	_check(d.objects[spot].is_empty(), "Reversing removes it")
-	e._e.reverse = false
-	e._apply_settings("active_tool", "grass")
-	e._e.size = 6.0
-	e._e.grass_height = 0.2
+	e._options.reverse = false
+	e._options.choose(Brush.Tool.GRASS)
+	e._options.size = 6.0
+	e._options.grass_height = 0.2
 	_drag(e, [Vector2(-15, -15)])
 	_check(is_equal_approx(d.grass_height_at(Vector2(-15, -15)), 0.2), "Short grass")
 	e.free()
@@ -403,14 +405,14 @@ func _check_matching() -> void:
 	var e := _editor(maps, [Vector3.ZERO, Vector3(64, 0, 0), Vector3(128, 0, 0)])
 	var old := _states(e)
 	e._toggle_map(e._worlds[2], false)
-	e._apply_settings("borders", "0")
+	e._options.act("holds_borders", false)
 	_check(e._back.is_empty() and _open(e) > 0, "Switched off, everything stays as it is")
-	e._apply_settings("borders", "1")
+	e._options.act("holds_borders", true)
 	_check(_open(e) == 0 and e._back.size() == 1 and _states(e)[2] == old[2], "Switching on matches the visible ones")
-	e._apply_settings("borders", "1")
+	e._options.act("holds_borders", true)
 	_check(e._back.size() == 1, "The same setting once more does nothing")
-	e._apply_settings("active_tool", "higher")
-	e._e.size = 6.0
+	e._options.choose(Brush.Tool.RAISE)
+	e._options.size = 6.0
 	# Far enough away that the brush itself reaches only one map, but the river reaches the border.
 	_drag(e, [Vector2(30, 0), Vector2(30, 1)])
 	_check(_open(e) == 0 and e._back.size() == 2, "A stroke at the edge updates the neighboring map in the same step")
@@ -429,14 +431,14 @@ func _check_matching() -> void:
 func _check_send() -> void:
 	print("Back to Godot")
 	var e := _four()
-	e._apply_settings("active_tool", "higher")
+	e._options.choose(Brush.Tool.RAISE)
 	_drag(e, [Vector2(32, 0), Vector2(33, 0)])
 	var a := Package.read_response(e._response(), e._godot.directory)
 	_check(a.error == "" and a.maps.map(func(k: Dictionary) -> String: return k.map) == ["k0", "k1"], "Only changed maps go back")
 	for w: RefCounted in e._worlds:
 		w.sent_at = w.strokes
 	_drag(e, [Vector2(64, 0), Vector2(65, 0)])
-	e._command("sent", JSON.stringify({ k0 = "fresh0", k1 = "fresh1" }))
+	e._command("sent", JSON.stringify({ states = { k0 = "fresh0", k1 = "fresh1" }, renamed = {} }))
 	_check(e._unsent and not e._worlds[0].unsent and e._worlds[1].unsent and e._worlds[0].state == "fresh0", "What was added while sending still counts as pending")
 	# Reloaded: map 1 continues where it was, map 2 has changed in Godot.
 	e._worlds[2].unsent = true
@@ -459,8 +461,8 @@ func _check_send() -> void:
 	_check(create_new._unsent and create_new._worlds.size() == 4, "All four are there again")
 	for w: RefCounted in create_new._worlds:
 		w.sent_at = w.strokes
-	create_new._command("sent", JSON.stringify({ k1 = "x" }))
-	_check(FileAccess.get_file_as_bytes(create_new.UNSENT).is_empty(), "After sending nothing asks about the old version anymore")
+	create_new._command("sent", JSON.stringify({ states = { k1 = "x" }, renamed = {} }))
+	_check(FileAccess.get_file_as_bytes(create_new.UNSENT).size() == 1, "After sending nothing asks about the old version anymore")
 	create_new._take_old_revision()
 	_check(create_new._worlds[2].unsent and create_new._worlds[2].replaced == false and create_new._worlds[2].state == e._worlds[2].state, "Your own version can be brought back")
 	create_new._write(create_new.UNSENT, PackedByteArray())

@@ -6,11 +6,11 @@ extends RefCounted
 
 const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
 const DecalImage := preload("web_decal.gd")
-const LineImage := preload("web_lines.gd")
+const LineEditor := preload("res://addons/terrain_editor/terrain_line_editor.gd")
 
 var terrain: TerrainWorld
 var image: DecalImage
-var lines: LineImage
+var lines: LineEditor
 var brush := Brush.new()
 var pos := Vector3.ZERO ## Center of the map, counted from the first one.
 var in_view := true
@@ -20,6 +20,11 @@ var map := "" ## Identifier in Godot.
 var state := ""
 var replaced := false ## An entirely different map was opened here, Godot should ask first.
 var unsent := false
+## Still missing in Godot: the map it lies next to, and on which side.
+var next_to := ""
+var side := 0
+var settings := {} ## Properties of the TerrainWorld, see Package.SETTINGS.
+var settings_in_godot := {}
 var strokes := 0 ## Counts changes so that after sending it is clear whether something new has been added.
 var sent_at := 0
 

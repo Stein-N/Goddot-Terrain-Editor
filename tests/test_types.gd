@@ -129,7 +129,7 @@ func _valley() -> TerrainData:
 ## Height of the walking surface at each segment, from left to right: [x, height].
 func _walk_surface(t: TerrainWorld, d: TerrainData, type: TerrainObjectType) -> Array:
 	var list := d.objects[d.types.find(type)]
-	var resting_height := t._span(type, list)
+	var resting_height := t._objects._span(type, list)
 	var out := []
 	for i in range(0, list.size(), TerrainData.STEP_SIZE):
 		out.append([list[i], resting_height.call(Vector2(list[i], list[i + 1]))])
@@ -154,7 +154,7 @@ func _check_bridge() -> void:
 	var jetty := TerrainData.create_new(64)
 	jetty.heights = d.heights.duplicate()
 	_drag(_row(_type("6_jetty"), 1.0), jetty, Vector2(-8, 0), Vector2(8, 0))
-	_check(t._resting_height(Vector2.ZERO, true) < -2.9, "A jetty, in contrast, would follow the valley")
+	_check(t._objects._resting_height(Vector2.ZERO, true) < -2.9, "A jetty, in contrast, would follow the valley")
 	type.arch = 0.1
 	course = _walk_surface(t, d, type)
 	_check(absf(course[7][1] - 1.5 - 1.6) < 0.1, "With an arch the middle is higher (%.2f m)" % course[7][1])
@@ -172,18 +172,18 @@ func _check_bridge() -> void:
 	_check(beside < 0.02, "Built in three pieces it stays one bridge (%.3f m off)" % beside)
 	# Two bridges on one map do not disturb each other.
 	_drag(_row(type, 1.0), d, Vector2(-8, 20), Vector2(-8.0, 28))
-	var resting_height := t._span(type, d.objects[0])
+	var resting_height := t._objects._span(type, d.objects[0])
 	_check(absf(resting_height.call(Vector2(-8, 24)) - 1.0) < 0.01 and absf(resting_height.call(Vector2.ZERO) - 1.5) < 0.02, "Each follows only its own ends")
 	# When one bank is raised, the whole bridge moves along, even in grid cells far away.
-	var everything := t._placed.duplicate()
+	var everything := t._objects._placed.duplicate()
 	t._build_all_objects()
-	everything = t._placed.duplicate()
+	everything = t._objects._placed.duplicate()
 	var high := _brush(W.FLATTEN, 5.0)
 	high.fixed_height = 6.0
 	var stroke := _paint(high, d, [Vector2(11, 0)])
 	t.refresh(stroke.following.region, TerrainData.Layer.HEIGHT)
 	var left := t._block_at(Vector2(-4, 0))
-	_check(t._placed[left] != everything[left] and _walk_surface(t, d, type)[-1][1] > 2.5, "A raised bank takes it along")
+	_check(t._objects._placed[left] != everything[left] and _walk_surface(t, d, type)[-1][1] > 2.5, "A raised bank takes it along")
 	t.free()
 
 

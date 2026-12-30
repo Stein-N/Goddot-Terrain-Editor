@@ -40,6 +40,12 @@ func once(r: Resource, kind: String, pack: Callable) -> Variant:
 	return once_from([r], kind, pack)
 
 
+## Does once() already have this one?
+func has_packed(r: Resource, kind: String) -> bool:
+	var at_time := _revision(r)
+	return at_time >= 0 and _remembered.get("%s|%d" % [kind, r.get_instance_id()], [[]])[0] == [at_time]
+
+
 ## The same for something made from several resources.
 func once_from(list: Array, kind: String, pack: Callable) -> Variant:
 	var key := kind

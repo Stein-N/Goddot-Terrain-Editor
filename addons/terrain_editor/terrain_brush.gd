@@ -1,195 +1,14 @@
 @tool
-extends RefCounted
+extends "terrain_brush_water.gd"
 ## Applies brush strokes to a map. Knows neither the editor nor the scene, so it can be tested on its own.
 ##
 ## Sequence: begin() -> dab() any number of times or line() or fill_up() once -> finish().
+##
+## The file is split into three layers: terrain_brush_base.gd holds settings and state, terrain_brush_water.gd everything with
+## water, and this one the rest.
 
-const Data := preload("terrain_data.gd")
-const RiverNetwork := preload("terrain_river_network.gd")
-const Slopes := preload("terrain_slopes.gd")
-const Lines := preload("terrain_lines.gd")
-const BrushShape := preload("terrain_brush_shape.gd")
-const Shore := preload("terrain_shore.gd")
-const LINE_KINDS := { Tool.RIVER: TerrainLine.Kind.RIVER, Tool.ROAD: TerrainLine.Kind.ROAD }
 
-enum Tool { SELECTION, RAISE, LOWER, SMOOTH, FLATTEN, PLATEAU, RAMP, GROUND, ROAD, ROW, GRASS, ERASER, LAKE, RIVER, SCATTER, ZONE, CONNECT, FOLIAGE, SEA, DECAL, TINT, LINE, SLOPE, AREA, SHORE, SLOPE_TEXTURE, JETTY, BRIDGE, WALL, TREE, BUSH, PLANT, OBJECT }
-## Instead of the brush, these tools can also work on a whole area at once, see fill_up().
-const PATCHES := [Tool.RAISE, Tool.LOWER, Tool.SMOOTH, Tool.FLATTEN, Tool.PLATEAU, Tool.GROUND, Tool.TINT, Tool.GRASS, Tool.FOLIAGE, Tool.SCATTER, Tool.ERASER, Tool.LAKE, Tool.SEA, Tool.ZONE, Tool.AREA]
-## These line tools can also drag out a closed shape, see TerrainLine.outline().
-const OUTLINES := [Tool.RIVER, Tool.ROAD, Tool.WALL, Tool.JETTY, Tool.BUSH, Tool.PLANT, Tool.OBJECT]
-enum Depth { IS_FIXED, FROM_TO, NATURAL }
-enum Bed { FOREST_FLOOR, MUD } ## What a pond is lined with.
-enum Slope {
-	LEDGE, ## Level ledge at the height of the first click, inverted a niche.
-	BULGE, ## Pushes the slope out horizontally, inverted inward.
-	STEEPEN, ## Moves foot and top edge closer together, inverted softer.
-	FISSURE, ## Ribs and gullies, inverted softer.
-}
-
-const LIFT := 8.0 ## Meters per second at full strength.
-const EMBANKMENT := 2.0 ## Width of the soft transition beside roads and shores in meters.
-const SHORE := 0.2 ## The shore lies this high above the water level.
-const SHORE_INCLINE := 0.7 ## Stays below 45 degrees even across corners, so that you can walk back out of the water.
-const STEEP_BANK := 2.5
-## Ready-made ponds for the toolbars: name, description, clear water, height of the wall, bed. Also in web/huelle.html.
-const PONDS := [
-	["Blue", "Blue water almost up to the meadow; you can barely see the bed.", false, 0.2, Bed.FOREST_FLOOR],
-	["Forest", "Clear water over forest floor.", true, 0.6, Bed.FOREST_FLOOR],
-	["Mud", "Clear water over an almost black bed.", true, 0.6, Bed.MUD],
-]
-const MUD := Color(0.10, 0.10, 0.08) ## Tinted like this, forest floor becomes mud.
-const MUD_COVERS := 0.75
-const BEACH := 6.0 ## Width of the sea beach in meters.
-const INFLUENCE := 100 ## A new shore affects the depth over this many points.
-const MAX_DEPTH: Array[float] = [5.0, 15.0, 30.0] ## Per water type, see TerrainData.WaterKind.
-const MIN_DEPTH := 1.0
-const WATERFALL_FROM := 0.7 ## From this height on, a steep drop becomes a waterfall.
-const RIVER_STEEP := 0.5 ## From this gradient on, measured over one and a half meters, a river plunges down in steps. Below that it becomes rapids.
-const RIVER_STEEP_EDGE := 0.3 ## The outer ends of a steep slope may be this flat and still belong to it.
-const FALL_LANDING := 1.5 ## This far before the edge the river is at least as wide as the fall, in meters.
-const BASIN_LENGTH := 4.0 ## Each pool between two waterfalls gets at least this much room, in meters.
-const SHORE_SLOPE := 7.0 ## The bank of a river blends into a slope over at most this width.
-const SHORE_ROCK := 0.6 ## From this gradient of the slope on, a river bank is made of rock instead of sand.
-const RIM_SOFT := 0.9 ## The outline of a plateau is smoothed over this distance after release.
-const RIM_WIDE := 1.0 ## The embankment of a plateau does not get wider than this.
-const SLOPE_THROAT := 0.75 ## The angle between ledge and wall is rounded over this distance, horizontally in meters.
-const SLOPE_FROM := 0.08 ## Any flatter and the ground does not count as a slope, then there is no "outward".
-const SLOPE_THRUST := 0.6 ## A stroke pushes the slope at most this far, as a fraction of the radius. More would fold it.
-const SLOPE_STEEP := 3.5 ## From this gradient on, measured over two cells, the brush does not make a wall any steeper.
-const SLOPE_CRACKS := 2.5 ## Depth of the gullies for Fissure in meters.
-const SLOPE_STEEPNESS := 0.8 ## From this steepness on (Y of the normal, about 37 degrees) slope plants grow, below it everything else.
-const SLOPE_OVERPAINTED := 12.0 ## When painting, ground this many degrees flatter than the limit for rock already counts as a slope.
-const STEEPNESS_SOFT := 2.0 ## The steepness filter blends over this many degrees before and after the limit.
-
-var active_tool := Tool.RAISE
-var radius := 3.0
-var strength := 0.5
-var angular := false
-var reverse := false
-var ground: int = Data.Ground.DIRT
-var step_height := 2.0 ## Height of a plateau step in meters.
-var limited := false ## Raising only fills up to the height of the first click, lowering only wears down to it.
-var fixed_height := NAN ## Flatten pulls toward this height. NAN: toward that of the first click.
-var shape: Image ## Brush shape for Raise and Lower, see terrain_brush_shape.gd. Without one the brush is round or square.
-var shape_rotation := 0.0 ## In radians.
-var stamp_height := 0.0 ## With a shape or as an area: a single stamp gets this high. 0: raise for as long as the button is held.
-var patch_edge := 3.0 ## When shaping and tinting, an area fades out inward over this width, in meters.
-var steepness_from := 0.0 ## Painting and tint only affect ground with this steepness, in degrees.
-var steepness_to := 90.0
-var slope := Slope.LEDGE
-var rock_from := 45.0 ## From this steepness in degrees on, the ground shows rock, see TerrainAppearance.rock_from_angle.
-var slope_transition := 2.0 ## A ledge blends into the slope all around over this width, in meters. On high walls up to twice as far.
-var unrest := 0.4 ## How irregular the outline of a ledge gets, 0 to 1.
-var grass_type: TerrainGrassType ## Ready-made model, null draws blades. With a model, grass_width is its width, 10 is 100 %.
-var grass_blades := Data.GRASS_BLADES ## Blades per tuft.
-var grass_tuft := Data.GRASS_TUFT ## Per square meter.
-var grass_height := Data.GRASS_HEIGHT ## In meters.
-var grass_width := Data.GRASS_WIDTH ## Of a blade at the ground, in centimeters.
-var road_flatten := true
-var irregular := 0.0 ## 0 to 1: how irregular the edge and width of a road are.
-var irregular_shape := 0 ## Each number gives a different edge.
-var ends_height := Lines.FREE_SLOT ## Height at which a road starts and ends, INF: on the ground as it is.
-var connector := PackedStringArray() ## What the start and end of the next line are attached to, see TerrainLine.
-var directions := PackedVector2Array()
-var connections: Array[Dictionary] = [{}, {}] ## Where the start and end of the next line attach to another one, see Lines.connection_at().
-var partner: Array[Dictionary] = [] ## Lines it crosses, see Lines.partner_of().
-var fixed_ends := Vector2i.ZERO ## Not 0: this end of a row does not snap to others.
-var hard_edge := false ## The road ends exactly at its edge instead of blending with the ground beside it. Brushes leave it alone.
-var outline := {} ## The next line is a ring or rectangle with these points and corners, see TerrainLine.outline().
-var kinks := PackedVector2Array() ## Corners of a closed row, its parts start anew there.
-var already: Variant = null ## When redrawing a line: the ones on the map so far. Otherwise those of the map count.
-var type: TerrainObjectType
-var spacing := 3.0
-var rows := 1
-var row_model := PackedFloat32Array() ## When redrawing a row, its old parts. Model and size then stay the same.
-var placed_rotation := 0.0 ## Rotation, size and model of the tree currently being placed by hand.
-var placed_scale := 1.0
-var placed_model := 0
-var depth := 1.5 ## Water depth in meters.
-var depth_mode := Depth.IS_FIXED
-var depth_from := 1.0 ## For FROM_TO: the water alternates between shallow and deep spots.
-var depth_to := 5.0
-var variation_amount := 0.25 ## For NATURAL: fraction of "depth" up and down.
-var current := 1.0 ## A new river flows this fast in the middle, in meters per second.
-var shore_walkable := true ## Otherwise the shore gets as steep as the depth requires.
-var pond := false ## The lake becomes a pond: steep walls, no sand, dark bed.
-var pond_clear := true
-var pond_edge := 0.6 ## Its wall stands this high above the water, in meters. Starting inside a pond adopts that pond's edge.
-var pond_bed := Bed.MUD
-var foliage_types: Array[TerrainFoliageType] = []
-var tint_color := Color(0.5, 0.42, 0.2)
-var shape_image: Image ## Custom brush shape for the tint: bright and opaque colors, dark or transparent does not.
-var decal_type: TerrainDecalType
-var dispersion := 0.0 ## Decals land up to this far from the mouse, in meters.
-var push_button: Callable ## Finds the surface for a ray, see terrain_decals.gd.
-var nearest_decal := {} ## Image, rotation and size of the next one, so that the preview is right.
-var sandy_shore := true
-var lift_points := PackedVector2Array() ## When redrawing a line: its points and how far each lies above the ground.
-var lift := PackedFloat32Array()
-var scatter_types: Array[TerrainObjectType] = []
-var only_suitable := true ## The scatter brush leaves out paths, water and cliffs.
-var zone: TerrainSpawnZone
-var area: TerrainArea
-var also_ground := false ## The eraser also removes ground and roads.
-## If a line continues onto the neighboring map, this tells what it looks like there: location -> Vector2(height, water level).
-var surroundings: Callable
-
-var region := Rect2i() ## Everything this stroke has changed.
-var layers_mask := 0
-var dab_layers := 0 ## What the last call of dab() alone has changed.
-var object_region := Rect2() ## Region of changed objects in meters.
-
-var net_later := false ## Sorts out the current only in finish(). Until then the new river can already be shown.
-
-var _d: TerrainData
-var _patch_area := Vector2.ZERO ## Half the side lengths of the area fill_up() is currently working on. Zero: the brush is painting.
-var _open_net := [] ## What still has to go to RiverNetwork.arrange() for this.
-var _dragged := PackedVector2Array() ## Course of the last river or road.
-var _old_lines: Array[TerrainLine] = []
-var _old_h: PackedFloat32Array
-var _old_a: PackedByteArray
-var _old_b: PackedByteArray
-var _old_c: PackedByteArray
-var _old_d: PackedByteArray
-var _old_e: PackedByteArray
-var _old_f: PackedByteArray
-var _old_slope: PackedByteArray
-var _old_coverage: PackedByteArray
-var _old_road: PackedByteArray ## Ground and distance of the roads with a hard edge, see TerrainData.road_edge.
-var _old_edge: PackedByteArray
-var _free_h := PackedFloat32Array() ## Heights as the brush alone would shape them, without regard for these roads.
-var _old_grass_shape: PackedByteArray
-var _old_grass_kind := [PackedByteArray(), [] as Array[TerrainGrassType]] ## grass_kind and grass_types.
-var _old_w: PackedFloat32Array
-var _old_falls: PackedFloat32Array
-var _old_target: PackedFloat32Array
-var _old_kind: PackedByteArray
-var _old_current: Array[PackedByteArray] = []
-var _old_foliage: Array[PackedByteArray] = []
-var _old_tint: PackedByteArray
-var _old_decal: Array[PackedFloat32Array] = []
-var _old_decal_types: Array[TerrainDecalType] = []
-var _old_foliage_types: Array[TerrainFoliageType] = []
-var _depths_noise := FastNoiseLite.new()
-var _edge_noise := FastNoiseLite.new()
-var _old_zones: PackedByteArray
-var _old_zone_types: Array[TerrainSpawnZone] = []
-var _old_areas: PackedInt32Array
-var _old_area_types: Array[TerrainArea] = []
-var _old_objects := {}
-var _mask: PackedFloat32Array
-var _mask_shore: PackedFloat32Array
-var _shore: Shore ## Where "Smooth shore" pulls the shoreline.
-var _thrust_x: PackedFloat32Array ## How far the slope brush has already moved each point, in meters.
-var _thrust_z: PackedFloat32Array
-var _slope_noise := FastNoiseLite.new()
-var _mask_foliage: PackedFloat32Array
-var _occupied := {} ## Scatter brush: meter cell -> list of [location, type].
-var _target_height := 0.0
-var _shore_high := SHORE ## The shore of this stroke stands this high above the water level.
-var _shape_values: PackedFloat32Array
-var _shape_rim := 0
-var _randomness := RandomNumberGenerator.new()
+const FULL := "This map already uses 16 custom %s, more do not fit. Paint over one of them completely or remove its roads to make room."
 
 
 static func is_line(w: Tool) -> bool:
@@ -206,6 +25,17 @@ func stamps() -> bool:
 	return shape != null and stamp_height > 0.0 and active_tool in [Tool.RAISE, Tool.LOWER]
 
 
+## Why this stroke cannot paint anything, because the map cannot hold any more surfaces or grass models. Otherwise empty.
+func full_message(d: TerrainData) -> String:
+	if active_tool in [Tool.GROUND, Tool.ROAD] and not reverse and surface >= 0 and not d.has_room_for(surface):
+		return FULL % "surfaces"
+	if active_tool == Tool.ROAD and curb_kind > 0 and not d.has_room_for_curb(curb_kind):
+		return FULL % "curbs"
+	if active_tool != Tool.GRASS or reverse or grass_type == null or d.grass_types.has(grass_type) or d.grass_types.size() < Data.GRASS_MAX:
+		return ""
+	return "A map cannot hold more than %d grass models." % Data.GRASS_MAX
+
+
 static func tool_of(kind: TerrainLine.Kind) -> Tool:
 	return LINE_KINDS.find_key(kind)
 
@@ -216,30 +46,20 @@ func begin(data: TerrainData, pos: Vector2) -> void:
 	_dragged = PackedVector2Array()
 	kinks = PackedVector2Array()
 	_open_net = []
-	_old_lines = data.lines.duplicate()
 	region = Rect2i()
 	object_region = Rect2()
 	layers_mask = 0
+	var slots_before := [data.ground_slots.duplicate(), data.curb_slots.duplicate()]
+	if active_tool in [Tool.GROUND, Tool.ROAD] and surface >= 0: # -1 if there is no room, then the stroke does nothing.
+		ground = Data.Ground.MEADOW if reverse and active_tool == Tool.GROUND else data.take_ground(surface)
+	if active_tool == Tool.ROAD and curb_kind >= 0:
+		curb = data.take_curb(curb_kind)
+		ground = -1 if curb < 0 else ground
 	if active_tool in [Tool.GROUND, Tool.ROAD] and ground >= 8 and not (reverse and active_tool == Tool.GROUND):
 		data.ensure_custom_grounds()
 		if ground >= 16:
 			data.ensure_more_grounds()
-	_old_slope = data.slope_kind.duplicate()
-	_old_coverage = data.slope_coverage.duplicate()
-	_old_road = data.road_ground.duplicate()
-	_old_edge = data.road_edge.duplicate()
 	_free_h = PackedFloat32Array()
-	_old_grass_shape = data.grass_shape.duplicate()
-	_old_grass_kind = [data.grass_kind.duplicate(), data.grass_types.duplicate()]
-	_old_c = data.ground_c.duplicate()
-	_old_d = data.ground_d.duplicate()
-	_old_e = data.ground_e.duplicate()
-	_old_f = data.ground_f.duplicate()
-	_old_h = data.heights.duplicate()
-	_old_a = data.ground_a.duplicate()
-	_old_b = data.ground_b.duplicate()
-	_old_objects = { types = data.types.duplicate(), objects = data.objects.duplicate() }
-	_old_falls = data.falls.duplicate()
 	_mask = PackedFloat32Array()
 	_mask.resize(data.heights.size())
 	_target_height = data.height_at(pos)
@@ -273,6 +93,9 @@ func begin(data: TerrainData, pos: Vector2) -> void:
 		if _paints_pond():
 			var kind := data.water_kind_at(pos)
 			_shore_high = Data.pond_edge(kind if Data.is_pond(kind) else Data.pond_kind(pond_clear, pond_edge))
+			_upright = Data.is_upright(kind) if Data.is_pond(kind) else pond_upright
+			if _upright and not reverse:
+				data.ensure_walls()
 			if pond_bed == Bed.MUD and not reverse:
 				data.ensure_tint()
 		_target_height = mirror if mirror > Data.NO_WATER else _target_height - _shore_high
@@ -280,33 +103,19 @@ func begin(data: TerrainData, pos: Vector2) -> void:
 		if data.water:
 			data.ensure_water()
 		_mask_shore = _mask.duplicate()
-	_old_w = data.water.duplicate()
-	_shore = Shore.new(data, _old_h, _old_w, radius) if active_tool == Tool.SHORE else null
-	_old_target = data.water_target.duplicate()
-	_old_kind = data.water_kind.duplicate()
-	_old_current = [data.current_x.duplicate(), data.current_z.duplicate()]
-	_old_foliage_types = data.foliage_types.duplicate()
 	if active_tool == Tool.TINT:
 		data.ensure_tint()
-	_old_tint = data.tint.duplicate()
-	_old_decal = data.decal.duplicate()
-	_old_decal_types = data.decal_types.duplicate()
-	_old_foliage.clear()
+	_old = data.snapshot()
+	_old.ground_slots = slots_before[0]
+	_old.curb_slots = slots_before[1]
+	_old_h = _old.heights
+	_old_w = _old.water
+	_shore = Shore.new(data, _old_h, _old_w, radius) if active_tool == Tool.SHORE else null
 	if active_tool in [Tool.FOLIAGE, Tool.ERASER]:
-		for field in data.foliage:
-			_old_foliage.append(field.duplicate())
 		_mask_foliage = PackedFloat32Array()
 		_mask_foliage.resize(data.heights.size())
 	_depths_noise.seed = 5
 	_depths_noise.fractal_octaves = 2
-	if active_tool == Tool.ZONE:
-		data.ensure_zones()
-	_old_zones = data.zones.duplicate()
-	_old_zone_types = data.zone_types.duplicate()
-	if active_tool == Tool.AREA:
-		data.ensure_areas()
-	_old_areas = data.areas.duplicate()
-	_old_area_types = data.area_types.duplicate()
 	if active_tool == Tool.SCATTER:
 		_remember_occupied()
 
@@ -319,27 +128,14 @@ func follow(first_index: RefCounted, higher := 0.0) -> void:
 
 ## Height and water level at a location, as they were before the stroke.
 func before_at(pos: Vector2) -> Vector2:
-	var h := _d.heights
-	var w := _d.water
-	_d.heights = _old_h
-	_d.water = _old_w
-	var out := Vector2(_d.height_at(pos), _d.water_at(pos))
-	_d.heights = h
-	_d.water = w
-	return out
-
-
-func _height(pos: Vector2) -> float:
-	return surroundings.call(pos).x if surroundings.is_valid() and not _d.is_on_map(pos) else _d.height_at(pos)
-
-
-func _mirror(pos: Vector2) -> float:
-	return surroundings.call(pos).y if surroundings.is_valid() and not _d.is_on_map(pos) else _d.water_at(pos)
+	return Vector2(_old.height_at(pos), _old.water_at(pos))
 
 
 ## Works at once on the rectangle between two corners or, without "angular", the ellipse inside it. Returns the changed
 ## area. As with the brush, the height is set by the location passed to begin().
 func fill_up(a: Vector2, b: Vector2) -> Rect2i:
+	if ground < 0:
+		return Rect2i()
 	var half := ((b - a) * 0.5).abs()
 	if minf(half.x, half.y) < Data.CELL:
 		return Rect2i()
@@ -350,6 +146,8 @@ func fill_up(a: Vector2, b: Vector2) -> Rect2i:
 
 ## One brush stamp. "dt" is the duration in seconds, returns the changed area.
 func dab(pos: Vector2, dt := 0.033) -> Rect2i:
+	if ground < 0:
+		return Rect2i()
 	var edge := 0.0 if active_tool in [Tool.RAISE, Tool.LOWER, Tool.SMOOTH, Tool.FLATTEN, Tool.SHORE] else 0.5
 	if active_tool in [Tool.LAKE, Tool.SEA]:
 		edge = _embankment()
@@ -408,12 +206,8 @@ func dab(pos: Vector2, dt := 0.033) -> Rect2i:
 				_erase_objects(exact, scatter_types)
 			else:
 				_scatter(exact)
-		Tool.TREE:
-			_set_tree(exact)
-		Tool.ZONE:
-			_paint_zone(r, pos)
-		Tool.AREA:
-			_paint_area(r, pos)
+		Tool.PLACE:
+			_place(exact)
 	_hold_roads(r)
 	dab_layers = layers_mask
 	layers_mask |= so_far
@@ -429,12 +223,12 @@ func _release_roads(r: Rect2i) -> void:
 	var n := _d.points()
 	for z in range(r.position.y, r.end.y):
 		for i in range(z * n + r.position.x, z * n + r.end.x):
-			if _old_edge[i]:
+			if _old.road_edge[i]:
 				_d.heights[i] = _free_h[i]
 
 
 func _hold_roads(r: Rect2i) -> void:
-	if _old_edge.is_empty() or not r.has_area() or (_free_h.is_empty() and not layers_mask & Data.Layer.HEIGHT):
+	if _old.road_edge.is_empty() or not r.has_area() or (_free_h.is_empty() and not layers_mask & Data.Layer.HEIGHT):
 		return
 	if _free_h.is_empty():
 		_free_h = _old_h.duplicate()
@@ -442,35 +236,35 @@ func _hold_roads(r: Rect2i) -> void:
 	var n := _d.points()
 	for z in range(r.position.y, r.end.y):
 		for i in range(z * n + r.position.x, z * n + r.end.x):
-			if _old_edge[i]:
+			if _old.road_edge[i]:
 				_free_h[i] = h[i]
 				h[i] = lerpf(h[i], _old_h[i], _protected_height(i))
 
 
 func _protected_height(i: int) -> float:
-	return smoothstep(-Data.EDGE_RANGE, -0.25, Data.edge_distance(_old_edge[i]))
+	return smoothstep(-Data.EDGE_RANGE, -0.25, Data.edge_distance(_old.road_edge[i]))
 
 
 ## No water on these roads either. Only at the end, because lakes and rivers look at their own water while they are created.
 func _keep_roads_dry(r: Rect2i) -> void:
-	if _old_edge.is_empty() or not layers_mask & Data.Layer.WATER or _d.water.is_empty():
+	if _old.road_edge.is_empty() or not layers_mask & Data.Layer.WATER or _d.water.is_empty():
 		return
 	var n := _d.points()
 	r = r.intersection(_d.everything())
 	for z in range(r.position.y, r.end.y):
 		for i in range(z * n + r.position.x, z * n + r.end.x):
-			if _old_edge[i] < 128:
+			if _old.road_edge[i] < 128:
 				continue
 			_d.water[i] = _old_w[i] if _old_w else Data.NO_WATER
-			if _old_target:
-				_d.water_target[i] = _old_target[i]
-				_d.water_kind[i] = _old_kind[i]
-			if _old_current[0]:
-				_d.current_x[i] = _old_current[0][i]
-				_d.current_z[i] = _old_current[1][i]
-			if _old_tint: # The mud of a pond.
+			if _old.water_target:
+				_d.water_target[i] = _old.water_target[i]
+				_d.water_kind[i] = _old.water_kind[i]
+			if _old.current_x:
+				_d.current_x[i] = _old.current_x[i]
+				_d.current_z[i] = _old.current_z[i]
+			if _old.tint: # The mud of a pond.
 				for c in 4:
-					_d.tint[i * 4 + c] = _old_tint[i * 4 + c]
+					_d.tint[i * 4 + c] = _old.tint[i * 4 + c]
 
 
 ## Finds the point under the mouse on the terrain as it was before the stroke.
@@ -485,6 +279,8 @@ func ray(start: Vector3, direction: Vector3) -> Vector3:
 
 ## Applies a ramp, road or row along a path.
 func line(path: PackedVector2Array) -> Rect2i:
+	if ground < 0:
+		return Rect2i()
 	if path.is_empty():
 		return Rect2i()
 	path = _closed_up(path)
@@ -570,7 +366,7 @@ func finish() -> Dictionary:
 		_smooth_rim()
 		_hold_roads(region)
 	elif active_tool == Tool.SHORE:
-		var lines := Lines.supplement(_d, _previous(), region)
+		var lines := Lines.supplement(_d, _old, region)
 		if lines != _d.lines:
 			_d.lines = lines
 			layers_mask |= Data.Layer.LINES
@@ -579,100 +375,15 @@ func finish() -> Dictionary:
 	if layers_mask & Data.Layer.HEIGHT and _d.slope_kind and not LINE_KINDS.has(active_tool):
 		_continue_slope_texture()
 	var following := _d.read(region, layers_mask)
-	var h := _d.heights
-	var a := _d.ground_a
-	var b := _d.ground_b
-	_d.heights = _old_h
-	_d.ground_a = _old_a
-	_d.ground_b = _old_b
-	var w := _d.water
-	var c := _d.ground_c
-	var d := _d.ground_d
-	_d.water = _old_w
-	var target_value := _d.water_target
-	var kind := _d.water_kind
-	_d.water_target = _old_target
-	_d.water_kind = _old_kind
-	var flows: Array[PackedByteArray] = [_d.current_x, _d.current_z]
-	_d.current_x = _old_current[0]
-	_d.current_z = _old_current[1]
-	var tint := _d.tint
-	_d.tint = _old_tint
-	var foliage := _d.foliage
-	var foliage_types_now := _d.foliage_types
-	if layers_mask & Data.Layer.FOLIAGE:
-		_d.foliage = _old_foliage
-		_d.foliage_types = _old_foliage_types
-	var zone_now := _d.zones
-	_d.zones = _old_zones
-	var area_now := _d.areas
-	_d.areas = _old_areas
-	var slope_now := _d.slope_kind
-	_d.slope_kind = _old_slope
-	var coverage_now := _d.slope_coverage
-	_d.slope_coverage = _old_coverage
-	var road_now := _d.road_ground
-	_d.road_ground = _old_road
-	var edge_now := _d.road_edge
-	_d.road_edge = _old_edge
-	var grass_shape_now := _d.grass_shape
-	_d.grass_shape = _old_grass_shape
-	var grass_kind_now := [_d.grass_kind, _d.grass_types]
-	_d.grass_kind = _old_grass_kind[0]
-	_d.grass_types = _old_grass_kind[1]
-	_d.ground_c = _old_c
-	_d.ground_d = _old_d
-	var further_items: Array[PackedByteArray] = [_d.ground_e, _d.ground_f]
-	_d.ground_e = _old_e
-	_d.ground_f = _old_f
-	var previous := _d.read(region, layers_mask)
-	_d.heights = h
-	_d.ground_a = a
-	_d.ground_b = b
-	_d.water = w
-	_d.water_target = target_value
-	_d.water_kind = kind
-	_d.current_x = flows[0]
-	_d.current_z = flows[1]
-	_d.tint = tint
-	if previous.has("decal"):
-		previous.decal = _old_decal
-		previous.decal_types = _old_decal_types
-	_d.foliage = foliage
-	_d.foliage_types = foliage_types_now
-	_d.zones = zone_now
-	_d.areas = area_now
-	if previous.has("areas"):
-		previous.area_types = _old_area_types
-	if previous.has("zones"):
-		previous.zone_types = _old_zone_types
-	_d.slope_kind = slope_now
-	_d.slope_coverage = coverage_now
-	_d.road_ground = road_now
-	_d.road_edge = edge_now
-	_d.grass_shape = grass_shape_now
-	_d.grass_kind = grass_kind_now[0]
-	_d.grass_types = grass_kind_now[1]
-	_d.ground_c = c
-	_d.ground_d = d
-	_d.ground_e = further_items[0]
-	_d.ground_f = further_items[1]
-	if previous.has("falls"):
-		previous.falls = _old_falls
-	if previous.has("lines"):
-		previous.lines = _old_lines
-	if previous.has("objects"):
-		previous.types = _old_objects.types
-		previous.objects = _old_objects.objects
 	_d.modified = true
-	return { previous = previous, following = following }
+	return { previous = _old.read(region, layers_mask), following = following }
 
 
 ## Records what the stroke changed, so that the line can be edited later.
 func _remember_line() -> void:
 	if _dragged.size() < 2 or not region.has_area():
 		return
-	var create_new := Lines.remember(LINE_KINDS[active_tool], self, _dragged, _previous(), _d, region)
+	var create_new := Lines.remember(LINE_KINDS[active_tool], self, _dragged, _old, _d, region)
 	create_new.connector = connector.duplicate()
 	create_new.directions = directions.duplicate()
 	_apply_outline(create_new)
@@ -698,55 +409,9 @@ func _knot(lines: Array[TerrainLine], create_new: TerrainLine) -> void:
 
 
 ## The map as it was before the stroke, with everything that lines change.
-func _previous() -> TerrainData:
-	var old := TerrainData.new()
-	old.size = _d.size
-	old.heights = _old_h
-	old.ground_a = _old_a
-	old.ground_b = _old_b
-	old.ground_c = _old_c
-	old.ground_d = _old_d
-	old.ground_e = _old_e
-	old.ground_f = _old_f
-	old.water = _old_w
-	old.water_target = _old_target
-	old.water_kind = _old_kind
-	old.current_x = _old_current[0]
-	old.current_z = _old_current[1]
-	old.falls = _old_falls
-	old.slope_kind = _old_slope
-	old.slope_coverage = _old_coverage
-	old.road_ground = _old_road
-	old.road_edge = _old_edge
-	old.grass_shape = _old_grass_shape
-	old.grass_kind = _old_grass_kind[0]
-	old.grass_types = _old_grass_kind[1]
-	old.tint = _old_tint
-	return old
-
-
 func _remember(r: Rect2i) -> void:
 	if r.has_area():
 		region = region.merge(r) if region.has_area() else r
-
-
-## Distance of a grid point from the brush center in meters, round or square. For an area, converted so that there too
-## exactly "radius" results at the edge.
-func _remote_distance(dx: float, dz: float) -> float:
-	if _patch_area:
-		return radius - _inner(dx, dz)
-	return maxf(absf(dx), absf(dz)) if angular else sqrt(dx * dx + dz * dz)
-
-
-## How far inside the area a position lies, in meters from the edge. Negative outside.
-func _inner(dx: float, dz: float) -> float:
-	if angular:
-		var x := absf(dx) - _patch_area.x
-		var z := absf(dz) - _patch_area.y
-		return -sqrt(x * x + z * z) if x > 0.0 and z > 0.0 else -maxf(x, z)
-	var k := Vector2(dx / _patch_area.x, dz / _patch_area.y)
-	var broad := k.length()
-	return (1.0 - broad) * broad / (k / _patch_area).length() if broad > 0.001 else radius
 
 
 ## How strongly the brush acts at a position: 0 at the edge, 1 toward the center. An area acts equally everywhere, only its
@@ -1135,7 +800,7 @@ func _paint(r: Rect2i, pos: Vector2, target: int, force: float) -> void:
 ## Lets painted ground cover the rock on a slope. Painted rock, Shift and the eraser expose it again.
 ## Returns how strongly the ground has to be blended for this: what was under the rock before must not show through.
 func _cover_slope(i: int, x: int, z: int, target: int, f: float) -> float:
-	var old := _old_coverage[i] / 255.0 if _old_coverage else 0.0
+	var old := _old.slope_coverage[i] / 255.0 if _old.slope_coverage else 0.0
 	if reverse or active_tool == Tool.ERASER or target == Data.Ground.ROCK:
 		if old > 0.0:
 			_d.slope_coverage[i] = roundi(old * (1.0 - f) * 255.0)
@@ -1157,78 +822,110 @@ func _is_slope(x: int, z: int) -> bool:
 	return rad_to_deg(atan(sqrt(crosswise * crosswise + lengthwise * lengthwise) / Data.CELL)) > rock_from - SLOPE_OVERPAINTED
 
 
-## Blends a point from the state before the stroke to the target ground. Painting over repeatedly does not add up. "opaque"
-## blends more strongly than the mask says, see _cover_slope().
-func _set_ground(i: int, target: int, f: float, mask: PackedFloat32Array, opaque := -1.0) -> void:
-	if f <= mask[i]:
-		return
-	mask[i] = f
-	var road := clampf(Data.edge_distance(_old_edge[i]) + 0.5, 0.0, 1.0) if _old_edge and _old_edge[i] else 0.0
-	if road >= 1.0:
-		return # Nothing gets onto a road with a hard edge.
-	if opaque >= 0.0:
-		f = opaque
-	var a := _d.ground_a
-	var b := _d.ground_b
-	var k := i * 4
-	for c in 4:
-		a[k + c] = roundi(_old_a[k + c] * (1.0 - f))
-		if c < 3:
-			b[k + c] = roundi(_old_b[k + c] * (1.0 - f))
-	if _old_c:
-		var c_ := _d.ground_c
-		var d_ := _d.ground_d
-		for c in 4:
-			c_[k + c] = roundi(_old_c[k + c] * (1.0 - f))
-			d_[k + c] = roundi(_old_d[k + c] * (1.0 - f))
-		if _old_e:
-			var e_ := _d.ground_e
-			var f_ := _d.ground_f
-			for c in 4:
-				e_[k + c] = roundi(_old_e[k + c] * (1.0 - f))
-				f_[k + c] = roundi(_old_f[k + c] * (1.0 - f))
-			if target >= 20:
-				f_[k + target - 20] = mini(255, f_[k + target - 20] + roundi(255.0 * f))
-			elif target >= 16:
-				e_[k + target - 16] = mini(255, e_[k + target - 16] + roundi(255.0 * f))
-		if target >= 16:
-			pass # Already done.
-		elif target >= 12:
-			d_[k + target - 12] = mini(255, d_[k + target - 12] + roundi(255.0 * f))
-		elif target >= 8:
-			c_[k + target - 8] = mini(255, c_[k + target - 8] + roundi(255.0 * f))
-	if target > 0 and target <= 4:
-		a[k + target - 1] = mini(255, a[k + target - 1] + roundi(255.0 * f))
-	elif target > 4 and target < 8:
-		b[k + target - 5] = mini(255, b[k + target - 5] + roundi(255.0 * f))
-	if road > 0.0: # At its edge the point keeps the share of the road, only what lies beside it changes.
-		_add_ground(k, target, -road * f)
-		_add_ground(k, _old_road[i], road * f)
-	if f >= 0.5 and target != Data.Ground.MEADOW and target != Data.Ground.FOREST_FLOOR:
-		b[k + 3] = 0 # No tall grass grows on paths, sand and rock.
-
-
-func _add_ground(k: int, target: int, share: float) -> void:
-	if target <= 0:
-		return
-	var field: PackedByteArray = [_d.ground_a, _d.ground_b, _d.ground_c, _d.ground_d, _d.ground_e, _d.ground_f][target / 4 if target >= 8 else 0 if target < 5 else 1]
-	var spot := k + (target % 4 if target >= 8 else target - 1 if target < 5 else target - 5)
-	field[spot] = clampi(field[spot] + roundi(255.0 * share), 0, 255)
-
-
 ## Does a road with a hard edge and the same ground already lie here? Then this one runs on into it without an edge.
 func _continues(i: int) -> bool:
-	return _old_edge and _old_edge[i] >= 128 and _old_road[i] == ground
+	return _old.road_edge and _old.road_edge[i] >= 128 and _old.road_ground[i] == ground
 
 
 ## Records how far inside a road with a hard edge a point lies. Where two of them meet, they become one.
 func _set_edge(i: int, inside: float) -> void:
 	var create_new := Data.edge_byte(inside)
-	if create_new == 0 or (_old_edge and _old_edge[i] >= 128 and _old_road[i] != ground):
+	if create_new == 0 or (_old.road_edge and _old.road_edge[i] >= 128 and _old.road_ground[i] != ground):
 		return
 	if create_new > _d.road_edge[i]:
 		_d.road_ground[i] = ground
 		_d.road_edge[i] = create_new
+
+
+## Does a point belong to the curb of this road? Where two roads meet, the one it lies deeper in counts, that way no curb runs
+## across the mouth.
+func _takes_curb(i: int, inside: float) -> bool:
+	var deep := _d.road_curb[i * 4 + 1]
+	if Data.curb_depth(inside) <= deep:
+		return false
+	var old := _old.road_edge[i] if _old.road_edge else 0
+	if (old >= 128 and _old.road_ground[i] != ground) or (curb == 0 and not hard_edge and (old == 0 or _old.road_ground[i] != ground)):
+		return false
+	return deep > 0 or old == 0 or (old < 255 and Data.edge_distance(old) < inside)
+
+
+## Records where a point lies in this road, so that a curb follows it.
+func _set_curb(i: int, inside: float, along: float) -> void:
+	var create_new := Data.curb_bytes(curb, inside, along, _curb_wide(), curb_height)
+	for c in 4:
+		_d.road_curb[i * 4 + c] = create_new[c]
+
+
+## The same with the curb that is already there.
+func _continue_curb(i: int, inside: float, along: float) -> void:
+	var there := _d.road_curb.slice(i * 4, i * 4 + 4)
+	var create_new := Data.curb_bytes(there[0] & 31, inside, along, ((there[3] >> 3) + 1) * Data.CURB_STEP, (there[0] >> 5) * Data.CURB_RISE)
+	for c in 4:
+		_d.road_curb[i * 4 + c] = create_new[c]
+
+
+## The stones are counted around the road, on one side forward and on the other one back. That way they go on in the same direction at
+## every junction. In a bend the outside is longer than the inside, so each side is measured along the middle of its own curb.
+func _measure_curb(path: PackedVector2Array, closed: bool) -> void:
+	var reach := radius - _curb_wide() * 0.5
+	var turns := PackedFloat32Array() # At each point of the course, above 0 to the right.
+	turns.resize(path.size())
+	for k in range(0 if closed else 1, path.size() - 1):
+		turns[k] = path[k - 1 if k else -2].direction_to(path[k]).angle_to(path[k].direction_to(path[k + 1]))
+	turns[-1] = turns[0]
+	var from: Array[PackedFloat32Array] = [PackedFloat32Array([0.0]), PackedFloat32Array([0.0])] # For each side and section where it starts.
+	for side in 2:
+		var hand := 1.0 - side * 2.0
+		for s in range(1, path.size()):
+			var inner := tan(maxf(turns[s - 1] * hand, 0.0) * 0.5) + tan(maxf(turns[s] * hand, 0.0) * 0.5)
+			from[side].append(from[side][-1] + maxf(path[s - 1].distance_to(path[s]) - reach * inner, 0.0) + reach * maxf(-turns[s] * hand, 0.0))
+	var tile := _curb_tile()
+	var fit := func(length: float) -> float: return maxf(roundf(length / tile), 1.0) * tile / length if tile and length > 0.0 else 1.0 # A whole number of tiles.
+	var around := from[0][-1] + from[1][-1] + TAU * reach
+	_curb_course = { path = path, turns = turns, from = from, reach = reach, back = 0.0 if closed else from[0][-1] + from[1][-1] + PI * reach,
+			scale = [fit.call(from[0][-1]), fit.call(from[1][-1])] if closed else [fit.call(around), fit.call(around)] }
+
+
+## How far along the curb a location beside this section of the course lies.
+func _curb_way(s: int, pos: Vector2) -> float:
+	var c := _curb_course
+	var a: Vector2 = c.path[s - 1]
+	var length: float = a.distance_to(c.path[s])
+	var forward: Vector2 = a.direction_to(c.path[s])
+	var side := 0 if forward.cross(pos - a) >= 0.0 else 1
+	var hand := 1.0 - side * 2.0
+	var outward := Vector2(-forward.y, forward.x) * hand
+	var t := (pos - a).dot(forward)
+	var off := absf((pos - a).dot(outward))
+	var way: float = c.from[side][s - 1]
+	if t < 0.0: # Around the outside of a bend or around the end of the road.
+		way += c.reach * atan2(t, off)
+	else:
+		var before := tan(maxf(c.turns[s - 1] * hand, 0.0) * 0.5)
+		var after := tan(maxf(c.turns[s] * hand, 0.0) * 0.5)
+		way += clampf((t - off * before) / maxf(length - off * (before + after), 0.01), 0.0, 1.0) * maxf(length - c.reach * (before + after), 0.0)
+		way += c.reach * atan2(maxf(t - length, 0.0), off)
+	return c.scale[side] * (c.back - way if side else way)
+
+
+## The same for the nearest section.
+func _curb_way_beside(pos: Vector2) -> float:
+	var path: PackedVector2Array = _curb_course.path
+	var nearest := 1
+	for s in range(2, path.size()):
+		if Geometry2D.get_closest_point_to_segment(pos, path[s - 1], path[s]).distance_squared_to(pos) < Geometry2D.get_closest_point_to_segment(pos, path[nearest - 1], path[nearest]).distance_squared_to(pos):
+			nearest = s
+	return _curb_way(nearest, pos)
+
+
+## How long a tile of the curb is, 0 if unknown. The same calculation as in terrain.gdshader.
+func _curb_tile() -> float:
+	return Data.CURB_ROUND / maxf(roundf(Data.CURB_ROUND / (_curb_wide() * curb_ratio)), 1.0) if curb and curb_ratio > 0.0 else 0.0
+
+
+## A curb leaves at least 40 % of the road free.
+func _curb_wide() -> float:
+	return minf(curb_width, radius * CURB_SHARE)
 
 
 ## If a slope grows through a stroke, the new part gets its texture. Otherwise the default would suddenly appear there.
@@ -1292,7 +989,7 @@ func _paint_grass(r: Rect2i, pos: Vector2, on: bool) -> void:
 		var dz := z * Data.CELL - half - pos.y
 		for x in range(r.position.x, r.end.x):
 			if _remote_distance(x * Data.CELL - half - pos.x, dz) <= radius:
-				if on and _old_edge and Data.edge_distance(_old_edge[z * n + x]) > 0.0:
+				if on and (_old.road_edge and Data.edge_distance(_old.road_edge[z * n + x]) > 0.0 or only_suitable and _d.is_path(z * n + x)):
 					continue
 				b[(z * n + x) * 4 + 3] = 255 if on else 0
 				if kind >= 0:
@@ -1377,9 +1074,15 @@ func _road(path: PackedVector2Array) -> Rect2i:
 		r = _heights_along(path, target_value, radius + 0.25 + more, widest, edges)
 	layers_mask |= Data.Layer.GROUND
 	var beside := 0.5
-	if hard_edge:
+	var hard := hard_edge or curb > 0
+	if hard:
 		_d.ensure_road_edges()
 		beside = Data.EDGE_RANGE
+	if curb:
+		_d.ensure_road_curbs()
+	var closed := TerrainLine.closes(path)
+	if curb:
+		_measure_curb(path, closed)
 	for p in partner:
 		p.broad = (radius + more + p.radius) * 2.0 + 4.0
 		p.piece = _piece_around(p.path, p.pos, p.broad + 2.0)
@@ -1403,61 +1106,145 @@ func _road(path: PackedVector2Array) -> Rect2i:
 		for z in range(part.position.y, part.end.y):
 			for x in range(part.position.x, part.end.x):
 				var p := Vector2(x * Data.CELL - half, z * Data.CELL - half)
-				var e := p.distance_to(Geometry2D.get_closest_point_to_segment(p, path[s - 1], path[s]))
+				var on_it := Geometry2D.get_closest_point_to_segment(p, path[s - 1], path[s])
+				var e := p.distance_to(on_it)
 				if e >= radius + beside + more:
 					continue
+				var dist := e
 				if more > 0.0 and e > radius - 0.5 - more:
 					e -= more * _edge_offset(p, path, s)
+				if _d.road_curb and _takes_curb(z * n + x, radius - e):
+					_set_curb(z * n + x, radius - e, _curb_way(s, p) if curb else 0.0)
 				var f := clampf(radius - e + 0.5, 0.0, 1.0)
-				if partner and (f > _mask[z * n + x] or hard_edge):
+				if partner and (f > _mask[z * n + x] or hard):
 					var free_slot := _next_to_partner(p)
 					f = minf(f, free_slot)
-					if hard_edge and free_slot < 1.0 and not _continues(z * n + x):
+					if hard and free_slot < 1.0 and not _continues(z * n + x):
 						e = maxf(e, radius + 0.5 - free_slot)
-				if hard_edge:
+				if hard:
 					_set_edge(z * n + x, radius - e)
 				_set_ground(z * n + x, ground, f, _mask)
 	return r
 
 
-## Fills the acute angles where this road meets another one with an arc.
+## Rounds off the corners between this road and another one.
 func _round_corners(path: PackedVector2Array, p: Dictionary) -> Rect2i:
-	var slim := minf(radius, p.radius)
-	var broad: float = maxf(radius, p.radius) * 2.0 + 3.0
-	var custom_entry := _piece_around(path, p.pos, broad + 2.0)
-	var another := _piece_around(p.path, p.pos, broad + 2.0)
-	var arc := clampf(slim * 2.5, 1.5, 6.0)
-	var angle: Array[PackedVector2Array] = []
-	for u in _arms(custom_entry, p.pos):
-		for v in _arms(another, p.pos):
-			if absf(u.cross(v)) > 0.15: # Otherwise both continue in the same direction.
-				angle.append(PackedVector2Array([u, v]))
-	var r := _d.region_around(p.pos, broad)
+	var arc := clampf(minf(radius, p.radius) * 2.5, 1.5, 6.0)
+	var broad: float = (radius + p.radius + arc) * 2.0
+	var here := _piece_around(path, p.pos, broad)
+	var there := _piece_around(p.path, p.pos, broad)
+	var out := Rect2i()
+	for u in _arms(here, p.pos):
+		for v in _arms(there, p.pos):
+			var corner := _corner(here, there, p, u, v, arc) if absf(u.cross(v)) > 0.15 else {} # Otherwise both continue in the same direction.
+			if corner and corner.center.distance_to(p.pos) < broad:
+				var r := _fill_corner(corner, p.pos, here, there)
+				out = out.merge(r) if out.has_area() else r
+	return out
+
+
+## The circle that touches both roads in the angle between the directions "u" and "v": its center, its radius, in which direction it
+## touches this road and how far it turns until it touches the other one. Empty if there is none.
+func _corner(here: PackedVector2Array, there: PackedVector2Array, p: Dictionary, u: Vector2, v: Vector2, arc: float) -> Dictionary:
+	var half := absf(u.angle_to(v)) * 0.5
+	var widest := maxf(radius, p.radius)
+	var rounding := minf(arc * minf(absf(u.cross(v)) * 1.3, 1.0), widest * 2.0 + 3.0 - widest / tan(half)) * tan(half)
+	rounding = maxf(rounding, widest * 0.4) # At an acute angle it stays small so as not to reach far out, but never becomes a spike.
+	var center: Vector2 = p.pos + (u + v).normalized() * (rounding + widest) / sin(half)
+	for k in 20: # Roads can bend, so it is moved until it fits.
+		var a := center - _nearest_on(here, center)
+		var b := center - _nearest_on(there, center)
+		var gap := Vector2(radius + rounding - a.length(), p.radius + rounding - b.length())
+		if gap.length() < 0.005:
+			return { center = center, rounding = rounding, from = -a.normalized(), turn = a.angle_to(b) }
+		a = a.normalized()
+		b = b.normalized()
+		var big := a.cross(b)
+		if absf(big) < 0.05:
+			break
+		center += Vector2(gap.x * b.y - gap.y * a.y, gap.y * a.x - gap.x * b.x) / big
+	return {}
+
+
+func _fill_corner(corner: Dictionary, crossing: Vector2, here: PackedVector2Array, there: PackedVector2Array) -> Rect2i:
+	var center: Vector2 = corner.center
+	var rounding: float = corner.rounding
+	var turn: float = corner.turn
+	var stones := _stones_around(corner) if _d.road_curb else {}
+	var area := Rect2(center, Vector2.ZERO).expand(crossing).expand(center + corner.from * rounding).expand(center + corner.from.rotated(turn) * rounding)
+	var r := _d.region_between(area.position, area.end, 1.0)
 	var n := _d.points()
 	var half := _d.size * 0.5
 	for z in range(r.position.y, r.end.y):
 		for x in range(r.position.x, r.end.x):
 			var pos := Vector2(x * Data.CELL - half, z * Data.CELL - half)
-			var dist: Vector2 = pos - p.pos
-			var here := 0.0
-			for w in angle: # Only between two arms, not around the outside.
-				var big := w[0].cross(w[1])
-				if dist.cross(w[1]) / big > 0.0 and w[0].cross(dist) / big > 0.0:
-					here = maxf(here, arc * minf(absf(big) * 1.3, 1.0))
-			here *= 1.0 - smoothstep(broad * 0.6, broad, dist.length())
-			if here < 0.05:
+			var outside := rounding - pos.distance_to(center)
+			var angle: float = corner.from.angle_to(pos - center) * signf(turn)
+			if angle < 0.0 or angle > absf(turn) or outside > Data.EDGE_RANGE:
 				continue
-			var a := _distance_to(custom_entry, pos) - radius
-			var b: float = _distance_to(another, pos) - p.radius
-			var h := maxf(here - absf(a - b), 0.0) / here
-			if h <= 0.0:
+			if [here, there].any(func(road: PackedVector2Array) -> bool:
+				var middle := _nearest_on(road, pos)
+				return (pos - middle).dot(center - middle) < 0.0): # On the other half of the road, where another edge is closer.
 				continue
-			var outside := minf(a, b) - h * h * here * 0.25
 			var free_slot := _next_to_partner(pos)
-			if hard_edge:
+			if stones and _takes_curb(z * n + x, -outside):
+				var share := angle / absf(turn)
+				if share > 0.5 and _d.road_curb[(z * n + x) * 4] and stones.differs: # Each of two different curbs goes on to the middle of the corner.
+					_continue_curb(z * n + x, -outside, stones.until - stones.other * stones.length * (1.0 - share))
+				else:
+					_set_curb(z * n + x, -outside, stones.from + (stones.own * stones.length + stones.stretch) * share)
+			if hard_edge or curb:
 				_set_edge(z * n + x, minf(-outside, free_slot - 0.5) if free_slot < 1.0 and not _continues(z * n + x) else -outside)
 			_set_ground(z * n + x, ground, minf(clampf(0.5 - outside, 0.0, 1.0), free_slot), _mask)
 	return r
+
+
+## How the stones of a curb go around a corner: how long the way along the middle of the curb is, where they are at this road and at the
+## other one, and in which direction they are counted there.
+func _stones_around(corner: Dictionary) -> Dictionary:
+	var middle: float = corner.rounding + _curb_wide() * 0.5
+	var start: Vector2 = corner.center + corner.from * middle
+	var end_point: Vector2 = corner.center + corner.from.rotated(corner.turn) * middle
+	var ahead: Vector2 = corner.from.orthogonal() * -signf(corner.turn)
+	var out := { length = middle * absf(corner.turn), from = 0.0, own = 1.0, until = 0.0, other = 1.0, stretch = 0.0, differs = false }
+	if curb:
+		out.from = _curb_way_beside(start)
+		out.own = signf(out.from - _curb_way_beside(start - ahead))
+	var there := _d._nearest_point(end_point)
+	var until := _curb_way_at(end_point)
+	var further := _curb_way_at(end_point + ahead.rotated(corner.turn))
+	if is_nan(until) or is_nan(further) or _d.road_ground[there] != ground: # Another surface keeps its own edge.
+		return out
+	out.until = until
+	out.other = signf(wrapf(further - out.until, -Data.CURB_ROUND * 0.5, Data.CURB_ROUND * 0.5))
+	var own := Data.curb_bytes(curb, 0.0, 0.0, _curb_wide(), curb_height)
+	out.differs = _d.road_curb[there * 4] != own[0] or _d.road_curb[there * 4 + 3] >> 3 != own[3] >> 3
+	var tile := _curb_tile()
+	if tile and not out.differs: # Stretched a little, so that a whole number of tiles fits in between.
+		out.stretch = wrapf(out.until - out.from - out.own * out.length, -tile * 0.5, tile * 0.5)
+	return out
+
+
+## How far along its road the curb at this location lies, NAN without one.
+func _curb_way_at(pos: Vector2) -> float:
+	var g := (pos + Vector2.ONE * _d.size * 0.5) / Data.CELL
+	var n := _d.points()
+	var e := Vector2i(g.floor())
+	if e.x < 0 or e.y < 0 or e.x > n - 2 or e.y > n - 2:
+		return NAN
+	var c := _d.road_curb
+	var first := (e.y * n + e.x) * 4
+	var out := 0.0
+	var before := 0.0
+	for k in 4:
+		var i := first + (k % 2 + k / 2 * n) * 4
+		if c[i] == 0 or c[i] != c[first]:
+			return NAN
+		var way := (c[i + 2] + (c[i + 3] & 7) * 256) / 64.0
+		before = way if k == 0 else before
+		var share := Vector2(g.x - e.x if k % 2 else 1.0 - g.x + e.x, g.y - e.y if k / 2 else 1.0 - g.y + e.y)
+		out += wrapf(way - before, -Data.CURB_ROUND * 0.5, Data.CURB_ROUND * 0.5) * share.x * share.y
+	return before + out
 
 
 ## The piece of a course around a location on it. The location itself is a point in it.
@@ -1475,13 +1262,18 @@ static func _piece_around(path: PackedVector2Array, pos: Vector2, broad: float) 
 
 
 static func _distance_to(path: PackedVector2Array, pos: Vector2) -> float:
-	var out := INF
+	return _nearest_on(path, pos).distance_to(pos)
+
+
+static func _nearest_on(path: PackedVector2Array, pos: Vector2) -> Vector2:
+	var out := Vector2.INF
 	for i in range(1, path.size()):
-		out = minf(out, Geometry2D.get_closest_point_to_segment(pos, path[i - 1], path[i]).distance_squared_to(pos))
-	return sqrt(out)
+		var here := Geometry2D.get_closest_point_to_segment(pos, path[i - 1], path[i])
+		out = here if here.distance_squared_to(pos) < out.distance_squared_to(pos) else out
+	return out
 
 
-## Where a course continues from this location: one direction at its end, two in the middle.
+## Where a course continues from this location## Where a course continues from this location: one direction at its end## Where a course continues from this location: one direction at its end, two in the middle.
 static func _arms(path: PackedVector2Array, pos: Vector2) -> PackedVector2Array:
 	var spot := 0
 	for i in path.size():
@@ -1524,1019 +1316,6 @@ func _edge_offset(p: Vector2, path: PackedVector2Array, s: int) -> float:
 	for other in partner: # Likewise at junctions.
 		out *= smoothstep(other.radius, other.radius + 4.0, p.distance_to(other.pos))
 	return out
-
-#endregion
-
-#region Water
-
-func _paints_pond() -> bool:
-	return pond and active_tool == Tool.LAKE
-
-
-func _kind() -> int:
-	if _paints_pond():
-		return Data.pond_kind(pond_clear, _shore_high)
-	match active_tool:
-		Tool.RIVER: return Data.WaterKind.RIVER
-		Tool.SEA: return Data.WaterKind.SEA
-	return Data.WaterKind.LAKE
-
-
-func _embankment() -> float:
-	return BEACH if active_tool == Tool.SEA else EMBANKMENT
-
-
-## The desired depth at a location, fixed or varying depending on the setting.
-func target_depth(pos: Vector2) -> float:
-	var t := depth
-	match depth_mode:
-		Depth.FROM_TO:
-			# Wide hollows and shallows, about every 25 m.
-			_depths_noise.frequency = 0.022
-			var n := clampf(_depths_noise.get_noise_2dv(pos) * 1.7 + 0.5, 0.0, 1.0)
-			t = lerpf(minf(depth_from, depth_to), maxf(depth_from, depth_to), n * n * (3.0 - 2.0 * n))
-		Depth.NATURAL:
-			# Smaller bumps, about every 8 m.
-			_depths_noise.frequency = 0.07
-			t = depth * (1.0 + variation_amount * clampf(_depths_noise.get_noise_2dv(pos) * 1.8, -1.0, 1.0))
-	return clampf(t, MIN_DEPTH, MAX_DEPTH[Data.WaterKind.LAKE if _paints_pond() else _kind()])
-
-
-## How deep it can be at most "way" meters from the shore, measured from shore height.
-static func shore_depth(way: float, kind: int, walkable: bool) -> float:
-	if kind == Data.WaterKind.SEA:
-		# Shallow beach, after that the bed drops more steeply.
-		if way < BEACH:
-			return way * 0.3
-		return BEACH * 0.3 + (way - BEACH) * (SHORE_INCLINE if walkable else STEEP_BANK)
-	return way * (SHORE_INCLINE if walkable else STEEP_BANK)
-
-
-## A body of water has to be this wide for its middle to reach this depth.
-static func required_width(deep: float, kind: int, walkable: bool, shore_high := SHORE) -> float:
-	var dist := deep + shore_high
-	var steep := SHORE_INCLINE if walkable else STEEP_BANK
-	if kind == Data.WaterKind.SEA:
-		return 2.0 * (BEACH + maxf(dist - BEACH * 0.3, 0.0) / steep) + 1.5
-	if kind == Data.WaterKind.RIVER:
-		return 2.0 * dist / (0.9 * steep)
-	return 2.0 * dist / steep + 1.5
-
-
-func _paint_lake(r: Rect2i, pos: Vector2) -> void:
-	layers_mask |= Data.Layer.HEIGHT | Data.Layer.WATER | Data.Layer.GROUND | Data.Layer.GRASS
-	var n := _d.points()
-	var half := _d.size * 0.5
-	var edge := _embankment()
-	for z in range(r.position.y, r.end.y):
-		var dz := z * Data.CELL - half - pos.y
-		for x in range(r.position.x, r.end.x):
-			var e := _remote_distance(x * Data.CELL - half - pos.x, dz)
-			var i := z * n + x
-			if reverse:
-				if e <= radius:
-					_fill_in_water(i)
-				continue
-			# The mask remembers how close the stroke has already come to this point.
-			var proximity := radius + edge - e
-			if proximity > _mask[i]:
-				_mask[i] = proximity
-				if e < radius:
-					_d.water_target[i] = depth # Preview, _shape_bed() sets the exact value.
-				_shape_shore(i, e, _target_height, false)
-
-
-## Rounds corners, tips and notches on the shore. Where water is added, bed and sand form; where it recedes, a flat shore.
-func _smooth_shore(r: Rect2i, pos: Vector2) -> void:
-	if _old_w.is_empty():
-		return
-	var n := _d.points()
-	var half := _d.size * 0.5
-	for z in range(r.position.y, r.end.y):
-		for x in range(r.position.x, r.end.x):
-			var p := Vector2(x * Data.CELL - half, z * Data.CELL - half)
-			var i := z * n + x
-			var f := clampf((1.0 - p.distance_to(pos) / radius) * 2.0, 0.0, 1.0) * strength
-			if f <= _mask[i]:
-				continue
-			_mask[i] = f
-			var target := _shore.target(i)
-			if target.is_empty():
-				continue
-			f *= _away_from_falls(p)
-			var thrust: float = (target.create_new - target.old) * f
-			if absf(thrust) > 0.05:
-				_shift_shore(i, target.old, target.old + thrust, target.mirror, target.source)
-
-
-## At a waterfall everything fits together exactly, so the shore stays as it is there.
-func _away_from_falls(p: Vector2) -> float:
-	var out := 1.0
-	for k in range(0, _old_falls.size(), 4):
-		var a := Vector2(_old_falls[k], _old_falls[k + 1])
-		var b := Vector2(_old_falls[k + 2], _old_falls[k + 3])
-		if p.distance_squared_to((a + b) * 0.5) < 900.0:
-			out = minf(out, smoothstep(1.5, 3.5, p.distance_to(Geometry2D.get_closest_point_to_segment(p, a, b))))
-	return out
-
-
-## The point was "previous" meters inside the water (negative: on land) and should now be "way" meters inside it.
-func _shift_shore(i: int, previous: float, way: float, mirror: float, source: int) -> void:
-	layers_mask |= Data.Layer.HEIGHT | Data.Layer.WATER | Data.Layer.GROUND | Data.Layer.GRASS
-	var was_wet := _old_w[i] > Data.NO_WATER
-	if was_wet:
-		mirror = _old_w[i]
-		source = i
-	var kind := _old_kind[source]
-	var target_value := _old_target[source]
-	var create_new := mirror + _shore_profile(way, kind, target_value)
-	if (way > 0.0) == (previous > 0.0):
-		# Whatever deviates from the usual embankment, such as a cliff or a steep shore, stays standing away from the shoreline.
-		var rest := _old_h[i] - mirror - _shore_profile(previous, kind, target_value)
-		create_new += rest * smoothstep(0.0, 1.0, absf(previous)) * smoothstep(0.0, 1.0, absf(way))
-	_d.heights[i] = lerpf(_old_h[i], create_new, smoothstep(0.05, 0.2, absf(way - previous)))
-	# The water extends under the embankment until the ground is as high as the shore.
-	var bank := Data.pond_edge(kind) / STEEP_BANK if Data.is_pond(kind) else SHORE / SHORE_INCLINE
-	if way > -bank:
-		if not was_wet:
-			_d.water[i] = mirror
-			_d.water_target[i] = target_value
-			_d.water_kind[i] = kind
-			if _d.current_x:
-				_d.current_x[i] = _old_current[0][source]
-				_d.current_z[i] = _old_current[1][source]
-		_d.ground_b[i * 4 + 3] = 0
-	elif was_wet:
-		_d.water[i] = Data.NO_WATER
-		_calm(i)
-	if way > previous:
-		var n := _d.points()
-		var bed := _d.ground_at(Vector2(source % n, source / n) * Data.CELL - Vector2.ONE * _d.size * 0.5)
-		if bed != Data.Ground.MEADOW:
-			_set_ground(i, bed, clampf(way + bank + 0.9, 0.0, 1.0), _mask_shore)
-
-
-## Height above the water level, "way" meters from the shore in the water, or negative on land.
-static func _shore_profile(way: float, kind: int, target_value: float) -> float:
-	if Data.is_pond(kind):
-		return minf(-way * STEEP_BANK, Data.pond_edge(kind)) if way <= 0.0 else -minf(way * STEEP_BANK, target_value)
-	if way <= 0.0:
-		return minf(-way * SHORE_INCLINE, SHORE)
-	return -minf(way * (0.3 if kind == Data.WaterKind.SEA else SHORE_INCLINE), target_value)
-
-
-func _calm(i: int) -> void:
-	if _d.current_x:
-		_d.set_current(i, Vector2.ZERO)
-
-
-## Removes water and raises the bed back to shore height.
-func _fill_in_water(i: int) -> void:
-	var mirror := _old_w[i]
-	if mirror == Data.NO_WATER:
-		return
-	_d.water[i] = Data.NO_WATER
-	_calm(i)
-	var was_pond := Data.is_pond(_old_kind[i])
-	_d.heights[i] = maxf(_old_h[i], mirror + (Data.pond_edge(_old_kind[i]) if was_pond else SHORE))
-	_set_ground(i, Data.Ground.MEADOW, 1.0, _mask_shore)
-	if was_pond:
-		_tint_bed(i, 0.0)
-
-
-## Shapes basin, shore and embankment at a point with distance "e" from the middle of the body of water.
-## For lakes and seas this is the preview, _shape_bed() lays down the final bed.
-func _shape_shore(i: int, e: float, mirror: float, joins: bool, extra_depth := 0.0) -> void:
-	var old := _old_h[i]
-	var was_water := _old_w[i] > old
-	var kind := _kind()
-	var edge := _embankment()
-	if e < radius:
-		var dist: float
-		var bed := _d.water_target[i] + _shore_high
-		if kind == Data.WaterKind.RIVER:
-			# If the width is not enough, the shore gets steeper, unless it should stay walkable.
-			var steep := SHORE_INCLINE
-			if not shore_walkable:
-				steep = clampf(bed / (radius * 0.75), SHORE_INCLINE, 4.0)
-			bed = minf(bed, radius * 0.9 * steep) + extra_depth
-			dist = minf((radius - e) * steep, bed)
-		else:
-			dist = minf(shore_depth(radius - e, kind, shore_walkable and not _paints_pond()), bed)
-		var target_value := mirror + _shore_high - dist
-		_d.heights[i] = minf(target_value, old) if was_water else target_value
-		# A river that flows into a lake takes on its higher water level.
-		_d.water[i] = maxf(mirror, _old_w[i]) if joins and was_water else mirror
-		if not (joins and was_water):
-			_d.water_kind[i] = kind
-			if kind != Data.WaterKind.RIVER:
-				_calm(i)
-		_d.ground_b[i * 4 + 3] = 0
-	elif was_water:
-		return
-	else:
-		_d.heights[i] = lerpf(old, mirror + _shore_high, 1.0 - smoothstep(radius, radius + edge, e))
-	if sandy_shore and not _paints_pond():
-		var beach := edge * 0.75 if kind == Data.WaterKind.SEA else 0.4
-		_set_ground(i, _shore_ground(i) if kind == Data.WaterKind.RIVER else Data.Ground.SAND, clampf(radius - e + beach + 0.5, 0.0, 1.0), _mask_shore)
-
-
-## Lays down the final bed after a stroke: the farther away the shore, the deeper it may get.
-## Older places glide softly into the new shape, a bed shaped by hand keeps its hills.
-func _shape_bed() -> void:
-	var zone_ := _zone_at_shore()
-	var create_new := _shore_distance(_d.water, zone_)
-	var old := _shore_distance(_old_w, zone_)
-	var n := _d.points()
-	var half := Vector2.ONE * _d.size * 0.5
-	var edge := _embankment()
-	const OFFSET := 0.75 # From the last dry point to the shoreline.
-	var modified := region
-	var walkable := shore_walkable and not _paints_pond()
-	var water := _d.water
-	var kinds := _d.water_kind
-	var heights := _d.heights
-	var wide := zone_.size.x
-	var may := PackedByteArray() # Where this stroke has something to do with the shore. Other bodies of water stay as they are.
-	may.resize(wide * zone_.size.y)
-	for z in range(zone_.position.y, zone_.end.y):
-		var of := z * n + zone_.position.x
-		if water.slice(of, of + wide).count(Data.NO_WATER) == wide:
-			continue
-		var k := (z - zone_.position.y) * wide - 1
-		for x in range(zone_.position.x, zone_.end.x):
-			k += 1
-			var i := z * n + x
-			var mirror := water[i]
-			var kind := kinds[i]
-			if mirror == Data.NO_WATER or kind == Data.WaterKind.RIVER:
-				continue
-			var proximity := _mask[i] - edge
-			if proximity > 0.0 or absf(create_new[k] - old[k]) >= 0.01 or _old_w[i] != mirror:
-				may[k] = 1
-			if proximity > 0.0 and not reverse:
-				_d.water_target[i] = target_depth(Vector2(x, z) * Data.CELL - half)
-			if proximity > 0.0 and not reverse:
-				# Near the shore the smooth brush edge counts, farther out the distance to the nearest land.
-				heights[i] = mirror + _shore_high - minf(shore_depth(maxf(create_new[k] - OFFSET, proximity), kind, walkable), _d.water_target[i] + _shore_high)
-				_lay_pond_bed(i)
-				continue
-			if _old_w[i] == Data.NO_WATER or absf(create_new[k] - old[k]) < 0.01:
-				continue
-			var foreign_pond := Data.is_pond(kind)
-			var high := Data.pond_edge(kind) if foreign_pond else SHORE
-			var bed := _d.water_target[i] + high
-			var shape_new := mirror + high - minf(shore_depth(maxf(create_new[k] - OFFSET, 0.0), kind, shore_walkable and not foreign_pond), bed)
-			var shape_old := mirror + high - minf(shore_depth(maxf(old[k] - OFFSET, 0.0), kind, shore_walkable and not foreign_pond), bed)
-			if absf(shape_new - shape_old) > 0.001:
-				# Small deviations come from the grid and disappear, large ones were shaped by someone.
-				var rest := _old_h[i] - shape_old
-				if absf(rest) < 0.8:
-					rest *= 1.0 - smoothstep(0.0, 2.0, absf(create_new[k] - old[k]))
-				heights[i] = shape_new + rest
-				modified = modified.expand(Vector2i(x, z)).expand(Vector2i(x + 1, z + 1))
-	region = modified
-	if walkable:
-		_limit_steepness(zone_, may)
-
-
-## Lines a pond with forest floor under water and tints it almost black for mud. The walls show the rock of the slope by
-## themselves. If a pond becomes a lake, the tint disappears.
-func _lay_pond_bed(i: int) -> void:
-	if not _paints_pond():
-		if _old_w[i] > Data.NO_WATER and Data.is_pond(_old_kind[i]):
-			_tint_bed(i, 0.0)
-		return
-	var deep := (_d.water[i] - _d.heights[i]) / _d.water_target[i]
-	_set_ground(i, Data.Ground.FOREST_FLOOR, smoothstep(0.0, 0.5, deep), _mask_shore)
-	_tint_bed(i, smoothstep(0.6, 0.95, deep) * MUD_COVERS if pond_bed == Bed.MUD else 0.0)
-
-
-func _tint_bed(i: int, covers: float) -> void:
-	if _d.tint.is_empty():
-		return
-	layers_mask |= Data.Layer.COLOR
-	for c in 4:
-		_d.tint[i * 4 + c] = roundi((MUD[c] if c < 3 else 1.0) * covers * 255.0)
-
-
-## The area in which a new shore can change something: far enough that everything around is dry, at most INFLUENCE.
-func _zone_at_shore() -> Rect2i:
-	const PIECE := 8
-	var whole := region.grow(INFLUENCE).intersection(_d.everything())
-	var r := region.grow(1).intersection(whole)
-	while true:
-		var before := r
-		if _is_wet(Rect2i(r.position.x, r.position.y, r.size.x, 1)): r = r.grow_side(SIDE_TOP, PIECE)
-		if _is_wet(Rect2i(r.position.x, r.end.y - 1, r.size.x, 1)): r = r.grow_side(SIDE_BOTTOM, PIECE)
-		if _is_wet(Rect2i(r.position.x, r.position.y, 1, r.size.y).intersection(whole)): r = r.grow_side(SIDE_LEFT, PIECE)
-		if _is_wet(Rect2i(r.end.x - 1, r.position.y, 1, r.size.y).intersection(whole)): r = r.grow_side(SIDE_RIGHT, PIECE)
-		r = r.intersection(whole)
-		if r == before:
-			break
-	return r
-
-
-## Is there water anywhere here, or was there any before the stroke?
-func _is_wet(r: Rect2i) -> bool:
-	var n := _d.points()
-	for field: PackedFloat32Array in [_d.water, _old_w]:
-		for z in range(r.position.y, r.end.y):
-			var i := z * n + r.position.x
-			if r.size.x == 1:
-				if field[i] != Data.NO_WATER:
-					return true
-			elif field.slice(i, i + r.size.x).count(Data.NO_WATER) != r.size.x:
-				return true
-	return false
-
-
-## Fills up the bed where this stroke makes it drop more steeply than walkable: where "may" says so and where a new shore has
-## moved closer. What was already steep before was intended that way.
-func _limit_steepness(r: Rect2i, may: PackedByteArray) -> void:
-	var n := _d.points()
-	var b := r.size.x
-	var water := _d.water
-	var heights := _d.heights
-	var kinds := _d.water_kind
-	var depths := _walkable_depth(water, heights, r)
-	var before := PackedFloat32Array() # Only when it is needed, usually everything is already flat enough.
-	var modified := region
-	for z in r.size.y:
-		var i := (z + r.position.y) * n + r.position.x
-		if water.slice(i, i + b).count(Data.NO_WATER) == b:
-			continue
-		var k := z * b
-		for x in b:
-			var w := water[i + x]
-			if w == Data.NO_WATER:
-				continue
-			var height := w + SHORE - depths[k + x]
-			if height <= heights[i + x] + 0.001 or kinds[i + x] == Data.WaterKind.RIVER:
-				continue
-			if not may[k + x]:
-				if before.is_empty():
-					before = _walkable_depth(_old_w, _old_h, r)
-				if depths[k + x] > before[k + x] - 0.001:
-					continue
-			heights[i + x] = height
-			var p := Vector2i(x, z) + r.position
-			modified = modified.expand(p).expand(p + Vector2i.ONE)
-	region = modified
-
-
-## How deep each point can lie at most below shore height so that you can get out everywhere. Two passes over the
-## grid are enough for this.
-func _walkable_depth(water: PackedFloat32Array, heights: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
-	var n := _d.points()
-	var b := r.size.x
-	const STRAIGHT := SHORE_INCLINE * 0.5
-	const SLANTED := SHORE_INCLINE * 0.7071
-	var depths := PackedFloat32Array()
-	depths.resize(b * r.size.y)
-	var dry := PackedByteArray() # Per row.
-	dry.resize(r.size.y)
-	var k := 0
-	for z in r.size.y:
-		var i := (z + r.position.y) * n + r.position.x
-		if water.slice(i, i + b).count(Data.NO_WATER) == b:
-			dry[z] = 1 # It stays at 0 there.
-			k += b
-			continue
-		for x in b:
-			var w := water[i + x]
-			var t := 0.0
-			if w > Data.NO_WATER:
-				t = w + SHORE - heights[i + x]
-				if x > 0: t = minf(t, depths[k - 1] + STRAIGHT)
-				if z > 0:
-					t = minf(t, depths[k - b] + STRAIGHT)
-					if x > 0: t = minf(t, depths[k - b - 1] + SLANTED)
-					if x < b - 1: t = minf(t, depths[k - b + 1] + SLANTED)
-			depths[k] = t
-			k += 1
-	for z in range(r.size.y - 1, -1, -1):
-		if dry[z]:
-			k -= b
-			continue
-		var i := (z + r.position.y) * n + r.position.x
-		for x in range(b - 1, -1, -1):
-			k -= 1
-			if water[i + x] == Data.NO_WATER:
-				continue
-			var t := depths[k]
-			if x < b - 1: t = minf(t, depths[k + 1] + STRAIGHT)
-			if z < r.size.y - 1:
-				t = minf(t, depths[k + b] + STRAIGHT)
-				if x < b - 1: t = minf(t, depths[k + b + 1] + SLANTED)
-				if x > 0: t = minf(t, depths[k + b - 1] + SLANTED)
-			depths[k] = t
-	return depths
-
-
-## Distance of each point to the nearest dry one in meters. The map border does not count as a shore.
-func _shore_distance(water: PackedFloat32Array, r: Rect2i) -> PackedFloat32Array:
-	var n := _d.points()
-	var b := r.size.x
-	var out := PackedFloat32Array()
-	out.resize(b * r.size.y)
-	const STRAIGHT := 0.5
-	const SLANTED := 0.7071
-	var k := 0
-	var dry := PackedByteArray() # Per row.
-	dry.resize(r.size.y)
-	for z in r.size.y:
-		var i := (z + r.position.y) * n + r.position.x
-		if water.slice(i, i + b).count(Data.NO_WATER) == b:
-			dry[z] = 1 # It stays at 0 there.
-			k += b
-			continue
-		for x in b:
-			if water[i + x] == Data.NO_WATER:
-				out[k] = 0.0
-			else:
-				var w := 1000.0
-				if x > 0: w = out[k - 1] + STRAIGHT
-				if z > 0:
-					w = minf(w, out[k - b] + STRAIGHT)
-					if x > 0: w = minf(w, out[k - b - 1] + SLANTED)
-					if x < b - 1: w = minf(w, out[k - b + 1] + SLANTED)
-				out[k] = w
-			k += 1
-	for z in range(r.size.y - 1, -1, -1):
-		if dry[z]:
-			k -= b
-			continue
-		for x in range(b - 1, -1, -1):
-			k -= 1
-			var w := out[k]
-			if w == 0.0:
-				continue
-			if x < b - 1: w = minf(w, out[k + 1] + STRAIGHT)
-			if z < r.size.y - 1:
-				w = minf(w, out[k + b] + STRAIGHT)
-				if x < b - 1: w = minf(w, out[k + b + 1] + SLANTED)
-				if x > 0: w = minf(w, out[k + b - 1] + SLANTED)
-			out[k] = w
-	return out
-
-
-func _river(path: PackedVector2Array) -> Rect2i:
-	var closed := TerrainLine.closes(path)
-	if path.size() < 2 or (path[0].distance_to(path[-1]) < 0.5 and not closed):
-		return Rect2i()
-	layers_mask |= Data.Layer.HEIGHT | Data.Layer.WATER | Data.Layer.GROUND | Data.Layer.GRASS
-	path = _with_end(distribute(path, 0.5), path[-1])
-	var mirror := _levels_along(path)
-	var higher := _lift_at_river(path)
-	if closed:
-		# Start at the highest place, from there the water flows down on both sides.
-		mirror[-1] = mirror[0]
-		var first_item := Array(mirror).find(Array(mirror).max())
-		path = _rotated(path, first_item)
-		mirror = _rotated(mirror, first_item)
-		higher = _rotated(higher, first_item)
-	elif mirror[0] < mirror[-1]: # Always compute downstream, no matter which direction it was drawn in.
-		path.reverse()
-		mirror.reverse()
-		higher.reverse()
-	var course := _lay_ring(mirror, higher) if closed else _lay_course(mirror, higher)
-	var smooth_surface: PackedFloat32Array = course.mirror
-	var stretches: PackedFloat32Array = course.stretches
-	var falls: PackedInt32Array = course.falls
-	var above := PackedInt32Array() ## For each fall, the path point at its edge and the one at its foot.
-	var below := PackedInt32Array()
-	var with := PackedInt32Array() ## Falls that drop along the path and those against it, each ordered downstream.
-	var against := PackedInt32Array()
-	for k in falls.size():
-		var down: bool = course.sense[falls[k]] > 0.0
-		above.append(falls[k] if down else falls[k] + 1)
-		below.append(falls[k] + 1 if down else falls[k])
-		if down:
-			with.append(k)
-		else:
-			against.insert(0, k)
-
-	var positions := PackedVector2Array()
-	var directions := PackedVector2Array()
-	for k in falls.size():
-		var f := falls[k]
-		positions.append((path[f] + path[f + 1]) * 0.5)
-		var river := (path[mini(f + 3, path.size() - 1)] - path[maxi(f - 2, 0)]).normalized()
-		directions.append(_fall_direction(positions[-1], river if below[k] > above[k] else -river, stretches[k]))
-	# Below high falls the water washes the bed out deeper; on narrow rivers the banks leave no room for that.
-	# It does not get wider there.
-	var scour := PackedFloat32Array()
-	var slanted := PackedFloat32Array() ## 1: the fall is perpendicular to the river. The smaller, the more oblique.
-	for k in falls.size():
-		var high := smooth_surface[above[k]] - smooth_surface[below[k]]
-		var afterwards := k + below[k] - above[k]
-		var narrow := afterwards >= 0 and afterwards < falls.size() and absi(falls[afterwards] - falls[k]) < (radius + 3.0) * 4.0
-		scour.append(0.0 if narrow else clampf(high * 0.16, 0.2, 1.0))
-		slanted.append(maxf(directions[k].dot((path[below[k]] - path[above[k]]).normalized()), 0.6))
-	var nearest := _along(path, radius + SHORE_SLOPE + 1.0, _shore_extents(path, smooth_surface) if falls.is_empty() else PackedFloat32Array())
-	var tempo := _current_along(path, smooth_surface, course.sense)
-	var n := _d.points()
-	var half := _d.size * 0.5
-	for i: int in nearest.points:
-		var spot: float = nearest.stretch[i] - 1 + nearest.share[i]
-		# Next to a fall, the cliff decides whether a point lies above or below.
-		var p := Vector2((i % n) * Data.CELL - half, (i / n) * Data.CELL - half)
-		var e := nearest.spacing[i] as float
-		var zone_ := radius + (3.0 if e < radius else SHORE_SLOPE + 1.0)
-		var lower := 0.0
-		var behind := -1 # The fall just upstream and the one just downstream.
-		var ahead := -1
-		for group: PackedInt32Array in [with, against]:
-			for k in group:
-				var way := (p - positions[k]).dot(directions[k])
-				if scour[k] > 0.0 and way > 0.0:
-					lower = maxf(lower, scour[k] * (1.0 - smoothstep(radius * 0.3, radius, p.distance_to(positions[k] + directions[k] * (radius * 0.7 + 0.5)))))
-					# An oblique fall lands partly beside the course. It needs water exactly there, otherwise it falls onto the meadow.
-					e = minf(e, (p - positions[k] - directions[k] * minf(way, FALL_LANDING)).length() * slanted[k])
-				# In curves some falls are close but belong to a different stretch of the course.
-				if p.distance_squared_to(positions[k]) < zone_ * zone_ and absf(nearest.stretch[i] - falls[k]) < zone_ * 3.0:
-					var over_there := below[k] if way > 0.0 else above[k]
-					spot = maxf(spot, over_there) if over_there > falls[k] else minf(spot, over_there)
-					if way > 0.0:
-						behind = k
-					else:
-						ahead = k
-						break # Falls farther down no longer concern this point.
-		if e >= radius + SHORE_SLOPE:
-			continue
-		var s := mini(int(spot), smooth_surface.size() - 2)
-		var here := lerpf(smooth_surface[s], smooth_surface[s + 1], spot - s)
-		# There is no average between above and below, otherwise a spike stays standing far beside the fall.
-		var at_fall := falls.find(s)
-		if at_fall >= 0:
-			here = smooth_surface[below[at_fall] if (p - positions[at_fall]).dot(directions[at_fall]) > 0.0 else above[at_fall]]
-		if e >= radius:
-			var target := here + SHORE
-			if behind >= 0:
-				# Beside the fall the cliff may stay standing, a bit farther on the bank of the pool applies.
-				var top := smooth_surface[above[behind]]
-				var way := (p - positions[behind]).dot(directions[behind])
-				target = clampf(_old_h[i], target, maxf(lerpf(top + SHORE, target, smoothstep(0.0, clampf((top - here) * 0.6, 1.5, 5.0), way)), target))
-			if ahead >= 0 and _old_h[i] < target:
-				# Do not pile anything up in front of the cliff.
-				target = lerpf(_old_h[i], target, smoothstep(0.0, 2.0, -(p - positions[ahead]).dot(directions[ahead])))
-			_shape_river_bank(i, e, target)
-			continue
-		_d.water_target[i] = target_depth(p) if _old_w[i] <= _old_h[i] else _old_target[i]
-		# Fastest in the middle, almost still at the bank.
-		var f: int = nearest.stretch[i]
-		var v: Vector2 = tempo[f - 1].lerp(tempo[f], nearest.share[i])
-		var crosswise := minf(nearest.spacing[i] / radius, 1.0)
-		# Beyond its ends it leaves the river it flows into with that river's own current.
-		var beyond: bool = not closed and (f == 1 and nearest.share[i] <= 0.0 or f == path.size() - 1 and nearest.share[i] >= 1.0)
-		var over_there := _d.current_toward(i) if beyond and _old_w[i] > _old_h[i] else Vector2.ZERO
-		if over_there == Vector2.ZERO or absf(over_there.normalized().dot(v.normalized())) > 0.85: # Otherwise this very river is being drawn over again.
-			_d.set_current(i, v * (1.0 - 0.8 * crosswise * crosswise))
-		_shape_shore(i, e, here, true, lower)
-	_forget_falls(path, falls, stretches)
-	for k in positions.size():
-		_remember_fall(positions[k], directions[k], (path[below[k]] - path[above[k]]).normalized())
-	# If it is connected to other rivers, the whole network has to be consistent.
-	var walked := PackedInt32Array()
-	for i: int in nearest.points:
-		if nearest.spacing[i] < Data.CELL:
-			walked.append(i)
-	var ends := PackedVector2Array([path[0], path[-1]])
-	var rings := Lines.rings(already if already != null else _d.lines)
-	if closed:
-		ends.clear()
-		rings.append({ path = path, radius = radius })
-	if net_later:
-		_open_net = [walked, ends, rings]
-		return nearest.region
-	var ordered := RiverNetwork.arrange(_d, walked, ends, radius, rings)
-	return (nearest.region as Rect2i).merge(ordered) if ordered.has_area() else nearest.region
-
-
-## How far from the middle the river changes anything at most, per segment. On flat ground that is much less than on a slope,
-## and only there does _along() have to search. Uses the highest and lowest point of the surroundings, so never too tight.
-func _shore_extents(path: PackedVector2Array, mirror: PackedFloat32Array) -> PackedFloat32Array:
-	const PIECE := 8
-	var n := _d.points()
-	var out := PackedFloat32Array([0.0])
-	for of in range(0, path.size() - 1, PIECE):
-		var until := mini(of + PIECE, path.size() - 1)
-		var r := Rect2i()
-		var deep := INF
-		var high := -INF
-		for k in range(of, until + 1):
-			var about := _d.region_around(path[k], radius + SHORE_SLOPE)
-			if about.has_area():
-				r = r.merge(about) if r.has_area() else about
-			deep = minf(deep, mirror[k] + SHORE)
-			high = maxf(high, mirror[k] + SHORE)
-		var difference := 0.0
-		for z in range(r.position.y, r.end.y):
-			for i in range(z * n + r.position.x, z * n + r.end.x):
-				var h := _old_h[i]
-				if h - deep > difference: difference = h - deep
-				if high - h > difference: difference = high - h
-		for k in range(of, until):
-			out.append(radius + _shore_width(difference) + 0.01)
-	return out
-
-
-static func _shore_width(difference: float) -> float:
-	return clampf(EMBANKMENT + (difference - 1.5) * 0.8, EMBANKMENT, SHORE_SLOPE)
-
-
-## Brings the terrain beside a river to the height "target". The greater the difference, the wider it blends out, so that
-## neither a dam nor a ditch with vertical walls forms on mountain slopes.
-func _shape_river_bank(i: int, e: float, target: float) -> void:
-	var old := _old_h[i]
-	if _old_w[i] > old:
-		return
-	var wide := _shore_width(absf(old - target))
-	if e < radius + wide:
-		var create_new := lerpf(old, target, 1.0 - smoothstep(radius, radius + wide, e))
-		if create_new < old:
-			# Do not take the shore away from other bodies of water, otherwise their water hangs in the air.
-			var n := _d.points()
-			for k: int in [i - 1, i + 1, i - n, i + n, i - n - 1, i - n + 1, i + n - 1, i + n + 1]:
-				if k >= 0 and k < _old_w.size() and _old_w[k] > _old_h[k]:
-					create_new = maxf(create_new, minf(old, _old_w[k] + SHORE))
-		_d.heights[i] = create_new
-	if sandy_shore:
-		_set_ground(i, _shore_ground(i), clampf(radius - e + 0.9, 0.0, 1.0), _mask_shore)
-
-
-## Sand along flat rivers, bare rock where it plunges down a steep slope. The bed of a lake is steep too, but
-## not a slope.
-func _shore_ground(i: int) -> int:
-	if _old_w[i] > _old_h[i]:
-		return Data.Ground.SAND
-	const BROAD := 3
-	var n := _d.points()
-	var x := i % n
-	var z := i / n
-	var left := maxi(x - BROAD, 0)
-	var right := mini(x + BROAD, n - 1)
-	var before := maxi(z - BROAD, 0)
-	var afterwards := mini(z + BROAD, n - 1)
-	var incline := Vector2((_old_h[z * n + right] - _old_h[z * n + left]) / (right - left), (_old_h[afterwards * n + x] - _old_h[before * n + x]) / (afterwards - before)) / Data.CELL
-	return Data.Ground.ROCK if incline.length() > SHORE_ROCK else Data.Ground.SAND
-
-
-## Current at each point of the course. Faster on slopes, in lakes and in the sea it fades out after a few meters.
-## "sense" is 1 at each point where the water flows along the path, and -1 where it flows against it.
-func _current_along(path: PackedVector2Array, mirror: PackedFloat32Array, sense: PackedFloat32Array) -> PackedVector2Array:
-	const OUTFLOW := 4.0
-	var in_lake := PackedFloat32Array()
-	for p in path:
-		var kind := -1
-		var i := _d._nearest_point(p) if _d.is_on_map(p) else -1
-		if i >= 0 and _old_w[i] > _old_h[i]:
-			kind = _old_kind[i]
-		in_lake.append(0.0 if kind in [-1, Data.WaterKind.RIVER] else INF)
-	for k in range(1, path.size()):
-		in_lake[k] = minf(in_lake[k], in_lake[k - 1] + path[k].distance_to(path[k - 1]))
-	for k in range(path.size() - 2, -1, -1):
-		in_lake[k] = minf(in_lake[k], in_lake[k + 1] + path[k].distance_to(path[k + 1]))
-	var out := PackedVector2Array()
-	var closed := TerrainLine.closes(path)
-	for k in path.size():
-		var a := posmod(k - 3, path.size() - 1) if closed else maxi(k - 3, 0)
-		var b := posmod(k + 3, path.size() - 1) if closed else mini(k + 3, path.size() - 1)
-		var way := path[b] - path[a]
-		var gradient := clampf((mirror[a] - mirror[b]) * sense[k] / maxf(way.length(), 0.1), 0.0, 0.5)
-		out.append(way.normalized() * sense[k] * current * (1.0 + gradient * 3.0) * maxf(1.0 - in_lake[k] / OUTFLOW, 0.0))
-	return out
-
-
-func _levels_along(path: PackedVector2Array) -> PackedFloat32Array:
-	var out := PackedFloat32Array()
-	var wet := PackedByteArray()
-	for p in path:
-		var w := _mirror(p)
-		wet.append(int(w > Data.NO_WATER))
-		out.append(w if wet[-1] else _height(p) - SHORE)
-	# The river bridges narrow holes. Since it never flows uphill, it would otherwise lie too deep in the ground behind each one.
-	const BROAD := 3
-	var high := PackedFloat32Array()
-	for i in range(-BROAD, out.size() + BROAD):
-		var h := -INF
-		for k in range(maxi(i - BROAD, 0), mini(i + BROAD, out.size() - 1) + 1):
-			h = maxf(h, out[k])
-		high.append(h)
-	for i in out.size():
-		if not wet[i]:
-			out[i] = Array(high.slice(i, i + 2 * BROAD + 1)).min()
-	return out
-
-
-## How far the course lies above or below the terrain at each position because the user moved points in height.
-## Other bodies of water keep their water level. Points inside them have no height of their own, it is forgotten.
-func _lift_at_river(path: PackedVector2Array) -> PackedFloat32Array:
-	if lift.size() != lift_points.size() or lift.count(0.0) == lift.size():
-		return PackedFloat32Array()
-	var wet := PackedByteArray()
-	for p in path:
-		wet.append(int(_d.water_at(p) > Data.NO_WATER))
-	var where := TerrainLine.spots(path, lift_points)
-	for k in lift.size():
-		if wet[where[k]]:
-			lift[k] = 0.0
-	return TerrainLine.lift_along(path, lift_points, lift, wet)
-
-
-## Turns the terrain under the path into the water level: { mirror, falls, stretches, sense }. For the falls see
-## _find_falls(), for "sense" _current_along().
-## By itself a river only flows downhill. If the user has raised or lowered points, each lies exactly there, and the
-## water runs down from each high one to both sides.
-func _lay_course(mirror: PackedFloat32Array, higher: PackedFloat32Array) -> Dictionary:
-	var stretches := PackedFloat32Array()
-	var falls := _find_falls(mirror, stretches)
-	# Smooth between the falls, the falls themselves stay sharp.
-	var smooth_surface := PackedFloat32Array()
-	var of := 0
-	for f in falls + PackedInt32Array([mirror.size() - 1]):
-		var part := mirror.slice(of, f + 1)
-		for pass_index in 3:
-			part = _average_out(part, 4)
-		smooth_surface.append_array(part)
-		of = f + 1
-	# Water never flows uphill.
-	for i in range(1, smooth_surface.size()):
-		smooth_surface[i] = minf(smooth_surface[i], smooth_surface[i - 1])
-	var sense := PackedFloat32Array()
-	sense.resize(smooth_surface.size())
-	sense.fill(1.0)
-	return _raise_course({ mirror = smooth_surface, falls = falls, stretches = stretches, sense = sense }, higher)
-
-
-## The same for a river that forms a ring and starts at its highest place. It flows down to the lowest one in two arms. On
-## level ground the water circles in the direction the ring runs.
-func _lay_ring(mirror: PackedFloat32Array, higher: PackedFloat32Array) -> Dictionary:
-	const LEVEL := 0.35 ## With less difference in height the water lies still at one level.
-	var smooth_surface := mirror.duplicate()
-	for pass_index in 3:
-		smooth_surface = _average_out(smooth_surface, 4, true)
-	var sorted := Array(smooth_surface)
-	var out := { mirror = smooth_surface, falls = PackedInt32Array(), stretches = PackedFloat32Array(), sense = PackedFloat32Array() }
-	if sorted.max() - sorted.min() < LEVEL:
-		out.mirror.fill(sorted.min())
-		out.sense.resize(mirror.size())
-		out.sense.fill(1.0)
-		return _raise_course(out, higher)
-	var deep := Array(mirror).find(Array(mirror).min())
-	var one := _lay_course(mirror.slice(0, deep + 1), PackedFloat32Array())
-	var back := mirror.slice(deep)
-	back.reverse()
-	var other := _lay_course(back, PackedFloat32Array())
-	for what: String in ["mirror", "falls", "stretches", "sense"]:
-		other[what].reverse()
-	out.mirror = one.mirror + other.mirror.slice(1)
-	out.falls = one.falls
-	for f: int in other.falls:
-		out.falls.append(mirror.size() - 2 - f)
-	out.stretches = one.stretches + other.stretches
-	other.sense.fill(-1.0)
-	out.sense = one.sense + other.sense.slice(1)
-	return _raise_course(out, higher)
-
-
-## Adds the heights of the user to a course, see _lay_course().
-func _raise_course(course: Dictionary, higher: PackedFloat32Array) -> Dictionary:
-	if higher.is_empty():
-		return course
-	var smooth_surface: PackedFloat32Array = course.mirror
-	var falls: PackedInt32Array = course.falls
-	var stretches: PackedFloat32Array = course.stretches
-	var sense: PackedFloat32Array = course.sense
-	# The user's heights are only added now. That way none changes anything at the position of another.
-	for i in higher.size():
-		smooth_surface[i] += higher[i]
-	var new_falls := PackedInt32Array()
-	var new_stretches := PackedFloat32Array()
-	for s in _decompose_course(smooth_surface):
-		var part := smooth_surface.slice(s.x, s.y + 1)
-		if s.z < 0:
-			part.reverse()
-		var lengths := PackedFloat32Array()
-		var here := _find_falls(part, lengths)
-		if s.z < 0:
-			part.reverse()
-			here.reverse()
-			lengths.reverse()
-		for k in here.size():
-			var f := s.x + here[k] if s.z > 0 else s.y - here[k] - 1
-			var already := falls.find(f)
-			new_falls.append(f)
-			new_stretches.append(stretches[already] if already >= 0 and s.z > 0 else lengths[k])
-		for i in part.size():
-			smooth_surface[s.x + i] = part[i]
-		for i in range(s.x, s.y + 1):
-			sense[i] = s.z
-	return { mirror = smooth_surface, falls = new_falls, stretches = new_stretches, sense = sense }
-
-
-## Splits the course at its high and low points. Per piece: from, to and 1 if it goes downhill, otherwise -1.
-static func _decompose_course(mirror: PackedFloat32Array) -> Array[Vector3i]:
-	const NOTICEABLE := 0.05 ## Smaller humps do not change the direction.
-	var out: Array[Vector3i] = []
-	var start_point := 0
-	var direction := 0
-	var high := 0
-	var deep := 0
-	for i in mirror.size():
-		if mirror[i] > mirror[high]: high = i
-		if mirror[i] < mirror[deep]: deep = i
-		var create_new := 1 if mirror[high] - mirror[i] > NOTICEABLE else -1 if mirror[i] - mirror[deep] > NOTICEABLE else 0
-		if create_new == 0:
-			continue
-		if create_new != direction:
-			if direction != 0:
-				out.append(Vector3i(start_point, high if create_new == 1 else deep, direction))
-				start_point = out[-1].y
-			direction = create_new
-		# From here on, only what goes against the direction counts.
-		high = i
-		deep = i
-	out.append(Vector3i(start_point, mirror.size() - 1, -1 if direction == -1 else 1))
-	return out
-
-
-## Finds places where it goes down too steeply for a river. Returns the numbers of the path points before each fall,
-## "stretches" additionally receives the length in meters of the slope it overcomes.
-## A steep slope becomes a staircase: "mirror" lies in steps there, the pools cut into the slope. How high each
-## fall is depends on the terrain, the steeper, the fewer and higher.
-func _find_falls(mirror: PackedFloat32Array, stretches: PackedFloat32Array) -> PackedInt32Array:
-	var n := mirror.size()
-	for i in range(1, n):
-		mirror[i] = minf(mirror[i], mirror[i - 1])
-	var steep := func(i: int, dist: float) -> bool:
-		var here := mirror[i] - mirror[i + 1]
-		var a := maxi(i - 1, 0)
-		var b := mini(i + 2, n - 1)
-		return here >= 0.5 or (here > 0.1 and (mirror[a] - mirror[b]) / ((b - a) * 0.5) > dist)
-	var slopes: Array[Vector2i] = []
-	var i := 0
-	while i < n - 1:
-		if not steep.call(i, RIVER_STEEP):
-			i += 1
-			continue
-		var of := i
-		var earlier := slopes[-1].y if slopes else 0
-		while of > earlier and steep.call(of - 1, RIVER_STEEP_EDGE):
-			of -= 1
-		i += 1
-		while i < n - 1 and steep.call(i, RIVER_STEEP_EDGE):
-			i += 1
-		if mirror[of] - mirror[i] < WATERFALL_FROM:
-			continue
-		# A terrace without room for a pool belongs to the same slope.
-		if slopes and (of - earlier) * 0.5 < maxf(BASIN_LENGTH, radius * 1.6) * 0.6:
-			slopes[-1].y = i
-		else:
-			slopes.append(Vector2i(of, i))
-	var out := PackedInt32Array()
-	for h in slopes:
-		var top := mirror[h.x]
-		var bottom := mirror[h.y]
-		var length_m := (h.y - h.x) * 0.5
-		# The flatter the slope, the longer the pools. Otherwise lots of small steps would line up there.
-		var slot := maxf(BASIN_LENGTH * lerpf(1.7, 1.0, smoothstep(RIVER_STEEP, 1.4, (top - bottom) / length_m)), radius * 1.6)
-		var count := clampi(int(length_m / slot + 0.15), 1, maxi(int((top - bottom) / 1.2), 1))
-		var beat := (h.y - h.x) / float(count)
-		var rims := PackedInt32Array()
-		var heights := PackedFloat32Array([top])
-		for k in count:
-			# The pool lies as high as the slope just before the next edge, so rather inside the mountain than in front of it.
-			var afterwards := bottom if k == count - 1 else mirror[h.x + roundi(beat * (k + 1.0))]
-			if heights[-1] - afterwards >= WATERFALL_FROM:
-				# Slightly offset, so that even slopes do not get stairs that look built.
-				var offset := sin((h.x + k) * 12.9898) * 0.1 if count > 1 else 0.0
-				rims.append(h.x + int(beat * (k + 0.25 + offset)))
-				heights.append(afterwards)
-			elif k == count - 1:
-				heights[-1] = bottom # Too low for a fall of its own, the last one reaches to here.
-		var tier_ := 0
-		for j in range(h.x, h.y + 1):
-			if tier_ < rims.size() and j > rims[tier_]:
-				tier_ += 1
-			mirror[j] = heights[tier_]
-		out.append_array(rims)
-		for k in rims.size():
-			stretches.append(length_m / rims.size())
-	return out
-
-
-## Direction in which a fall plunges: at a cliff perpendicular to it, even if the river arrives at an angle. On a longer
-## slope it digs itself in and falls in the direction of flow.
-func _fall_direction(pos: Vector2, river: Vector2, stretch: float) -> Vector2:
-	if stretch > 2.5:
-		return river
-	var gradient := Vector2.ZERO
-	for i in 12:
-		var dist := Vector2.from_angle(i * TAU / 12.0) * 1.5
-		gradient -= dist * _height(pos + dist)
-	var crosswise := gradient.normalized()
-	if crosswise.dot(river) < 0.75:
-		crosswise = (crosswise + river * 1.5).normalized()
-	return crosswise if crosswise.dot(river) > 0.0 else river
-
-
-## When a river is drawn over again, its new falls take the place of the old ones.
-func _forget_falls(path: PackedVector2Array, falls: PackedInt32Array, stretches: PackedFloat32Array) -> void:
-	var remains := PackedFloat32Array()
-	for i in range(0, _d.falls.size(), 4):
-		var center := Vector2(_d.falls[i] + _d.falls[i + 2], _d.falls[i + 1] + _d.falls[i + 3]) * 0.5
-		var replaced := false
-		for k in falls.size():
-			var broad := ceili(stretches[k] / 0.5) + 2
-			for j in range(maxi(falls[k] - broad, 0), mini(falls[k] + broad, path.size() - 1) + 1):
-				replaced = replaced or center.distance_to(path[j]) < minf(radius, 1.5)
-		if not replaced:
-			remains.append_array(_d.falls.slice(i, i + 4))
-	_d.falls = remains
-
-
-func _remember_fall(pos: Vector2, direction: Vector2, river: Vector2) -> void:
-	if not _d.is_on_map(pos):
-		return # It belongs to the neighboring map.
-	var width := (radius + 0.1) / maxf(direction.dot(river), 0.6)
-	# From left to right such that right_of() points downstream.
-	var lengthwise := Vector2(direction.y, -direction.x)
-	var a := pos - lengthwise * width
-	var b := pos + lengthwise * width
-	_d.falls = _d.falls + PackedFloat32Array([a.x, a.y, b.x, b.y])
-
-
-## Finds the nearest segment for all points within "range_m" meters around the path.
-func _along(path: PackedVector2Array, range_m: float, ranges := PackedFloat32Array()) -> Dictionary:
-	var reached := range_m ## The points are ordered by this, regardless of how narrow the search is.
-	if ranges: # Each segment has its own range, the largest of them sets the search area.
-		var sorted := ranges.duplicate()
-		sorted.sort()
-		range_m = minf(range_m, sorted[-1])
-	var n := _d.points()
-	var half := _d.size * 0.5
-	var spacings := PackedFloat32Array()
-	spacings.resize(n * n)
-	spacings.fill(INF)
-	var stretch := PackedInt32Array()
-	stretch.resize(n * n)
-	var share := PackedFloat64Array()
-	share.resize(n * n)
-	var total := Rect2i()
-	var longest := 0.001
-	var squares := PackedFloat64Array([0.0])
-	var at_first: Array[PackedInt32Array] = [] ## For each segment, the points it is the first to reach. That way they stay ordered along the path.
-	at_first.resize(path.size())
-	for s in range(1, path.size()):
-		var r := _d.region_between(path[s - 1], path[s], range_m)
-		squares.append(maxf((path[s] - path[s - 1]).length_squared(), 0.000001))
-		longest = maxf(longest, path[s].distance_to(path[s - 1]))
-		if r.has_area():
-			total = total.merge(r) if total.has_area() else r
-	for z in range(total.position.y, total.end.y):
-		var before := 0
-		for x in range(total.position.x, total.end.x):
-			var pos := Vector2(x * Data.CELL - half, z * Data.CELL - half)
-			var i := z * n + x
-			# The nearest segment is usually right next to that of the neighboring point. It cannot be farther away than that one.
-			var boundary := range_m
-			if before == 0 and z > total.position.y:
-				before = stretch[i - n]
-			if before:
-				var toward := path[before] - path[before - 1]
-				var of := pos - path[before - 1]
-				boundary = minf(boundary, (of - toward * clampf(of.dot(toward) / squares[before], 0.0, 1.0)).length())
-			var near := range_m
-			var first_item := 0
-			var s := 1
-			while s < squares.size():
-				var a := path[s - 1]
-				var dist := path[s] - a
-				var p := pos - a
-				var t := clampf(p.dot(dist) / squares[s], 0.0, 1.0)
-				var e := (p - dist * t).length()
-				if first_item == 0 and e < reached:
-					first_item = s
-				if e < near:
-					near = e
-					spacings[i] = e
-					stretch[i] = s
-					share[i] = t
-				# With each segment the path gets closer by at most its length. All those up to that point cannot win.
-				s += 1 + int(maxf(e - (minf(near, boundary) if first_item else reached) - 0.001, 0.0) / longest)
-			before = stretch[i]
-			if before == 0:
-				continue
-			if ranges and near >= ranges[before]:
-				spacings[i] = INF
-			else:
-				at_first[first_item].append(i)
-	var points := PackedInt32Array()
-	for list in at_first:
-		points.append_array(list)
-	return { region = total, points = points, spacing = spacings, stretch = stretch, share = share }
 
 #endregion
 
@@ -2689,12 +1468,10 @@ func _item(create_new: PackedFloat32Array, pos: Vector2, rotation: float, length
 	_remember_object(pos)
 
 
-const TREE_GRIP := 2.0 ## You still hit a tree this far beside its trunk, in meters.
-
-## Places a tree exactly here or, inverted, removes the nearest one.
-func _set_tree(pos: Vector2) -> void:
+## Places a single object exactly here or, inverted, removes the nearest one of its kind.
+func _place(pos: Vector2) -> void:
 	if reverse:
-		var spot := nearest_tree(_d, pos)
+		var spot := nearest_object(_d, pos, type)
 		if spot.x >= 0:
 			var list := _d.objects[spot.x]
 			_remember_object(Vector2(list[spot.y], list[spot.y + 1]))
@@ -2705,12 +1482,14 @@ func _set_tree(pos: Vector2) -> void:
 		_remember_object(pos)
 
 
-## The nearest tree within reach: number of the type and position in its list, (-1, -1) without a hit.
-static func nearest_tree(d: TerrainData, pos: Vector2) -> Vector2i:
+## The nearest single object within reach from the same category as "like": number of the type and position in its list,
+## (-1, -1) without a hit.
+static func nearest_object(d: TerrainData, pos: Vector2, like: TerrainObjectType) -> Vector2i:
 	var out := Vector2i(-1, -1)
-	var next := TREE_GRIP
+	var next := GRIP
 	for index in d.types.size():
-		if d.types[index] == null or d.types[index].group() != TerrainObjectType.Category.TREE:
+		var here := d.types[index]
+		if like == null or here == null or here.kind != TerrainObjectType.Kind.SINGLE or here.group() != like.group():
 			continue
 		for i in range(0, d.objects[index].size(), Data.STEP_SIZE):
 			var dist := Vector2(d.objects[index][i], d.objects[index][i + 1]).distance_to(pos)
@@ -2743,7 +1522,7 @@ func _erase_objects(pos: Vector2, only: Array[TerrainObjectType] = []) -> void:
 
 #endregion
 
-#region Scattering and zones
+#region Scattering
 
 func _cell(pos: Vector2) -> Vector2i:
 	return Vector2i(pos.floor())
@@ -2842,9 +1621,7 @@ func _tones(r: Rect2i, pos: Vector2, on: bool) -> void:
 		for x in range(r.position.x, r.end.x):
 			var dx := x * Data.CELL - half - pos.x
 			var f: float
-			if shape_image and on:
-				f = _read_shape(dx, dz)
-			elif _patch_area:
+			if _patch_area:
 				f = smoothstep(0.0, 1.0, _share(dx, dz))
 			else:
 				f = 1.0 - smoothstep(0.45, 1.0, _remote_distance(dx, dz) / radius)
@@ -2856,17 +1633,7 @@ func _tones(r: Rect2i, pos: Vector2, on: bool) -> void:
 			_mask[i] = f
 			var k := i * 4
 			for c in 4:
-				t[k + c] = roundi(lerpf(_old_tint[k + c], target[c], f))
-
-
-func _read_shape(dx: float, dz: float) -> float:
-	var half := _patch_area if _patch_area else Vector2.ONE * radius
-	var u := (dx / half.x + 1.0) * 0.5
-	var v := (dz / half.y + 1.0) * 0.5
-	if u < 0.0 or v < 0.0 or u >= 1.0 or v >= 1.0:
-		return 0.0
-	var c := shape_image.get_pixel(int(u * shape_image.get_width()), int(v * shape_image.get_height()))
-	return c.get_luminance() * c.a
+				t[k + c] = roundi(lerpf(_old.tint[k + c], target[c], f))
 
 
 #region Decals
@@ -2921,6 +1688,23 @@ func stick(hit: Dictionary, direction := Vector3.ZERO) -> bool:
 
 
 ## Removes decals around a point. Without "only" all types.
+## Sticks or removes decals where the pointer has moved to. "last" is where the previous one went, empty at the beginning.
+## Returns where the next one is measured from.
+func trail(hit: Dictionary, last: Dictionary) -> Dictionary:
+	if reverse:
+		tear_off(hit.pos, radius + 0.2, decal_type)
+		return last
+	var way: Vector3 = hit.pos - last.pos if last else Vector3.ZERO
+	var gap := radius * 2.0 * decal_type.spacing
+	if dispersion > 0.0:
+		gap = minf(gap, maxf(dispersion * 0.3, 0.1)) # Closer together, so that the area fills up.
+	elif last.is_empty() and decal_type.follows_stroke:
+		return hit # The direction is only known once the pointer moves.
+	if last and way.length() < gap:
+		return last
+	return hit if stick(hit, way) or dispersion > 0.0 else last
+
+
 func tear_off(pos: Vector3, range_m: float, only: TerrainDecalType = null) -> void:
 	_keep_decal(func(p: Vector3) -> bool: return p.distance_to(pos) > range_m, only)
 
@@ -2958,10 +1742,10 @@ func _paint_foliage(r: Rect2i, pos: Vector2, types_: Array[TerrainFoliageType], 
 			continue
 		var index := _d.foliage_index(t)
 		fields.append(_d.foliage[index])
-		if index >= _old_foliage.size():
+		if index >= _old.foliage.size():
 			previous.append(PackedByteArray())
 		else:
-			previous.append(_old_foliage[index])
+			previous.append(_old.foliage[index])
 	if fields.is_empty():
 		return
 	layers_mask |= Data.Layer.FOLIAGE
@@ -2971,76 +1755,16 @@ func _paint_foliage(r: Rect2i, pos: Vector2, types_: Array[TerrainFoliageType], 
 		for x in range(r.position.x, r.end.x):
 			var f := clampf(radius - _remote_distance(x * Data.CELL - half - pos.x, dz) + 0.5, 0.0, 1.0)
 			var i := z * n + x
-			if f <= _mask_foliage[i] or (on and _old_edge and Data.edge_distance(_old_edge[i]) > 0.0):
+			if f <= _mask_foliage[i] or (on and _old.road_edge and Data.edge_distance(_old.road_edge[i]) > 0.0):
 				continue
 			_mask_foliage[i] = f
 			for k in fields.size():
 				fields[k][i] = roundi(lerpf(previous[k][i] if previous[k] else 0, target, f))
 
 
-func _paint_zone(r: Rect2i, pos: Vector2) -> void:
-	var number_id := 0
-	if not reverse:
-		if zone == null:
-			return
-		number_id = _d.zone_types.find(zone) + 1
-		if number_id == 0:
-			if _d.zone_types.size() >= 31:
-				return
-			_d.zone_types.append(zone)
-			number_id = _d.zone_types.size()
-	layers_mask |= Data.Layer.ZONES
-	var n := _d.points()
-	var half := _d.size * 0.5
-	for z in range(r.position.y, r.end.y):
-		var dz := z * Data.CELL - half - pos.y
-		for x in range(r.position.x, r.end.x):
-			if _remote_distance(x * Data.CELL - half - pos.x, dz) <= radius:
-				_d.zones[z * n + x] = number_id
-
-
-## Paints or removes only the chosen area. Others at the same place stay.
-func _paint_area(r: Rect2i, pos: Vector2) -> void:
-	if area == null:
-		return
-	var spot := _d.area_types.find(area)
-	if spot < 0:
-		if reverse or _d.area_types.size() >= Data.AREA_MAX:
-			return
-		_d.area_types.append(area)
-		spot = _d.area_types.size() - 1
-	layers_mask |= Data.Layer.AREAS
-	var bit := 1 << spot
-	var n := _d.points()
-	var half := _d.size * 0.5
-	for z in range(r.position.y, r.end.y):
-		var dz := z * Data.CELL - half - pos.y
-		for x in range(r.position.x, r.end.x):
-			if _remote_distance(x * Data.CELL - half - pos.x, dz) <= radius:
-				var i := z * n + x
-				_d.areas[i] = _d.areas[i] & ~bit if reverse else _d.areas[i] | bit
-
 #endregion
 
 #region Paths
-
-## Distributes points evenly along the path, start included, end if the spacing works out.
-static func distribute(path: PackedVector2Array, range_m: float) -> PackedVector2Array:
-	if path.size() < 2:
-		return path.duplicate()
-	var out := PackedVector2Array([path[0]])
-	var open := range_m
-	for s in range(1, path.size()):
-		var a := path[s - 1]
-		var length_m := a.distance_to(path[s])
-		var way := 0.0
-		while length_m - way >= open - 0.001:
-			way += open
-			out.append(a.lerp(path[s], minf(way / maxf(length_m, 0.0001), 1.0)))
-			open = range_m
-		open -= length_m - way
-	return out
-
 
 ## Takes the jitter out of a line drawn by hand. Start and end stay.
 static func smooth_path(path: PackedVector2Array) -> PackedVector2Array:
@@ -3058,47 +1782,10 @@ static func smooth_path(path: PackedVector2Array) -> PackedVector2Array:
 	return p
 
 
-static func _with_end(path: PackedVector2Array, end_point: Vector2) -> PackedVector2Array:
-	if path.size() < 2 or path[-1].distance_to(end_point) > 0.05:
-		path.append(end_point)
-	elif path.size() > 3 and path[0] == end_point:
-		path[-1] = end_point # Keeps a ring closed.
-	return path
-
-
 static func _length(path: PackedVector2Array) -> float:
 	var out := 0.0
 	for i in range(1, path.size()):
 		out += path[i].distance_to(path[i - 1])
-	return out
-
-
-## A closed course or the values along it, starting at a different place. The last entry repeats the first.
-static func _rotated(values: Variant, first_item: int) -> Variant:
-	if values.is_empty() or first_item <= 0 or first_item >= values.size() - 1:
-		return values
-	return values.slice(first_item, values.size() - 1) + values.slice(0, first_item + 1)
-
-
-## With "closed" the last value is the first one again and the average continues across the seam.
-static func _average_out(values: PackedFloat32Array, range_m: int, closed := false) -> PackedFloat32Array:
-	var out := values.duplicate()
-	if closed and values.size() > 2 * range_m + 1:
-		var amount := values.size() - 1
-		for i in amount:
-			var around := 0.0
-			for k in range(i - range_m, i + range_m + 1):
-				around += values[posmod(k, amount)]
-			out[i] = around / (2 * range_m + 1)
-		out[-1] = out[0]
-		return out
-	for i in range(1, values.size() - 1):
-		# Narrows toward the end, so that start and end keep their height.
-		var w := mini(range_m, mini(i, values.size() - 1 - i))
-		var sum_total := 0.0
-		for k in range(i - w, i + w + 1):
-			sum_total += values[k]
-		out[i] = sum_total / (2 * w + 1)
 	return out
 
 

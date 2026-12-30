@@ -6,6 +6,7 @@ const Package := preload("res://addons/terrain_editor/terrain_package.gd")
 const Store := preload("res://addons/terrain_editor/terrain_store.gd")
 const Template := preload("res://addons/terrain_editor/terrain_template.gd")
 const Tablet := preload("res://addons/terrain_editor/terrain_tablet.gd")
+const Brush := preload("res://addons/terrain_editor/terrain_brush.gd")
 const AppBuild := preload("res://tools/build_app.gd")
 const Storage := preload("res://app/app_storage.gd")
 
@@ -147,7 +148,6 @@ func _check_package() -> void:
 	density.resize(d.points() * d.points())
 	d.foliage = [density]
 	var t := TerrainWorld.new()
-	t.spawn_monsters = false
 	t.data = d
 	t.appearance = TerrainAppearance.new()
 	t.appearance.assign(TerrainData.Ground.DIRT, &"texture_image", _texture_image(Color.ORANGE, 64))
@@ -230,7 +230,7 @@ func _check_arc(b: Bridge, e: Node) -> void:
 	var text_row := func(operation: String, p: Vector2) -> String:
 		var s: Vector2 = e._camera.unproject_position(Vector3(p.x, e._height_at(p), p.y)) / big
 		return "z|%s|7|pen|%.5f|%.5f|0.8|-1|0|0" % [operation, s.x, s.y]
-	b.text_lines.append_array(["e|active_tool|ground", "e|size|3", "e|strength|100", "e|ground|2", text_row.call("down", positions[0])])
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.GROUND, "o|size|0|3", "o|strength|0|100", "o|ground|0|2", text_row.call("down", positions[0])])
 	await process_frame
 	await process_frame
 	var previous := d.ground_a.duplicate()
@@ -257,7 +257,7 @@ func _check_coating(b: Bridge, e: Node) -> void:
 	var steps: int = e._back.size()
 	var heights := d.heights.duplicate()
 	b.js.clear()
-	b.text_lines.append_array(["e|active_tool|lake", "e|size|6", "e|reverse|0", text_row.call("down", Vector2(-12, 0))])
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.LAKE, "o|size|0|6", "o|reverse|0|false", text_row.call("down", Vector2(-12, 0))])
 	await process_frame
 	await process_frame
 	for i in range(1, 25):
@@ -275,17 +275,17 @@ func _check_coating(b: Bridge, e: Node) -> void:
 	b.text_lines.append(text_row.call("up", Vector2(12, 4.0 * sin(6.0))))
 	_check(await _wait(func() -> bool: return e._back.size() == steps + 1) and range(25).all(func(i: int) -> bool: return d.water_at(Vector2(-12 + i, 4.0 * sin(i / 4.0))) > TerrainData.NO_WATER), "After releasing, there is water along the whole path")
 	var too_early: bool = b.has("terrainWeb.trace(\"\"") and e._terrain.catch_up_sea()
-	_check(await _wait(func() -> bool: return b.has("terrainWeb.trace(\"\"")) and not too_early and e._painter == -1 and e._terrain._water.any(func(m: MeshInstance3D) -> bool: return m.mesh != null), "The color only goes once the water is visible")
+	_check(await _wait(func() -> bool: return b.has("terrainWeb.trace(\"\"")) and not too_early and e._painter == -1 and e._terrain._water.surfaces.any(func(m: MeshInstance3D) -> bool: return m.mesh != null), "The color only goes once the water is visible")
 	b.text_lines.append("b|undo|")
 	await process_frame
 	await process_frame
 	_check(d.heights == heights and d.water.count(TerrainData.NO_WATER) == d.water.size(), "One step undoes the whole lake")
 	b.js.clear()
-	b.text_lines.append_array(["e|reverse|1", text_row.call("down", Vector2(0, 0))])
+	b.text_lines.append_array(["o|reverse|0|true", text_row.call("down", Vector2(0, 0))])
 	await process_frame
 	await process_frame
 	_check(Array(b.js).any(func(z: String) -> bool: return z.begins_with("terrainWeb.coating(") and z.ends_with(",true)")), "Filling in shows a different color")
-	b.text_lines.append_array([text_row.call("up", Vector2(0, 0)), "e|reverse|0"])
+	b.text_lines.append_array([text_row.call("up", Vector2(0, 0)), "o|reverse|0|false"])
 	for i in 4:
 		await process_frame
 	while e._back.size() > steps:
@@ -306,7 +306,6 @@ func _check_flow() -> void:
 	print("App and Godot")
 	var t := TerrainWorld.new()
 	t.name = "Map"
-	t.spawn_monsters = false
 	t.data = TerrainData.create_new(64)
 	var tower := TerrainObjectType.new()
 	tower.name = "Tower"
@@ -381,7 +380,7 @@ func _check_flow() -> void:
 	_check(is_equal_approx(Template.new(there.scenes[0]).bounds.size.y, part_height(scene)) and tablet._store.content.keys().all(func(k: String) -> bool: return app.link.storage.has(k)), "The custom model is there and stays on the device")
 	_check(not app.link.last_package().is_empty(), "So it carries on even without a connection")
 	var shader: Shader = e._terrain._material.shader
-	b.text_lines.append_array(["e|active_tool|higher", "e|size|8", "e|strength|60", "z|down|7|pen|0.5|0.5|0.8|0|0|0"])
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.RAISE, "o|size|0|8", "o|strength|0|60", "z|down|7|pen|0.5|0.5|0.8|0|0|0"])
 	for i in 15:
 		b.text_lines.append("z|move|7|pen|%.3f|0.5|0.8|-1|0|0" % (0.5 + i * 0.004))
 		await process_frame
@@ -393,10 +392,10 @@ func _check_flow() -> void:
 	_check(await _wait(func() -> bool: return b.has("terrainWeb.sent(")) and t.data.heights == e._terrain.data.heights and t.data.types[0] == tower, "The change arrives in Godot, with the original")
 	_check(await _wait(func() -> bool: return not e._unsent), "After that nothing is pending")
 	# A ground that was not used anywhere before, and a slope texture. Neither may trigger a recompile.
-	var stack: Variant = e._terrain._material.get_shader_parameter(&"slope_textures")
-	b.text_lines.append_array(["e|active_tool|ground", "e|size|6", "e|strength|100", "e|ground|8", "z|down|7|pen|0.5|0.5|0.8|0|0|0", "z|up|7|pen|0.5|0.5|0|0|0|0"])
-	_check(await _wait(func() -> bool: return e._terrain._texture_c != null), "A custom ground can be painted")
-	_check(e._terrain._material.shader == shader and e._terrain._material.get_shader_parameter(&"slope_textures") == stack, "Shader and texture stack stay the same")
+	var stack: Variant = e._terrain._material.get_shader_parameter(&"ground_textures")
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.GROUND, "o|size|0|6", "o|strength|0|100", "o|ground|0|8", "z|down|7|pen|0.5|0.5|0.8|0|0|0", "z|up|7|pen|0.5|0.5|0|0|0|0"])
+	_check(await _wait(func() -> bool: return e._terrain._texture_more != null), "A custom ground can be painted")
+	_check(e._terrain._material.shader == shader and e._terrain._material.get_shader_parameter(&"ground_textures") == stack, "Shader and texture stack stay the same")
 	b.text_lines.append("b|undo|")
 	await _check_objects(b, e, t, character, tablet)
 	t.data.heights[10] = 4.0
@@ -432,24 +431,24 @@ func _check_objects(b: Bridge, e: Node, t: TerrainWorld, character: Node3D, tabl
 	var of: Vector2 = image.call(Vector3(6, 1, 4))
 	var after: Vector2 = of + image.call(Vector3(12, 0, -6)) - image.call(Vector3(6, 0, 4))
 	var rotation := character.global_basis
-	b.text_lines.append_array(["e|active_tool|shifting", "z|down|7|pen|%.5f|%.5f|0.8|0|0|0" % [of.x, of.y], "z|move|7|pen|%.5f|%.5f|0.8|-1|0|0" % [after.x, after.y], "z|up|7|pen|%.5f|%.5f|0|0|0|0" % [after.x, after.y]])
-	_check(await _wait(func() -> bool: return not o.moved_items().is_empty()) and e._unsent and b.has("terrainWeb.objects("), "It can be moved with the pen")
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.SELECTION, "z|down|7|pen|%.5f|%.5f|0.8|0|0|0" % [of.x, of.y], "z|move|7|pen|%.5f|%.5f|0.8|-1|0|0" % [after.x, after.y], "z|up|7|pen|%.5f|%.5f|0|0|0|0" % [after.x, after.y]])
+	_check(await _wait(func() -> bool: return not o.moved_items().is_empty()) and e._unsent and b.has("terrainWeb.controls("), "It can be moved with the pen")
 	var target: Vector3 = o.list[0].pose.origin
 	_check(o.list[0].sign_label.visible and o.list[0].sign_label.text == "Hilbert", "While moving, its name is shown above it")
-	b.text_lines.append_array(["e|names|0", "a|names|0"])
+	b.text_lines.append_array(["o|show_names|0|false", "a|names|0"])
 	_check(await _wait(func() -> bool: return not o.list[0].sign_label.visible) and o.visible, "The names can be hidden, the objects stay")
-	b.text_lines.append_array(["e|active_tool|higher", "e|active_tool|shifting"])
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.RAISE, "o|tool|0|%d" % Brush.Tool.SELECTION])
 	await process_frame
 	await process_frame
 	var c := ConfigFile.new()
 	_check(o.on and not o.list[0].sign_label.visible and c.load("user://app.cfg") == OK and c.get_value("view", "names") == false, "It stays that way, even after a restart")
-	b.text_lines.append_array(["e|names|1", "a|names|1"])
+	b.text_lines.append_array(["o|show_names|0|true", "a|names|1"])
 	_check(await _wait(func() -> bool: return o.list[0].sign_label.visible), "And shown again")
 	_check(Vector2(target.x - 12, target.z + 6).length() < 1.5 and absf(target.y - e._height_at(Vector2(target.x, target.z))) < 0.01, "It lands under the pen and on the ground (%s)" % target)
 	e._command("undo", "")
 	_check(o.moved_items().is_empty(), "Undo puts it back")
 	e._command("redo", "")
-	e._command("item", "0")
+	e._options.act("object", 0)
 	_check(e._target.distance_to(target) < 2.0 and e._spacing < 30.0, "Picked from the list, the camera moves there")
 	b.js.clear()
 	b.text_lines.append("b|sending|")
@@ -492,7 +491,7 @@ func _check_handles(b: Bridge, e: Node, character: Node3D, tablet: Node) -> void
 	b.text_lines.append("a|fetch_map|")
 	b.js.clear()
 	await _wait(func() -> bool: return b.has("terrainWeb.ready("))
-	b.text_lines.append_array(["e|active_tool|shifting", "e|object_rotates|0", "e|snaps|0", "b|item|0"])
+	b.text_lines.append_array(["o|tool|0|%d" % Brush.Tool.SELECTION, "o|object_rotates|0|false", "o|snaps|0|false", "o|object|0|0"])
 	await process_frame
 	await process_frame
 	var straight := PackedStringArray()
@@ -506,7 +505,7 @@ func _check_handles(b: Bridge, e: Node, character: Node3D, tablet: Node) -> void
 		if way[axis] > 0.2 and crosswise.length() < 0.001 and o.list[0].pose.basis.is_equal_approx(ahead.basis):
 			straight.append("%s %.2f" % [Axes.NAMES[axis], way[axis]])
 	_check(straight.size() == 3, "Each axis moves only in its direction (%s)" % ", ".join(straight))
-	b.text_lines.append_array(["e|object_rotates|1", "e|snaps|1"])
+	b.text_lines.append_array(["o|object_rotates|0|true", "o|snaps|0|true"])
 	await process_frame
 	var rotated := PackedStringArray()
 	for axis in 3:
@@ -535,11 +534,11 @@ func _check_handles(b: Bridge, e: Node, character: Node3D, tablet: Node) -> void
 	await _wait(func() -> bool: return b.has("terrainWeb.sent("))
 	_check(character.global_transform.is_equal_approx(pose), "Godot gets position, height and rotation")
 	_check(await _wait(func() -> bool: return o.moved_items().is_empty()), "After that this is recorded too")
-	b.text_lines.append("b|object_ground|")
+	b.text_lines.append("o|object_ground|0|null")
 	await _wait(func() -> bool: return not o.moved_items().is_empty(), 2.0)
 	var deep: float = (o.list[0].pose * (o.list[0].box as AABB)).position.y
 	_check(absf(deep - e._height_at(Vector2(pose.origin.x, pose.origin.z))) < 0.01, "Placed on the ground, the lowest point touches the ground (%.3f)" % deep)
-	b.text_lines.append("b|object_undo|")
+	b.text_lines.append("o|object_undo|0|null")
 	await _wait(func() -> bool: return o.moved_items().is_empty(), 2.0)
 	_check(o.list[0].pose.is_equal_approx(pose), "And reset it stands as in Godot again")
 	# With the toggle switched on, the model comes along.

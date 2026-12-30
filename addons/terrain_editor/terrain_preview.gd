@@ -49,7 +49,7 @@ static func image_of(type: Resource) -> Image:
 static func read(path: String) -> Image:
 	var clock_time := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
 	if not _remembered.has(path) or _remembered[path][0] != clock_time:
-		_remembered[path] = [clock_time, _prepare_all(_load_up(path))]
+		_remembered[path] = [clock_time, prepare(_load_up(path))]
 	return _remembered[path][1]
 
 
@@ -78,7 +78,7 @@ static func _load_up(path: String) -> Image:
 
 
 ## Square, with a transparent border if the image is not.
-static func _prepare_all(source: Image) -> Image:
+static func prepare(source: Image) -> Image:
 	if source == null or source.is_empty():
 		return null
 	var image := source.duplicate() as Image
@@ -93,3 +93,18 @@ static func _prepare_all(source: Image) -> Image:
 	var out := Image.create_empty(RIM, RIM, false, Image.FORMAT_RGBA8)
 	out.blit_rect(image, Rect2i(0, 0, wide, high), Vector2i((RIM - wide) / 2, (RIM - high) / 2))
 	return out
+
+
+## A small square version of an image for the selection, null without one. Of a strip such as a curb only the beginning.
+static func small(source: Image, rim: int) -> Image:
+	if source == null:
+		return null
+	var image := source.duplicate() as Image
+	while mini(image.get_width(), image.get_height()) >= rim * 2 and image.get_width() % 2 == 0 and image.get_height() % 2 == 0:
+		image.shrink_x2() # Much faster than resizing a large image in one go.
+	image.clear_mipmaps()
+	image.convert(Image.FORMAT_RGBA8)
+	if image.get_width() >= image.get_height() * 2:
+		image.crop(image.get_height(), image.get_height())
+	image.resize(rim, rim, Image.INTERPOLATE_LANCZOS)
+	return image

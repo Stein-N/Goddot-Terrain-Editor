@@ -76,7 +76,7 @@ func last_package() -> PackedByteArray:
 	return bytes if bytes and Package.unpackable(bytes) and storage.missing(Package.split_into(bytes)).is_empty() else PackedByteArray()
 
 
-## Sends changed maps back. Returns { error } or additionally { text, states }.
+## Sends changed maps back. Returns { error } or additionally { text, states, renamed }.
 func send(content: PackedByteArray) -> Dictionary:
 	if basis and not await _knock():
 		return { error = NO_GODOT }
@@ -86,7 +86,7 @@ func send(content: PackedByteArray) -> Dictionary:
 	var response: Variant = JSON.parse_string((a.content as PackedByteArray).get_string_from_utf8())
 	if not response is Dictionary:
 		return { error = "Godot's response could not be read." }
-	return { error = "", text = String(response.get("text", "")), states = response.get("states", {}) }
+	return { error = "", text = String(response.get("text", "")), states = response.get("states", {}), renamed = response.get("renamed", {}) }
 
 
 static func _mb(bytes: int) -> String:

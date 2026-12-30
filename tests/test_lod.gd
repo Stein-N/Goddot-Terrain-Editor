@@ -3,7 +3,7 @@ extends "res://tests/test_terrain.gd"
 ## Usage: godot --headless --path . --script res://tests/test_lod.gd
 
 const Template := TerrainWorld.Template
-const Chain := TerrainWorld.Chain
+const Chain := TerrainWorld.Objects.Chain
 
 
 func _run() -> void:
@@ -45,7 +45,7 @@ func _check_bundled() -> void:
 					latest = deviation
 					numbers.append(corners.size() / 3)
 				_check(good and numbers[-1] <= numbers[0] * 0.55 and mesh.surface_get_material(0) != null and mesh.get_aabb().size.is_equal_approx(crate.size), "%s: %s triangles, outline stays" % [scene.resource_path.get_file(), _render(numbers)])
-	_check(TerrainWorld.Rocks.shapes().all(func(m: Mesh) -> bool: return not Template.lod_tiers(m, 0).is_empty()), "Rocks at the waterfall have levels")
+	_check(TerrainWorld.Waterfalls.Rocks.shapes().all(func(m: Mesh) -> bool: return not Template.lod_tiers(m, 0).is_empty()), "Rocks at the waterfall have levels")
 
 
 func _scene(mesh: Mesh) -> PackedScene:
@@ -84,6 +84,14 @@ func _check_custom() -> void:
 	fields[Mesh.ARRAY_VERTEX] = mesh.get_faces()
 	without_corners.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, fields)
 	_check(Template.with_lods(without_corners).get_faces().size() == mesh.get_faces().size(), "Meshes without vertex indices cause no problems")
+	var twice: Array = [Template.new(load("res://addons/terrain_editor/models/bush.tscn")), Template.new(load("res://addons/terrain_editor/models/bush.tscn"))]
+	for one: Template in twice:
+		one.supplement_lods()
+		one.prepare_fades()
+	_check(twice[0].meshes[0] == twice[1].meshes[0] and twice[0].tiers[0].size() == twice[1].tiers[0].size(), "Two maps share a prepared model")
+	twice[0].apply_fades(2.0, 0.3)
+	twice[1].apply_fades(0.5, 0.3)
+	_check(twice[0].fades.values()[0].get_shader_parameter(&"fade_details") == 2.0 and twice[1].fades.values()[0].get_shader_parameter(&"fade_details") == 0.5, "But each map keeps its own level of detail")
 	_check(Template.with_lods(BoxMesh.new()) is BoxMesh, "Simple basic shapes stay as they are")
 	var lines := ArrayMesh.new()
 	fields[Mesh.ARRAY_VERTEX] = PackedVector3Array([Vector3.ZERO, Vector3.ONE])
@@ -110,7 +118,7 @@ func _check_arcs() -> void:
 		var good := true
 		var smallest := INF
 		var numbers := [0, 0]
-		for block in t._objects:
+		for block in t._objects.nodes:
 			for m in block.get_children() if block else []:
 				if not m is MeshInstance3D:
 					continue
@@ -147,7 +155,7 @@ func _check_setting() -> void:
 	root.add_child(t)
 	var parts := func() -> Array:
 		var out := []
-		for block: Node in t._objects + [t._falls]:
+		for block: Node in t._objects.nodes + [t._falls]:
 			if block:
 				out.append_array(block.get_children().filter(func(m: Node) -> bool: return (m is MeshInstance3D or m is MultiMeshInstance3D) and not m.is_queued_for_deletion()))
 		return out
@@ -155,7 +163,7 @@ func _check_setting() -> void:
 	t.model_details = 2.0
 	_check(parts.call().all(func(m: GeometryInstance3D) -> bool: return m.lod_bias == 2.0), "Can be changed in the game")
 	t._build_all_objects()
-	t._build_falls()
+	t._falls.build()
 	_check(parts.call().all(func(m: GeometryInstance3D) -> bool: return m.lod_bias == 2.0), "Applies to newly built parts too")
 	_check(t._tiles.all(func(m: MeshInstance3D) -> bool: return m.lod_bias == 1.0 and Template.lod_tiers(m.mesh, 0).is_empty()), "The terrain stays as it was")
 	t.free()
@@ -164,7 +172,7 @@ func _check_setting() -> void:
 ## All nodes that draw models, with their levels.
 func _models(t: TerrainWorld) -> Array:
 	var out := []
-	for block: Node in t._objects + [t._falls]:
+	for block: Node in t._objects.nodes + [t._falls]:
 		if block:
 			out.append_array(block.get_children().filter(func(m: Node) -> bool: return (m is MeshInstance3D or m is MultiMeshInstance3D) and not m.is_queued_for_deletion()))
 	return out
@@ -201,7 +209,7 @@ func _check_transition() -> void:
 	var half := all.all(func(m: GeometryInstance3D) -> bool: return m.get_children().all(func(k: GeometryInstance3D) -> bool:
 		var w: Array = k.get_meta(&"step_height")
 		return w[1] == 0.0 or absf(k.visibility_range_end - (minf(w[1] * 0.5, w[2] if w[2] > 0.0 else INF) + w[3])) < 0.01))
-	_check(half and t._templates.values().all(func(v: Template) -> bool: return v.fades.values().all(func(m: ShaderMaterial) -> bool: return m.get_shader_parameter(&"fade_details") == 0.5)), "Model Details shifts the transition as well")
+	_check(half and t._objects.templates.values().all(func(v: Template) -> bool: return v.fades.values().all(func(m: ShaderMaterial) -> bool: return m.get_shader_parameter(&"fade_details") == 0.5)), "Model Details shifts the transition as well")
 	t.soft_transition = 0.0
 	_check(_models(t).size() == all.size() and _models(t).all(func(m: GeometryInstance3D) -> bool: return m.get_child_count() == 0 and m.cast_shadow != ONLY_SHADOW), "Can be switched off")
 	t.soft_transition = 0.5
@@ -210,10 +218,10 @@ func _check_transition() -> void:
 	# When switching, the fine grid is already aligned everywhere.
 	var dist: float = t._material.get_shader_parameter(&"coarse_beyond")
 	var good := 0
-	for i in t._water.size():
+	for i in t._water.surfaces.size():
 		var fine := t._tiles[i * 2]
 		good += int(fine.visibility_range_end == t._tiles[i * 2 + 1].visibility_range_begin and fine.visibility_range_end - fine.custom_aabb.size.length() * 0.5 >= dist - 0.01)
-	_check(good == t._water.size(), "The ground only switches once it has aligned")
+	_check(good == t._water.surfaces.size(), "The ground only switches once it has aligned")
 	t.free()
 
 	print("Materials")

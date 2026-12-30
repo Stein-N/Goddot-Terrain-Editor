@@ -878,7 +878,7 @@ func _foliage(file: String, name_: String, models: Array[PackedScene], density: 
 	f.wind = wind
 	f.view_distance = visibility
 	if under_water:
-		f.where = TerrainFoliageType.Wo.UNDER_WATER
+		f.where = TerrainFoliageType.Where.UNDER_WATER
 	ResourceSaver.save(f, "res://addons/terrain_editor/foliage/%s.tres" % file)
 
 

@@ -8,7 +8,6 @@ extends RefCounted
 
 const Template := preload("terrain_template.gd")
 const Preview := preload("terrain_preview.gd")
-const Migration := preload("terrain_migration.gd")
 const K := TerrainObjectType.Category
 
 const FOLDER := "res://assets/terrain_editor"
@@ -45,8 +44,8 @@ const DECAL := {
 	"follows_stroke": [&"follows_stroke", "switch"], "spacing": [&"spacing", "amount"], "wet": [&"wet", "switch"], "view_distance": [&"view_distance", "amount"],
 }
 const GROUND := {
-	"name": [&"name", "text"], "texture": [&"texture_image", "image"], "normal_map": [&"normal_image", "image"], "height_map": [&"height_image", "image"],
-	"tile": [&"size", "amount"], "relief": [&"relief", "amount"], "color": [&"color", "color"], "frayed": [&"loose", "switch"], "curb": [&"curb", "switch"],
+	"name": [&"name", "text"], "set": [&"group", "text"], "texture": [&"texture_image", "image"], "normal_map": [&"normal_image", "image"], "height_map": [&"height_image", "image"],
+	"tile": [&"size", "amount"], "relief": [&"relief", "amount"], "color": [&"color", "color"], "frayed": [&"loose", "switch"],
 }
 const MANDATORY := { "grass": ["models", "images"], "foliage": ["models", "images"], "decal": ["images"], "ground": ["texture"], "slope": ["texture"] } ## One of these is enough.
 
@@ -94,7 +93,7 @@ const HEAD := """; Custom assets for the Terrain Editor.
 """
 
 static var orphaned := {} ## Paths of types whose entry is missing. Maps keep them, but they are no longer offered for selection.
-## What [included] hides: paths of types, plus "ground/3" and "hang/2" for grounds and slope textures. Maps keep everything.
+## What [included] hides: paths of types, plus "ground/3" and "slope/2" for grounds and slope textures. Maps keep everything.
 static var hidden := {}
 
 var folder := FOLDER
@@ -147,11 +146,6 @@ func run(save: Callable) -> void:
 
 #region Read cfg
 
-## Older files use German words. They mean the same.
-static func current(written: String) -> String:
-	return Migration.WORDS.get(written, written)
-
-
 ## Splits the file into entries itself. This way a typo only makes one of them unusable, and the message can name it.
 func read() -> void:
 	entries.clear()
@@ -174,11 +168,11 @@ func read() -> void:
 	var there := {}
 	for s in pieces:
 		var values := _read_values(s)
-		if current(s.heading) == IGNORE:
+		if s.heading == IGNORE:
 			var pattern: Variant = values.get("files", [])
 			_ignored_items.append_array(PackedStringArray(Array(pattern).map(func(m: Variant) -> String: return str(m)) if pattern is Array or pattern is PackedStringArray else [str(pattern)]))
 			continue
-		if current(s.heading) == BUNDLED:
+		if s.heading == BUNDLED:
 			_bundled.append({ heading = s.heading, text_row = s.text_row, values = values })
 			continue
 		var parts: PackedStringArray = s.heading.split("/")
@@ -186,7 +180,7 @@ func read() -> void:
 		if parts.size() != 2:
 			_error(s, "The title must be [kind/id], for example [wall/castle_wall].")
 			continue
-		parts[0] = current(parts[0])
+		parts[0] = parts[0]
 		if not parts[0] in kinds:
 			_error(s, "There is no kind “%s”.%s" % [parts[0], _did_you_mean(parts[0], kinds)])
 			continue
@@ -210,8 +204,8 @@ func _read_values(s: Dictionary) -> Dictionary:
 		_error(s, "There is a syntax error here. Text belongs in quotation marks, lists in square brackets.")
 		# What came before it has still been read. That is enough to avoid suggesting the files again.
 	for key in cfg.get_section_keys("x") if cfg.has_section("x") else PackedStringArray():
-		out[current(key)] = cfg.get_value("x", key)
-	if current(s.heading) == BUNDLED:
+		out[key] = cfg.get_value("x", key)
+	if s.heading == BUNDLED:
 		return out # These are names, not files.
 	for value: Variant in out.values():
 		for file: Variant in value if value is Array or value is PackedStringArray else [value]:
@@ -233,10 +227,9 @@ static func _did_you_mean(word_text: String, possible: Array) -> String:
 	var best := 0.4
 	var out := ""
 	for m: String in possible:
-		for shape: String in [m, Migration.WORDS.find_key(m) if m in Migration.WORDS.values() else m]:
-			if word_text.to_lower().similarity(shape) > best:
-				best = word_text.to_lower().similarity(shape)
-				out = " Did you mean “%s”?" % m
+		if word_text.to_lower().similarity(m) > best:
+			best = word_text.to_lower().similarity(m)
+			out = " Did you mean “%s”?" % m
 	return out
 
 
@@ -308,8 +301,8 @@ func _translate(e: Dictionary, table: Dictionary, type: Resource) -> Dictionary:
 					out[destination] = value if value is Color else Color.html(value)
 			"choice":
 				var word_list := kind.get_slice(":", 1).split(",")
-				fits = value is String and current(value) in word_list
-				out[destination] = word_list.find(current(value)) if fits else 0
+				fits = value is String and value in word_list
+				out[destination] = word_list.find(value) if fits else 0
 				if not fits:
 					_error(e, "“%s” can only be %s." % [key, " or ".join(Array(word_list).map(func(w: String) -> String: return "\"%s\"" % w))])
 					good = false
@@ -522,7 +515,7 @@ func _choose_bundled(e: Dictionary, what: String, all: Dictionary) -> Array:
 	var kinds: Array = OBJECT_KINDS.keys() + MANDATORY.keys()
 	var out := []
 	for wish: String in list:
-		var pattern := _plain_text(Migration.translate_entry(wish).strip_edges()).replace(" ", "_")
+		var pattern := _plain_text(wish).replace(" ", "_")
 		var hit := all.keys().filter(func(heading: String) -> bool: return heading.match(pattern + "/*" if pattern in kinds else pattern))
 		if hit.is_empty():
 			_error(e, "The add-on includes no “%s”.%s" % [wish, _did_you_mean(pattern, all.keys() if pattern.contains("/") else kinds)])
@@ -670,7 +663,7 @@ static func ident_of(text: String) -> String:
 
 
 static func _plain_text(text: String) -> String:
-	return Migration.simplify(text)
+	return text.strip_edges().to_lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
 
 
 ## Guesses an entry for each new file: { text, heading }. Variants of a model go into one together.

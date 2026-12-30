@@ -156,7 +156,7 @@ func _attach_ends(fields: Dictionary, type: TerrainDecalType, which: int, pos: V
 	var d := terrain.data
 	if ground: # Follows the terrain, even when it changes.
 		var flat_amount := Vector2(pos.x, pos.z)
-		pos.y = d.height_at(flat_amount)
+		pos.y = d.standing_height(flat_amount)
 		normal_vector = d.triangle_at(flat_amount)
 	var pose := Decals.pose(pos, normal_vector, rotation)
 	var parts := PARTS if ground else PARTS_OBJECT
@@ -171,7 +171,7 @@ func _attach_ends(fields: Dictionary, type: TerrainDecalType, which: int, pos: V
 				var p := pose * Vector3((x / float(parts) - 0.5) * sides.x, 0.0, (z / float(parts) - 0.5) * sides.y)
 				var n := normal_vector
 				if ground and normal_vector.y > 0.35:
-					p.y = d.height_at(Vector2(p.x, p.z))
+					p.y = d.standing_height(Vector2(p.x, p.z))
 					n = d.normal_at(Vector2(p.x, p.z))
 				else:
 					var t: Dictionary = terrain._decal.key_at(p + normal_vector * 0.6, -normal_vector, 1.3)

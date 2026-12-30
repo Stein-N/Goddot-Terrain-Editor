@@ -46,10 +46,9 @@ func _run() -> void:
 	_check(t._material.get_shader_parameter(&"coarse_beyond") == TerrainWorld.REMOTE_FROM_FAST and t._tiles[0].visibility_range_end == t._tiles[1].visibility_range_begin and t._tiles[0].visibility_range_end < TerrainWorld.REMOTE_FROM, "The coarse grid starts earlier and without a gap")
 	_check("#define TINT 0" in code.call(), "Without tint it is dropped in the shader too")
 	t.data.ensure_tint()
+	t.data.tint[3] = 255
 	t.refresh(t.data.everything(), TerrainData.Layer.COLOR)
 	_check("#define TINT 1" in code.call(), "With tint it is back")
-	var b: Vector4 = t._material.get_shader_parameter(&"curb_b")
-	_check(b.x == 1.0 and b.y == 1.0 and b.z == 0.0 and t._material.get_shader_parameter(&"curb_a") == Vector4.ZERO, "Curbs only on path and road")
 	for i in 4:
 		await process_frame
 	_check(t._sketch == 0, "Pre-drawing at the start is over after three frames")

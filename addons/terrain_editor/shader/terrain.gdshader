@@ -4,20 +4,26 @@ shader_type spatial;
 // terrain_world.gd fills in here what the map really needs. Every additional slot costs time across the whole map.
 #define SLOTS 24
 #define SLOPE_MAP 1
-// 1: All ground textures are in "slope_textures". Browsers and some tablets allow only 16 textures per shader.
+// 1: All ground textures are in "ground_textures", only rock is in "slope_textures". Browsers and some tablets allow only 16 textures per shader.
 #define STACK 0
 // 1: the lean version for phones, see below. It needs STACK 1.
 #define FAST 0
-// 0 leaves out the brush circle, zones and contour lines. This only applies to the lean version in the game.
+// 0 leaves out the brush circle, outline and contour lines. This only applies to the lean version in the game.
 #define DISPLAYS 1
 // Lean version only: 0 if the map is not tinted anywhere.
 #define TINT 1
+// 0 leaves out raised curbs and the vertical walls of ponds. As with HARD, only the meshes from terrain_curbs.gd need it.
+#define STEPS 1
 // Lean version only: 1 takes the sky light from two fixed colors instead of looking it up for every pixel.
 #define LIGHTPROOF 0
 // 1: By the sea the beach gets wet where waves reach it. Only in the full version, the map for it is one more texture.
 #define SEA 0
 // 1: There are roads with a hard edge. "slope_map" then holds them in blue and alpha.
 #define HARD 0
+// 0 leaves out the curbs of these roads. On phones they take a quarter of the time, even where there are none.
+#define CURBS 1
+// 0 leaves out what is needed where two different roads with hard edges come close to each other.
+#define SHARED 1
 #if FAST == 1 && LIGHTPROOF == 1
 render_mode specular_disabled, diffuse_lambert, ambient_light_disabled;
 #elif FAST == 1
@@ -42,23 +48,24 @@ uniform sampler2D heightmap : filter_nearest, repeat_disable;
 uniform sampler2D ground_a : filter_linear, repeat_disable;
 uniform sampler2D ground_b : filter_linear, repeat_disable;
 #if SLOTS > 8
-uniform sampler2D ground_c : filter_linear, repeat_disable, hint_default_transparent;
-uniform sampler2D ground_d : filter_linear, repeat_disable, hint_default_transparent;
-uniform sampler2DArray ground_more : filter_linear, repeat_disable, hint_default_transparent; // Shares of 16 to 23.
-uniform bool with_more_grounds = false;
+uniform sampler2DArray ground_more : filter_linear, repeat_disable, hint_default_transparent; // Shares of 8 to 23, four per layer.
+uniform int more_layers = 0;
 #endif
 uniform sampler2D tint : filter_linear, repeat_disable, hint_default_transparent;
 uniform sampler2D noise : FILTER, repeat_enable;
 #if STACK == 0
 uniform sampler2D textures[16] : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 #endif
+// Lists of single numbers are packed, four to a place, and READ() gets one of them. Unpacked each number takes up a whole place. Then the
+// lists nearly fill the fast memory of an Adreno 640, and its driver draws all tiles of the ground on top of each other.
+#define READ(list, i) list[(i) >> 2][(i) & 3]
 uniform vec3 colors[24] : source_color; // Average color of each ground.
 uniform vec3 factors[24]; // Shifts the included textures to the color that is set.
 // Relief: red and green are the slope, blue the height. Layer -1 means smooth.
 uniform sampler2DArray relief : FILTER, repeat_enable, hint_default_black;
-uniform int relief_layers[24];
-uniform float relief_depths[24]; // In meters.
-uniform float relief_strengths[24];
+uniform ivec4 relief_layers[6];
+uniform vec4 relief_depths[6]; // In meters.
+uniform vec4 relief_strengths[6];
 uniform float parallax_range = 0.0; // 0 turns off the parallax effect.
 // Textures for slopes. For each point the map gives a number in red, 0 is the default. Green says how densely
 // painted ground covers the rock there.
@@ -66,24 +73,22 @@ uniform float parallax_range = 0.0; // 0 turns off the parallax effect.
 uniform sampler2D slope_map : filter_nearest, repeat_disable, hint_default_black;
 #endif
 uniform sampler2DArray slope_textures : source_color, FILTER, repeat_enable, hint_default_white;
+uniform sampler2DArray ground_textures : source_color, FILTER, repeat_enable, hint_default_white; // Also holds the curbs.
 // Which custom ground sits in the slots from 8 on. There are no empty slots, so the numbers differ.
-uniform int sources[24];
-uniform int ground_layers[24]; // Grounds in slots from 16 on are also in "slope_textures", with STACK all of them are.
-uniform int slope_layers[33]; // -1 is the ground "Rock" from "textures", -2 color only.
+uniform ivec4 slots[6]; // Number of a ground -> its slot. 0 if it does not exist, deleted custom grounds become meadow.
+uniform ivec4 ground_layers[6]; // Only grounds in slots from 16 on are in "ground_textures", with STACK all of them. Rock is in "slope_textures".
+uniform ivec4 slope_layers[9]; // -1 is the ground "Rock" from "textures", -2 color only.
 uniform vec3 slope_colors[33] : source_color;
-uniform float slope_tiles[33];
-uniform int slope_relief_layers[33];
-uniform float slope_relief_depths[33];
-uniform float slope_relief_strengths[33];
-uniform bool with_texture[24];
-uniform float texture_sizes[24];
-uniform bool with_curb[24];
-uniform bool loose[24]; // Frayed instead of smooth edge.
-uniform bool present[24]; // Deleted custom grounds become meadow.
+uniform vec4 slope_tiles[9];
+uniform ivec4 slope_relief_layers[9];
+uniform vec4 slope_relief_depths[9];
+uniform vec4 slope_relief_strengths[9];
+uniform bvec4 with_texture[6];
+uniform vec4 texture_sizes[6];
+uniform bvec4 loose[6]; // Frayed instead of smooth edge.
 #if FAST == 1
-// The same as "with_curb" for grounds 1 to 8, arranged as in ground_a and ground_b.
-uniform vec4 curb_a = vec4(0.0);
-uniform vec4 curb_b = vec4(0.0);
+uniform vec2 tiers = vec2(9.0, 10.0); // Mipmap levels of the images in "ground_textures" and "slope_textures".
+const float RELIEF_TIER = 9.0; // The same for "relief", which is always 512 pixels wide.
 #endif
 #if LIGHTPROOF == 1
 uniform vec3 sky_top; // Sky light on level ground and on vertical walls.
@@ -92,13 +97,20 @@ uniform vec3 sky_side;
 uniform float cell = 0.5;
 uniform int points = 257;
 uniform float rock_from = 0.7; // Cosine of the angle from which rock appears.
+#if HARD == 1
+uniform bool with_curbs = false;
+uniform sampler2D curb_map : filter_nearest, repeat_disable, hint_default_transparent; // See curb_bytes() in terrain_data.gd.
+uniform ivec4 curb_layers[8]; // In "ground_textures", -1 without one.
+uniform vec4 curb_lengths[8]; // Length of a tile compared to its width.
+uniform vec4 curb_reliefs[8]; // How strongly the edges are rounded off.
+#endif
 
 uniform vec2 offset; // Position of the map in the world, so that patterns continue across map borders.
 
-// Spawn zones, only visible in the editor.
-uniform bool show_zones = false;
-uniform sampler2D zone_map : filter_nearest, repeat_disable, hint_default_transparent;
-uniform vec3 zone_colors[32] : source_color;
+// Edge of the chosen slope, only visible in the editor.
+uniform bool show_outline = false;
+uniform sampler2D outline_map : filter_nearest, repeat_disable, hint_default_transparent;
+uniform vec3 outline_color : source_color;
 
 // Brush circle in the editor: center, radius, square. Radius 0 hides it.
 uniform vec4 brush = vec4(0.0);
@@ -117,12 +129,29 @@ uniform float coarse_beyond = 70.0;
 uniform mat4 to_map = mat4(1.0);
 
 varying vec2 pos;
+#if STEPS == 0
+#define ground_pos vec3(pos, -1.0)
+#else
+varying vec3 ground_pos; // Where the shares of the grounds are read. Only different at the vertical wall of a pond. On it z is how far below its edge, otherwise -1.
+#endif
 varying float height;
 varying vec3 incline;
 
 float read_height(ivec2 p) {
 	return texelFetch(heightmap, clamp(p, ivec2(0), ivec2(points - 1)), 0).r;
 }
+
+#if HARD == 1 && STEPS == 0
+#define cut 0.0
+#elif HARD == 1
+varying float cut; // What the mesh from terrain_curbs.gd shows here: 1 the ground up to the inside of a raised curb, 2 the road behind it, 3 the step between them. Otherwise 0.
+#endif
+
+#if HARD == 1
+ivec4 read_curb_point(ivec2 i) {
+	return ivec4(round(texelFetch(curb_map, clamp(i, ivec2(0), ivec2(points - 1)), 0) * 255.0));
+}
+#endif
 
 // Half the gradient across two cells, from which the normal at a grid point is made.
 vec2 read_gradient(ivec2 p) {
@@ -148,17 +177,44 @@ void vertex() {
 		float b = read_height(p + ivec2(1, 0));
 		float c = read_height(p + ivec2(0, 1));
 		float d = read_height(p + ivec2(1, 1));
-		height = abs(a - d) < abs(b - c) ? (a + d) * 0.5 : (b + c) * 0.5;
+		bool split = abs(a - d) < abs(b - c);
+		height = split ? (a + d) * 0.5 : (b + c) * 0.5;
 		gradient = vec2(a + c - b - d, a + b - c - d);
 	} else {
 		height = read_height(p);
 		gradient = read_gradient(p);
 	}
-	NORMAL = normalize(vec3(gradient.x, 2.0 * cell, gradient.y));
+	vec2 change = UV; // From terrain_curbs.gd: 1 if the whole block stays fine, and how much higher the coarse mesh lies.
+#if STEPS == 0
+	const bool given = false;
+	const vec3 step_normal = vec3(0.0);
+#else
+	vec3 step_normal = NORMAL;
+	bool given = VERTEX.y > 3.5; // From terrain_pond_walls.gd, which brings along height and normal.
+	change = VERTEX.y > 0.5 ? UV2.yx : UV;
+	ground_pos = vec3(pos, -1.0);
+	if (given) {
+		height = UV2.x;
+		ground_pos = vec3(pos + UV, VERTEX.y > 4.5 ? VERTEX.y - 5.0 : -1.0);
+		VERTEX.y = 0.0;
+	}
+#endif
+#if HARD == 1 && STEPS == 1
+	cut = 0.0;
+	if (VERTEX.y > 0.5) { // From terrain_curbs.gd: The whole part of the height says what it is, the rest how much lower it lies.
+		cut = floor(VERTEX.y);
+		p = clamp(ivec2(floor(pos / cell)), ivec2(0), ivec2(points - 2));
+		vec2 f = pos / cell - vec2(p);
+		height = mix(mix(read_height(p), read_height(p + ivec2(1, 0)), f.x), mix(read_height(p + ivec2(0, 1)), read_height(p + ivec2(1, 1)), f.x), f.y) - fract(VERTEX.y);
+		gradient = mix(mix(read_gradient(p), read_gradient(p + ivec2(1, 0)), f.x), mix(read_gradient(p + ivec2(0, 1)), read_gradient(p + ivec2(1, 1)), f.x), f.y);
+		VERTEX.y = 0.0;
+	}
+#endif
+	NORMAL = given ? step_normal : normalize(vec3(gradient.x, 2.0 * cell, gradient.y));
 	// In the shadow pass, too, the distance to the camera counts and not the one to the light.
-	vec3 world = (MODEL_MATRIX * vec4(VERTEX.x, height, VERTEX.z, 1.0)).xyz;
+	vec3 world = (MODEL_MATRIX * vec4(VERTEX.x, VERTEX.y + height, VERTEX.z, 1.0)).xyz;
 	float share = smoothstep(coarse_from, coarse_beyond, distance(world, MAIN_CAM_INV_VIEW_MATRIX[3].xyz));
-	if (share > 0.0) {
+	if (share > 0.0 && change.x < 0.5) {
 		// The same surface as in the coarse mesh: double cells, split from top right to bottom left.
 		ivec2 e = clamp(ivec2(floor(pos / (2.0 * cell) + 0.01)) * 2, ivec2(0), ivec2(points - 3));
 		vec2 f = pos / (2.0 * cell) - vec2(e) * 0.5;
@@ -168,26 +224,25 @@ void vertex() {
 		ivec2 right = e + ivec2(2, 0);
 		ivec2 bottom = e + ivec2(0, 2);
 		vec3 part = vec3(1.0 - g.x - g.y, g.x, g.y);
-		height = mix(height, dot(part, vec3(read_height(corner), read_height(right), read_height(bottom))), share);
+		height = mix(height, dot(part, vec3(read_height(corner), read_height(right), read_height(bottom))) + change.y, share);
 		NORMAL = normalize(mix(NORMAL, mat3(read_normal(corner), read_normal(right), read_normal(bottom)) * part, share));
 	}
+#if HARD == 1 && STEPS == 1
+	if (cut > 2.5) { // The texture of the curb goes on down the step, mirrored.
+		NORMAL = step_normal;
+		pos += UV;
+	}
+#endif
 	incline = NORMAL;
 	VERTEX.y += height; // The rim of the mesh hangs down as a skirt with y < 0.
 }
 
 #if DISPLAYS == 1
-// Zones, contour lines and brush circle of the editor.
+// Outline, contour lines and brush circle of the editor.
 vec3 paint_overlays(vec3 color, vec3 n, out vec3 glowing) {
 	glowing = vec3(0.0);
-	if (show_zones) {
-		// Red is the zone, green a second one lying below it.
-		ivec2 zones = ivec2(round(texelFetch(zone_map, clamp(ivec2(round(pos / cell)), ivec2(0), ivec2(points - 1)), 0).rg * 255.0));
-		int zone = zones.r;
-		if (zone > 0) {
-			float stripe = step(0.5, fract((pos.x + pos.y) * 0.5));
-			vec3 tone_zone = zones.g > 0 && stripe > 0.5 ? to_linear(zone_colors[zones.g]) : to_linear(zone_colors[zone]);
-			color = mix(color, tone_zone, 0.45 + 0.15 * stripe);
-		}
+	if (show_outline && texelFetch(outline_map, clamp(ivec2(round(pos / cell)), ivec2(0), ivec2(points - 1)), 0).r > 0.0) {
+		color = mix(color, to_linear(outline_color), 0.45 + 0.15 * step(0.5, fract((pos.x + pos.y) * 0.5)));
 	}
 
 	if (contour_lines > 0.0) {
@@ -279,14 +334,77 @@ float read_coverage(vec2 p) {
 }
 #endif
 
+// How densely the meadow or forest floor on the shore grows over the vertical wall of a pond, in tufts of different lengths.
+float read_overgrowth(float others, vec2 place) {
+	float below = ground_pos.z;
+	if (below < 0.0 || below > 0.75) {
+		return 0.0;
+	}
+	// Coarse mipmap levels for soft tufts, and slightly slanted, otherwise they would look like needles.
+	place += vec2(0.5, -0.35) * below;
+	float tuft = textureLod(noise, place * 0.21, 3.0).r * 0.55 + textureLod(noise, place * 0.6, 2.0).r * 0.45;
+	float reach = mix(0.15, 0.75, smoothstep(0.38, 0.64, tuft));
+	return clamp(1.0 - others, 0.0, 1.0) * (1.0 - smoothstep(reach * 0.35, reach, below));
+}
+
 #if HARD == 1
 const float EDGE_RANGE = 1.25; // As in terrain_data.gd.
+const float MEETING = 0.1; // Two different roads that share more of the ground than this many meters meet, otherwise there is a gap between them.
+const vec4 CORNERS_X = vec4(0.0, 1.0, 0.0, 1.0); // Where the corners of a cell lie.
+const vec4 CORNERS_Z = vec4(0.0, 0.0, 1.0, 1.0);
+
+// How the distance to a road changes across a cell, only from the corners that know it. "known" says for which direction there are any.
+vec2 read_slant(vec4 dist, vec4 own, out vec2 known) {
+	vec2 along_x = own.xz * own.yw;
+	vec2 along_z = own.xy * own.zw;
+	known = vec2(along_x.x + along_x.y, along_z.x + along_z.y);
+	return vec2(dot(dist.yw - dist.xz, along_x), dot(dist.zw - dist.xy, along_z)) / max(known, vec2(1.0));
+}
+
+// The distances to a road, also for the corners that belong to another one. Within a cell its edge is straight, so they change by one
+// meter per meter. "beyond" is how they change behind the corners of the road, 0 where another one goes on there.
+vec4 complete(vec4 dist, vec4 own, vec4 others, vec2 beyond) {
+	vec2 known;
+	vec2 slant = read_slant(dist, own, known);
+	slant = mix(beyond, slant, vec2(greaterThan(known, vec2(0.5))));
+	known += abs(sign(beyond));
+	vec2 side = sign(vec2(dot(own, CORNERS_X * 2.0 - 1.0), dot(own, CORNERS_Z * 2.0 - 1.0)));
+	if (known.x < 0.5) {
+		slant.x = side.x * sqrt(max(cell * cell - slant.y * slant.y, 0.0));
+	}
+	if (known.y < 0.5 && known.x > 0.5) {
+		slant.y = side.y * sqrt(max(cell * cell - slant.x * slant.x, 0.0));
+	}
+	float amount = dot(own, vec4(1.0));
+	vec2 middle = vec2(dot(own, CORNERS_X), dot(own, CORNERS_Z)) / amount;
+	vec4 plane = dot(dist, own) / amount + slant.x * (CORNERS_X - middle.x) + slant.y * (CORNERS_Z - middle.y);
+	return mix(dist, plane, others);
+}
+
+// One of the corners that belong to a road, from which the points behind it can be reached.
+ivec2 corner_of(vec4 own) {
+	return min(ivec2(int(dot(own, CORNERS_X)), int(dot(own, CORNERS_Z))), ivec2(1));
+}
+
+vec2 edge_beyond(ivec2 i, vec4 own) {
+	ivec2 corner = corner_of(own);
+	ivec2 back = corner * 2 - 1;
+	vec2 here = texelFetch(slope_map, i + corner, 0).ba;
+	vec2 x = texelFetch(slope_map, clamp(i + corner + ivec2(back.x, 0), ivec2(0), ivec2(points - 1)), 0).ba;
+	vec2 z = texelFetch(slope_map, clamp(i + corner + ivec2(0, back.y), ivec2(0), ivec2(points - 1)), 0).ba;
+	return (vec2(x.y, z.y) - here.y) * 2.0 * EDGE_RANGE * vec2(back) * vec2(equal(vec2(x.x, z.x), vec2(here.x)));
+}
 
 // The road with a hard edge at this spot: its slot, or 0 if there is none. "inside" is how many meters the spot lies within
-// the edge, "soft" half the width of a pixel across it. Between two different roads the edge stays soft.
-int read_hard_edge(vec2 p, vec2 dx, vec2 dy, out float inside, out float soft) {
+// the edge, "soft" half the width of a pixel across it. Where two different roads meet, the edge stays soft. If there is a gap between
+// them, "next" is the slot of the farther one, "next_inside" the same as "inside" for it, and "foreign" is 1 for the corners that belong
+// to it.
+int read_hard_edge(vec2 p, vec2 dx, vec2 dy, out float inside, out float soft, out int next, out float next_inside, out vec4 foreign) {
 	inside = -EDGE_RANGE;
 	soft = 0.001;
+	next = 0;
+	next_inside = -EDGE_RANGE;
+	foreign = vec4(0.0);
 	ivec2 i = clamp(ivec2(floor(p)), ivec2(0), ivec2(points - 2));
 	vec2 a = texelFetch(slope_map, i, 0).ba;
 	if (a.x == 0.0) {
@@ -295,25 +413,148 @@ int read_hard_edge(vec2 p, vec2 dx, vec2 dy, out float inside, out float soft) {
 	vec2 b = texelFetch(slope_map, i + ivec2(1, 0), 0).ba;
 	vec2 c = texelFetch(slope_map, i + ivec2(0, 1), 0).ba;
 	vec2 d = texelFetch(slope_map, i + ivec2(1, 1), 0).ba;
-	if ((b.x != 0.0 && b.x != a.x) || (c.x != 0.0 && c.x != a.x) || (d.x != 0.0 && d.x != a.x)) {
-		return 0;
-	}
+	vec4 grounds = vec4(a.x, b.x, c.x, d.x);
+	vec4 dist = (vec4(a.y, b.y, c.y, d.y) - 0.5) * 2.0 * EDGE_RANGE;
 	vec2 f = clamp(p - vec2(i), 0.0, 1.0);
-	inside = (mix(mix(a.y, b.y, f.x), mix(c.y, d.y, f.x), f.y) - 0.5) * 2.0 * EDGE_RANGE;
-	vec2 steepness = vec2(mix(b.y - a.y, d.y - c.y, f.y), mix(c.y - a.y, d.y - b.y, f.x)) * 2.0 * EDGE_RANGE / cell;
-	soft = max(0.5 * (abs(dot(steepness, dx)) + abs(dot(steepness, dy))), 0.001);
-	int ground = int(round(a.x * 255.0));
-#if SLOTS > 8
-	if (ground >= 8) {
-		for (int k = 8; k < SLOTS; k++) {
-			if (sources[k] == ground) {
-				return present[k] ? k : 0;
-			}
+	float ground = a.x;
+	vec4 own = vec4(equal(grounds, vec4(a.x)));
+	vec4 others = (1.0 - own) * vec4(greaterThan(grounds, vec4(0.0)));
+#if SHARED == 1
+	if (dot(others, vec4(1.0)) > 0.0) {
+		// Each corner only knows the road it lies closer to.
+		vec4 other_dist = complete(dist, others, own, edge_beyond(i, others));
+		dist = complete(dist, own, others, edge_beyond(i, own));
+		// A corner that lies in both belongs to the older road. The newer one ends there, as in a junction.
+		vec4 shared_ground = step(vec4(0.02), min(dist, other_dist));
+		bool ends = dot(others, shared_ground) > 0.0;
+		bool other_ends = dot(own, shared_ground) > 0.0;
+		if (ends && !other_ends) {
+			dist = min(dist, -other_dist);
+		} else if (other_ends && !ends) {
+			other_dist = min(other_dist, -dist);
 		}
+		vec4 both = min(dist, other_dist);
+		if (max(max(both.x, both.y), max(both.z, both.w)) > MEETING) {
+			return 0;
+		}
+		vec4 g = grounds * others;
+		float other_ground = max(max(g.x, g.y), max(g.z, g.w));
+		inside = mix(mix(dist.x, dist.y, f.x), mix(dist.z, dist.w, f.x), f.y);
+		next_inside = mix(mix(other_dist.x, other_dist.y, f.x), mix(other_dist.z, other_dist.w, f.x), f.y);
+		if (next_inside > inside) {
+			next_inside = inside;
+			dist = other_dist;
+			ground = other_ground;
+			other_ground = a.x;
+			others = own;
+		}
+		next = READ(slots, int(round(other_ground * 255.0)));
+		foreign = others;
+	}
+#else
+	if (dot(others, vec4(1.0)) > 0.0) {
 		return 0;
 	}
 #endif
-	return ground < 8 && present[ground] ? ground : 0;
+	inside = mix(mix(dist.x, dist.y, f.x), mix(dist.z, dist.w, f.x), f.y);
+	vec2 steepness = vec2(mix(dist.y - dist.x, dist.w - dist.z, f.y), mix(dist.z - dist.x, dist.w - dist.y, f.x)) / cell;
+	soft = max(0.5 * (abs(dot(steepness, dx)) + abs(dot(steepness, dy))), 0.001);
+	int number = int(round(ground * 255.0));
+	return READ(slots, number);
+}
+
+// The curb of a road with a hard edge: its color, in "share" how much of the pixel it covers, and which way its edges are tilted.
+// The texture runs along the road, its upper edge lies on the outside. "inside", "soft" and "foreign" come from read_hard_edge().
+vec3 read_curb(vec2 p, vec2 dx, vec2 dy, float inside, float soft, vec4 foreign, out float share, out vec3 tilted) {
+	share = 0.0;
+	tilted = vec3(0.0);
+	if (!with_curbs || inside < -soft) {
+		return vec3(0.0);
+	}
+	ivec2 i = clamp(ivec2(floor(p)), ivec2(0), ivec2(points - 2));
+	vec2 f = clamp(p - vec2(i), 0.0, 1.0);
+	// The four corners side by side in vectors: (0, 0), (1, 0), (0, 1), (1, 1). With arrays and loops, browsers on Windows take so long to compile this that they give up.
+	ivec4 c0 = read_curb_point(i);
+	ivec4 c1 = read_curb_point(i + ivec2(1, 0));
+	ivec4 c2 = read_curb_point(i + ivec2(0, 1));
+	ivec4 c3 = read_curb_point(i + ivec2(1, 1));
+	ivec4 kinds = ivec4(c0.r, c1.r, c2.r, c3.r) & ivec4(31); // Above that is its height.
+	ivec4 depths = ivec4(c0.g, c1.g, c2.g, c3.g);
+	ivec4 rest = ivec4(c0.a, c1.a, c2.a, c3.a);
+	ivec4 ways = ivec4(c0.b, c1.b, c2.b, c3.b) + (rest & ivec4(7)) * 256;
+	ivec4 widths = (rest >> ivec4(3)) + 1;
+	vec4 weights = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+	if (cut > 0.5) { // Up on a raised curb the corners down on the road do not count.
+		weights *= vec4(lessThanEqual(depths * 10 - 510, widths * 51));
+	}
+	weights *= 1.0 - foreign;
+	// The curb that most of the corners belong to, and of these the nearest one. Otherwise wide curbs would end in steps at a junction.
+	vec4 sums = weights * 0.01 + vec4(
+			dot(weights, vec4(equal(kinds, ivec4(kinds.x)))), dot(weights, vec4(equal(kinds, ivec4(kinds.y)))),
+			dot(weights, vec4(equal(kinds, ivec4(kinds.z)))), dot(weights, vec4(equal(kinds, ivec4(kinds.w)))));
+	float most = max(max(sums.x, sums.y), max(sums.z, sums.w));
+	ivec3 nearest = sums.x == most ? ivec3(kinds.x, ways.x, widths.x) : (sums.y == most ? ivec3(kinds.y, ways.y, widths.y)
+			: (sums.z == most ? ivec3(kinds.z, ways.z, widths.z) : ivec3(kinds.w, ways.w, widths.w)));
+	if (nearest.x == 0 || READ(curb_layers, nearest.x) < 0) {
+		return vec3(0.0);
+	}
+	float width = float(nearest.z) * 0.1;
+	// A whole number of tiles until the way starts over.
+	float tile = 32.0 / max(round(32.0 / (width * READ(curb_lengths, nearest.x))), 1.0);
+	vec4 depth = vec4(depths) / 51.0 - 1.0; // How far inside the road, in meters.
+	vec4 along = vec4(((ways - nearest.y + 3072) & ivec4(2047)) - 1024) / 64.0; // How far along it. Relative to that corner, as it starts over.
+	along -= tile * round(along / tile) * vec4(greaterThanEqual(abs(along), vec4(1.2)));
+	// The others belong to the curb of another road. At a junction it fits if the tiles match.
+	vec4 own = vec4(equal(kinds, ivec4(nearest.x))) * vec4(lessThan(abs(along), vec4(1.2))) * (1.0 - foreign);
+#if SHARED == 1
+	if (dot(foreign, vec4(1.0)) > 0.0) {
+		vec4 known = 1.0 - foreign; // As in edge_beyond(), but the depth in the curb, which goes on into a junction.
+		ivec2 corner = corner_of(known);
+		ivec2 back = corner * 2 - 1;
+		vec2 around = vec2(float(read_curb_point(i + corner + ivec2(back.x, 0)).g), float(read_curb_point(i + corner + ivec2(0, back.y)).g));
+		vec4 this_one = vec4(equal(ivec4(corner.y * 2 + corner.x), ivec4(0, 1, 2, 3)));
+		depth = complete(depth, known, foreign, (around - dot(vec4(depths), this_one)) / 51.0 * vec2(back));
+	}
+#endif
+	along *= own;
+	float count = dot(own, vec4(1.0));
+	if (count < 3.5) { // There this one goes on at right angles to the edge.
+		vec2 direction = vec2(depth.x + depth.y - depth.z - depth.w, depth.y + depth.w - depth.x - depth.z);
+		direction *= cell / max(length(direction), 0.001);
+		vec4 ahead = vec4(-0.5, 0.5, -0.5, 0.5) * direction.x + vec4(-0.5, -0.5, 0.5, 0.5) * direction.y;
+		// Where the way of its own corners starts, and in which direction it is counted.
+		vec2 ends = vec2(dot(along, own), dot(ahead, own)) / max(count, 1.0);
+		float turned = dot((along - ends.x) * (ahead - ends.y), own) < 0.0 ? -1.0 : 1.0;
+		along = mix(ends.x + (ahead - ends.y) * turned, along, own);
+	}
+	vec2 here = vec2(mix(mix(depth.x, depth.y, f.x), mix(depth.z, depth.w, f.x), f.y), mix(mix(along.x, along.y, f.x), mix(along.z, along.w, f.x), f.y));
+	vec2 by_x = mix(vec2(depth.y - depth.x, along.y - along.x), vec2(depth.w - depth.z, along.w - along.z), f.y) / cell;
+	vec2 by_z = mix(vec2(depth.z - depth.x, along.z - along.x), vec2(depth.w - depth.y, along.w - along.y), f.x) / cell;
+	vec2 here_dx = by_x * dx.x + by_z * dx.y;
+	vec2 here_dy = by_x * dy.x + by_z * dy.y;
+	float blur = max(0.5 * (abs(here_dx.x) + abs(here_dy.x)), 0.001);
+	// At a step the mesh decides where the curb ends. With a second road in the cell, it may be the step of that one.
+	if (cut > 0.5 && (dot(foreign, vec4(1.0)) < 0.5 || abs(here.x - width) < 0.06)) {
+		here.x = cut > 1.5 && cut < 2.5 ? max(here.x, width + blur) : min(here.x, width - blur);
+	}
+	share = smoothstep(-soft, soft, inside) * (1.0 - smoothstep(width - blur, width + blur, here.x));
+	if (share <= 0.0) {
+		return vec3(0.0);
+	}
+	vec3 uv = vec3((float(nearest.y) / 64.0 + here.y) / tile, clamp(here.x / width, 0.01, 0.99), float(READ(curb_layers, nearest.x)));
+	vec2 uv_dx = here_dx.yx / vec2(tile, width);
+	vec2 uv_dy = here_dy.yx / vec2(tile, width);
+	float edge = min(0.05, width * 0.25);
+	float tilt = 1.0 - smoothstep(0.0, edge, here.x) - smoothstep(width - edge, width, here.x);
+	vec2 outward = -vec2(by_x.x, by_z.x) / max(length(vec2(by_x.x, by_z.x)), 0.001);
+	tilted = vec3(outward.x, 0.0, outward.y) * tilt * READ(curb_reliefs, nearest.x) * clamp(edge / blur * 0.5, 0.0, 1.0);
+#if FAST == 1
+	// Between the levels for both directions, otherwise the joints would blur early.
+	float tier = tiers.x + 0.25 * log2(max(max(dot(uv_dx.x, uv_dx.x), dot(uv_dy.x, uv_dy.x)), 1e-12) * max(max(dot(uv_dx.y, uv_dx.y), dot(uv_dy.y, uv_dy.y)), 1e-12));
+	return to_linear(textureLod(ground_textures, uv, tier).rgb);
+#else
+	return to_linear(textureGrad(ground_textures, uv, uv_dx, uv_dy).rgb);
+#endif
 }
 #endif
 
@@ -326,9 +567,17 @@ vec3 rock_sides(vec3 n) {
 }
 
 #if FAST == 0
+// More different grounds than this never meet at one spot.
+#if SLOTS > 14
+#define MOST 14
+#else
+#define MOST (SLOTS + 2)
+#endif
+
 vec4 read_texture(int i, vec2 uv, vec2 dx, vec2 dy) {
 #if STACK == 1
-	return textureGrad(slope_textures, vec3(uv, float(max(ground_layers[i], 0))), dx, dy);
+	vec3 at = vec3(uv, float(max(READ(ground_layers, i), 0)));
+	return i == 3 ? textureGrad(slope_textures, at, dx, dy) : textureGrad(ground_textures, at, dx, dy);
 #else
 	// Texture arrays may only be read with a constant index.
 	switch (i) {
@@ -348,7 +597,7 @@ vec4 read_texture(int i, vec2 uv, vec2 dx, vec2 dy) {
 		case 13: return textureGrad(textures[13], uv, dx, dy);
 		case 14: return textureGrad(textures[14], uv, dx, dy);
 		case 15: return textureGrad(textures[15], uv, dx, dy);
-		default: return textureGrad(slope_textures, vec3(uv, float(max(ground_layers[i], 0))), dx, dy);
+		default: return textureGrad(ground_textures, vec3(uv, float(max(READ(ground_layers, i), 0))), dx, dy);
 	}
 #endif
 }
@@ -373,7 +622,7 @@ vec2 shift_by(int pose, vec2 uv, vec2 way, vec2 dx, vec2 dy) {
 }
 
 vec3 read_rock(int kind, vec2 uv, vec2 dx, vec2 dy) {
-	int pose = slope_layers[kind];
+	int pose = READ(slope_layers, kind);
 	if (pose == -2) {
 		return to_linear(slope_colors[kind]);
 	}
@@ -397,8 +646,8 @@ float read_rock_height(int pose, vec3 p, vec3 sides, vec3 ddx, vec3 ddy) {
 
 // Projects a slope texture from three directions so that it does not get distorted on cliffs.
 vec3 paint_rock(int kind, vec2 world_place, float high, vec3 sides, vec3 ddx, vec3 ddy, vec3 look, float near, out vec3 steepness) {
-	float g = slope_layers[kind] == -1 ? texture_sizes[3] : slope_tiles[kind];
-	int pose = slope_relief_layers[kind];
+	float g = READ(slope_layers, kind) == -1 ? READ(texture_sizes, 3) : READ(slope_tiles, kind);
+	int pose = READ(slope_relief_layers, kind);
 	vec2 uv_top = world_place / g;
 	vec2 uv_x = vec2(world_place.y, -high) / g;
 	vec2 uv_z = vec2(world_place.x, -high) / g;
@@ -410,7 +659,7 @@ vec3 paint_rock(int kind, vec2 world_place, float high, vec3 sides, vec3 ddx, ve
 	vec2 z_dy = ddy.xy * vec2(1.0, -1.0) / g;
 	if (pose >= 0 && near > 0.01) {
 		// Limit it at shallow viewing angles, otherwise the effect smears.
-		float depth = slope_relief_depths[kind] * near / g;
+		float depth = READ(slope_relief_depths, kind) * near / g;
 		if (sides.y > 0.5) {
 			uv_top = shift_by(pose, uv_top, look.xz / max(abs(look.y), 0.28) * depth, top_dx, top_dy);
 		} else if (sides.x > sides.z) {
@@ -443,7 +692,7 @@ vec3 paint_rock(int kind, vec2 world_place, float high, vec3 sides, vec3 ddx, ve
 			steepness += vec3(z.x, z.y, 0.0) * sides.z;
 		}
 	}
-	steepness *= slope_relief_strengths[kind];
+	steepness *= READ(slope_relief_strengths, kind);
 	return f / (sides.x * step(0.01, sides.x) + sides.y * step(0.01, sides.y) + sides.z * step(0.01, sides.z));
 }
 
@@ -484,8 +733,10 @@ void choose_rock(vec2 p, float unrest, out int first_item, out int second_item, 
 #endif
 
 void fragment() {
-	vec2 uv = (pos / cell + 0.5) / float(points);
+	vec2 uv = (ground_pos.xy / cell + 0.5) / float(points);
 	vec2 world_place = pos + offset;
+	vec2 pos_dx = dFdx(pos); // Inside branches textures need them, there the graphics card does not know them.
+	vec2 pos_dy = dFdy(pos);
 	vec4 a = texture(ground_a, uv);
 	vec4 b = texture(ground_b, uv);
 	vec3 n = normalize(incline);
@@ -493,53 +744,77 @@ void fragment() {
 	float average = texture(noise, world_place * 0.071).r;
 	float fine = texture(noise, world_place * 0.37).r;
 
-	float w[SLOTS];
-	w[1] = a.r; w[2] = a.g; w[3] = a.b; w[4] = a.a;
-	w[5] = b.r; w[6] = b.g; w[7] = b.b;
+	// Of all grounds usually only one or two lie here. Everything after this only goes through those, "lying" says how many.
+	int grounds[MOST];
+	float w[MOST];
+	int lying = 0;
+	float occupied = dot(a, vec4(1.0)) + dot(b.rgb, vec3(1.0)); // The included grounds always exist.
+	float others = occupied - a.a; // Everything but meadow and forest floor.
+	for (int i = 1; i < 8 && occupied > 0.0; i++) {
+		float share = i < 5 ? a[i - 1] : b[i - 5];
+		if (share > 0.0) {
+			grounds[lying] = i;
+			w[lying] = share;
+			lying++;
+		}
+	}
 #if SLOTS > 8
 	vec4 custom_items[4];
-	custom_items[0] = texture(ground_c, uv);
-	custom_items[1] = texture(ground_d, uv);
-	custom_items[2] = with_more_grounds ? texture(ground_more, vec3(uv, 0.0)) : vec4(0.0);
-	custom_items[3] = with_more_grounds ? texture(ground_more, vec3(uv, 1.0)) : vec4(0.0);
-	for (int i = 8; i < SLOTS; i++) {
-		int index = sources[i] - 8;
-		w[i] = index < 0 ? 0.0 : custom_items[index / 4][index % 4];
+	float customs = 0.0;
+	for (int k = 0; k < 4; k++) {
+		custom_items[k] = k < more_layers ? texture(ground_more, vec3(uv, float(k))) : vec4(0.0);
+		customs += dot(custom_items[k], vec4(1.0));
+	}
+	others += customs;
+	for (int i = 0; i < more_layers * 4 && customs > 0.0; i++) {
+		float share = custom_items[i / 4][i % 4];
+		int slot = READ(slots, i + 8);
+		if (share > 0.0 && slot > 0 && lying < MOST - 3) {
+			grounds[lying] = slot;
+			w[lying] = share;
+			lying++;
+			occupied += share;
+		}
 	}
 #endif
-	float occupied = 0.0;
-	float way = 0.0;
-	for (int i = 1; i < SLOTS; i++) {
-		w[i] = present[i] ? w[i] : 0.0;
-		occupied += w[i];
-		way += with_curb[i] ? w[i] : 0.0;
+	if (occupied < 1.0) {
+		grounds[lying] = 0;
+		w[lying] = 1.0 - occupied;
+		lying++;
 	}
-	w[0] = max(0.0, 1.0 - occupied);
-	float curb = 0.0;
 #if HARD == 1
 	// At a hard edge the road stops instead of blending. Beside it only the other grounds count, as if it were not there.
 	float inside;
 	float soft;
 	float hard = 0.0;
-	int road = read_hard_edge(pos / cell, dFdx(pos), dFdy(pos), inside, soft);
+	float curb = 0.0;
+	vec3 curb_color = vec3(0.0);
+	vec3 curb_tilted = vec3(0.0);
+	int next;
+	float next_inside;
+	vec4 foreign;
+	int road = read_hard_edge(pos / cell, pos_dx, pos_dy, inside, soft, next, next_inside, foreign);
 	if (road > 0) {
 		float part = clamp(inside + 0.5, 0.0, 1.0);
-		float left = max(1.0 - part, 0.02);
+		float next_part = clamp(next_inside + 0.5, 0.0, 1.0);
+		float left = max(1.0 - part - next_part, 0.02);
 		float beside = 0.0;
 		hard = smoothstep(-soft, soft, inside);
-		way = max(way - (with_curb[road] ? part : 0.0), 0.0) / left;
-		for (int i = 0; i < SLOTS; i++) {
-			w[i] = max(w[i] - (i == road ? part : 0.0), 0.0) / left;
-			beside += w[i];
+		float same = 0.0;
+		for (int k = 0; k < lying; k++) {
+			w[k] = max(w[k] - (grounds[k] == road ? part : (grounds[k] == next ? next_part : 0.0)), 0.0) / left;
+			beside += w[k];
+			same += grounds[k] == road ? w[k] : 0.0;
 		}
-		// Where another road of the same kind joins, the curb is interrupted.
-		curb = with_curb[road] ? hard * (1.0 - smoothstep(0.64, 0.67, part)) * (1.0 - smoothstep(0.3, 0.6, w[road] / max(beside, 0.01))) : 0.0;
+#if CURBS == 1
+		curb_color = read_curb(pos / cell, pos_dx, pos_dy, inside, soft, foreign, curb, curb_tilted);
+#endif
+		curb *= 1.0 - smoothstep(0.3, 0.6, same / max(beside, 0.01)); // Where the same ground goes on beside it, there is none.
 		hard = beside < 0.05 ? 1.0 : hard;
 		if (hard >= 1.0) {
-			for (int i = 0; i < SLOTS; i++) {
-				w[i] = i == road ? 1.0 : 0.0;
-			}
-			way = 0.0;
+			grounds[0] = road;
+			w[0] = 1.0;
+			lying = 1;
 		}
 	}
 #endif
@@ -548,7 +823,7 @@ void fragment() {
 	float steepness = n.y;
 	float cliff = n.y;
 	float fringe = 0.0;
-	if (n.y < 0.985) {
+	if (n.y < 0.985 && ground_pos.z < 0.0) { // The wall of a pond is rounded at both ends, there only its own direction counts.
 		measure_slope(pos / cell, steepness, cliff, fringe);
 	}
 	float unrest = (average - 0.5) * 0.12;
@@ -563,66 +838,86 @@ void fragment() {
 		steep *= 1.0 - covers;
 	}
 #endif
-	float mixes = smoothstep(0.0, 0.25, steep) * smoothstep(1.0, 0.75, steep);
-	for (int i = 0; i < SLOTS; i++) {
-		w[i] *= 1.0 - steep;
+	if (ground_pos.z >= 0.0) {
+		float grown = read_overgrowth(others, world_place);
+		grown = max(grown, step(0.75, ground_pos.z) * smoothstep(0.25, 0.65, n.y + (average + fine - 1.0) * 0.5)); // At the foot the bed runs up the wall a little.
+		covers = max(covers, grown);
+		steep *= 1.0 - grown;
 	}
-	w[3] += steep;
+	float mixes = smoothstep(0.0, 0.25, steep) * smoothstep(1.0, 0.75, steep);
+	float stones = steep; // The share of the rock.
+	int amount = 0; // How many still show.
+	for (int k = 0; k < lying; k++) {
+		w[k] *= 1.0 - steep;
+		if (grounds[k] == 3) {
+			w[k] += steep;
+			stones = w[k];
+		}
+		amount += w[k] > 0.0 ? 1 : 0;
+	}
+	if (steep > 0.0 && stones == steep) { // There was none among them.
+		grounds[lying] = 3;
+		w[lying] = steep;
+		lying++;
+		amount++;
+	}
 
 	int rock_a = 0;
 	int rock_b = 0;
 	float rock_share = 0.0;
 #if SLOPE_MAP == 1
-	if (w[3] > 0.0) {
-		choose_rock(pos / cell + (vec2(average, texture(noise, world_place.yx * 0.083).r) - 0.5) * 6.0, (fine - 0.5) * 0.5, rock_a, rock_b, rock_share);
+	if (stones > 0.0) {
+		choose_rock(pos / cell + (vec2(average, textureGrad(noise, world_place.yx * 0.083, pos_dx.yx * 0.083, pos_dy.yx * 0.083).r) - 0.5) * 6.0, (fine - 0.5) * 0.5, rock_a, rock_b, rock_share);
 	}
 #endif
-	vec3 rock_color = mix(slope_layers[rock_a] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_a]), slope_layers[rock_b] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_b]), rock_share);
+	vec3 rock_color = mix(READ(slope_layers, rock_a) == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_a]), READ(slope_layers, rock_b) == -1 ? to_linear(colors[3]) : to_linear(slope_colors[rock_b]), rock_share);
 
 	// Rock is projected from three directions so that it does not get distorted on cliffs.
-	vec3 sides = rock_sides(n);
+	vec3 sides = stones > 0.0 || covers > 0.0 ? rock_sides(n) : vec3(0.0, 1.0, 0.0);
 	vec3 ddx = dFdx(vec3(pos.x, height, pos.y));
 	vec3 ddy = dFdy(vec3(pos.x, height, pos.y));
 
 	// Only the strongest ground wins, and with loose grounds the edge is frayed.
-	int lying = 0;
-	for (int i = 0; i < SLOTS; i++) {
-		lying += w[i] > 0.0 ? 1 : 0;
-	}
-	float high[SLOTS];
-	high[0] = fine; high[1] = 1.0 - average; high[2] = average; high[3] = 1.0 - fine;
-	high[4] = average; high[5] = 0.5; high[6] = 0.5; high[7] = 1.0 - fine;
-	for (int i = 8; i < SLOTS; i++) {
-		high[i] = loose[i] ? 1.0 - fine : 0.5;
-	}
-	for (int i = 0; i < SLOTS; i++) {
-		if (lying < 2) {
-			break; // If there is only one ground, there is nothing to blend. That is true for most pixels.
+	float sum_total = 1.0;
+	if (amount < 2) { // If there is only one ground, there is nothing to blend. That is true for most pixels.
+		for (int k = 0; k < lying; k++) {
+			w[k] = w[k] > 0.0 ? 1.0 : 0.0;
 		}
-		if (i == 3 && w[3] > 0.02 && slope_relief_layers[rock_a] >= 0) {
-			float g = slope_layers[rock_a] == -1 ? texture_sizes[3] : slope_tiles[rock_a];
-			high[3] = mix(high[3], read_rock_height(slope_relief_layers[rock_a], vec3(world_place.x, -height, world_place.y) / g, sides, ddx * vec3(1.0, -1.0, 1.0) / g, ddy * vec3(1.0, -1.0, 1.0) / g), 0.7);
-		} else if (w[i] > 0.02 && relief_layers[i] >= 0 && texture_sizes[i] > 0.0) {
-			// With a real relief, grass grows out of the gaps before it covers the stones.
-			high[i] = mix(high[i], texture(relief, vec3(world_place / texture_sizes[i], float(relief_layers[i]))).b, 0.7);
+	} else {
+		float high[MOST];
+		float largest_item = 0.0;
+		for (int k = 0; k < lying; k++) {
+			int i = grounds[k];
+			float h = i == 0 ? fine : (i == 1 ? 1.0 - average : (i == 2 || i == 4 ? average : (i == 3 || i == 7 || (i > 7 && READ(loose, i)) ? 1.0 - fine : 0.5)));
+			if (i == 3 && w[k] > 0.02 && READ(slope_relief_layers, rock_a) >= 0) {
+				float g = READ(slope_layers, rock_a) == -1 ? READ(texture_sizes, 3) : READ(slope_tiles, rock_a);
+				h = mix(h, read_rock_height(READ(slope_relief_layers, rock_a), vec3(world_place.x, -height, world_place.y) / g, sides, ddx * vec3(1.0, -1.0, 1.0) / g, ddy * vec3(1.0, -1.0, 1.0) / g), 0.7);
+			} else if (w[k] > 0.02 && READ(relief_layers, i) >= 0 && READ(texture_sizes, i) > 0.0) {
+				// With a real relief, grass grows out of the gaps before it covers the stones.
+				h = mix(h, textureGrad(relief, vec3(world_place / READ(texture_sizes, i), float(READ(relief_layers, i))), ddx.xz / READ(texture_sizes, i), ddy.xz / READ(texture_sizes, i)).b, 0.7);
+			}
+			high[k] = w[k] > 0.0 ? w[k] + (h - 0.5) * mix(0.35, 0.8, mixes) * min(w[k] * 4.0, 1.0) : 0.0;
+			largest_item = max(largest_item, high[k]);
 		}
-	}
-	float largest_item = 0.0;
-	for (int i = 0; i < SLOTS; i++) {
-		high[i] = w[i] > 0.0 ? w[i] + (high[i] - 0.5) * mix(0.35, 0.8, mixes) * min(w[i] * 4.0, 1.0) : 0.0;
-		largest_item = max(largest_item, high[i]);
-	}
-	float edge = mix(EDGE, EDGE_ROCK, mixes);
-	float sum_total = 0.0;
-	for (int i = 0; i < SLOTS; i++) {
-		w[i] = w[i] > 0.0 ? max(high[i] - largest_item + edge, 0.0) : 0.0;
-		sum_total += w[i];
+		float edge = mix(EDGE, EDGE_ROCK, mixes);
+		sum_total = 0.0;
+		for (int k = 0; k < lying; k++) {
+			w[k] = w[k] > 0.0 ? max(high[k] - largest_item + edge, 0.0) : 0.0;
+			sum_total += w[k];
+		}
 	}
 #if HARD == 1
 	if (hard > 0.0 && hard < 1.0) { // The pixels exactly on the edge show some of both, otherwise it would be jagged.
 		float share = hard * (1.0 - steep);
-		for (int i = 0; i < SLOTS; i++) {
-			w[i] = w[i] / sum_total * (1.0 - share) + (i == road ? share : 0.0);
+		bool found = false;
+		for (int k = 0; k < lying; k++) {
+			w[k] = w[k] / sum_total * (1.0 - share) + (grounds[k] == road ? share : 0.0);
+			found = found || grounds[k] == road;
+		}
+		if (!found) {
+			grounds[lying] = road;
+			w[lying] = share;
+			lying++;
 		}
 		sum_total = 1.0;
 	}
@@ -631,8 +926,8 @@ void fragment() {
 	vec3 color = vec3(0.0);
 	vec3 base_color = vec3(0.0);
 	float rough = 0.0;
-	vec2 dx = dFdx(pos);
-	vec2 dy = dFdy(pos);
+	vec2 dx = pos_dx;
+	vec2 dy = pos_dy;
 
 	// Direction to the camera in map space.
 	vec3 look = transpose(mat3(MODEL_MATRIX)) * (CAMERA_POSITION_WORLD - (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz);
@@ -641,10 +936,11 @@ void fragment() {
 	float near = parallax_range > 0.0 ? 1.0 - smoothstep(0.6, 1.0, remote_distance / parallax_range) : 0.0;
 	vec3 bulge = vec3(0.0);
 
-	for (int i = 0; i < SLOTS; i++) {
-		if (w[i] <= 0.0) {
+	for (int k = 0; k < lying; k++) {
+		if (w[k] <= 0.0) {
 			continue;
 		}
+		int i = grounds[k];
 		vec3 f = to_linear(colors[i]);
 		float r = i >= 5 && i <= 6 ? 0.86 : 0.95;
 		vec3 bed = to_linear(colors[i]);
@@ -658,14 +954,14 @@ void fragment() {
 				steepness = mix(steepness, other, rock_share);
 			}
 #endif
-			bulge += steepness * w[3];
+			bulge += steepness * w[k];
 			bed = rock_color;
-		} else if (with_texture[i]) {
-			float g = texture_sizes[i];
-			int pose = relief_layers[i];
+		} else if (READ(with_texture, i)) {
+			float g = READ(texture_sizes, i);
+			int pose = READ(relief_layers, i);
 			vec2 uv_top = world_place / g;
 			if (pose >= 0 && near > 0.01) {
-				float depth = relief_depths[i] * near / g;
+				float depth = READ(relief_depths, i) * near / g;
 				// Limit it at shallow viewing angles, otherwise the effect smears.
 				uv_top = shift_by(pose, uv_top, look.xz / max(abs(look.y), 0.28) * depth, dx / g, dy / g);
 			}
@@ -686,27 +982,26 @@ void fragment() {
 					f += to_linear(read_texture(i, vec2(world_place.x, -height) / g, ddx.xy * vec2(1.0, -1.0) / g, ddy.xy * vec2(1.0, -1.0) / g).rgb) * sides.z;
 				}
 			}
-			bulge += steepness * relief_strengths[i] * w[i];
+			bulge += steepness * READ(relief_strengths, i) * w[k];
 			f *= factors[i];
 		} else {
 			f *= mix(0.85, 1.14, average) * mix(0.92, 1.07, fine);
 		}
 		// Large patches of varying brightness so that the tiles do not repeat visibly.
 		f *= mix(0.90, 1.09, smoothstep(0.3, 0.7, coarse));
-		color += f * w[i];
-		base_color += bed * w[i];
-		rough += r * w[i];
+		color += f * w[k];
+		base_color += bed * w[k];
+		rough += r * w[k];
 	}
 	color /= sum_total;
 	rough /= sum_total;
 
-	// Curb, on paving and asphalt by default.
-	float stone = smoothstep(0.49, 0.52, way) * (1.0 - smoothstep(0.64, 0.67, way));
+	bulge /= sum_total;
 #if HARD == 1
-	stone = stone * (1.0 - hard) + curb;
+	curb *= 1.0 - steep;
+	color = mix(color, curb_color, curb);
+	bulge = mix(bulge, curb_tilted, curb);
 #endif
-	stone *= 1.0 - steep;
-	color = mix(color, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fine), stone);
 
 	// Tint: The hue changes, the pattern of the ground stays.
 	vec4 tone = texture(tint, uv);
@@ -720,8 +1015,7 @@ void fragment() {
 	color = paint_overlays(color, n, glowing);
 	EMISSION = for_image(glowing);
 
-	// Curbs are smooth.
-	vec3 bulged = normalize(n + bulge / sum_total * (1.0 - stone));
+	vec3 bulged = normalize(n + bulge);
 #if SEA == 1
 	float smooth_surface = 0.0;
 	float required = texture(dampness, uv).r * 2.0;
@@ -755,10 +1049,10 @@ const float RELIEF_FROM = 14.0; // The relief fades out at this distance in mete
 const float RELIEF_TO = 22.0;
 const float RELIEF_BEYOND = 0.029; // Anything shallower is dropped: Grass, dirt and asphalt look almost the same without it, paving does not.
 
-// Mipmap level per image in "slope_textures" (1024 pixels wide), the relief is half as large and lies one level below.
+// Mipmap level of an image one pixel wide. On top comes the size of the real one, see "tiers" and RELIEF_TIER.
 // Phones read much faster with a precomputed level than with textureGrad().
 float tier_for(vec2 dx, vec2 dy) {
-	return 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12)) + 10.0;
+	return 0.5 * log2(max(max(dot(dx, dx), dot(dy, dy)), 1e-12));
 }
 
 // Remembers the two strongest grounds.
@@ -774,7 +1068,7 @@ void take(int i, float share, inout ivec2 index, inout vec2 w) {
 
 float unevenness(int i, float average, float fine) {
 	if (i >= 8) {
-		return loose[i] ? 1.0 - fine : 0.5;
+		return READ(loose, i) ? 1.0 - fine : 0.5;
 	}
 	return i == 0 ? fine : (i == 1 ? 1.0 - average : (i == 2 || i == 4 ? average : (i == 3 || i == 7 ? 1.0 - fine : 0.5)));
 }
@@ -782,26 +1076,26 @@ float unevenness(int i, float average, float fine) {
 // Color of a ground. "steepness" and "high" come from the relief, "near" fades it out.
 vec3 get_ground(int i, vec2 world_place, vec2 dx, vec2 dy, float average, float fine, float near, out vec3 steepness, inout float high) {
 	steepness = vec3(0.0);
-	if (!with_texture[i]) {
+	if (!READ(with_texture, i)) {
 		return to_linear(colors[i]) * mix(0.85, 1.14, average) * mix(0.92, 1.07, fine);
 	}
-	float g = 1.0 / texture_sizes[i];
+	float g = 1.0 / READ(texture_sizes, i);
 	float step_height = tier_for(dx * g, dy * g);
-	int pose = relief_layers[i];
-	if (pose >= 0 && near > 0.0 && relief_depths[i] >= RELIEF_BEYOND) {
-		vec3 r = textureLod(relief, vec3(world_place * g, float(pose)), step_height - 1.0).rgb;
-		steepness = vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * relief_strengths[i] * near;
+	int pose = READ(relief_layers, i);
+	if (pose >= 0 && near > 0.0 && READ(relief_depths, i) >= RELIEF_BEYOND) {
+		vec3 r = textureLod(relief, vec3(world_place * g, float(pose)), step_height + RELIEF_TIER).rgb;
+		steepness = vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * READ(relief_strengths, i) * near;
 		high = mix(high, r.b, 0.7 * near);
 	}
-	return to_linear(textureLod(slope_textures, vec3(world_place * g, float(max(ground_layers[i], 0))), step_height).rgb) * factors[i];
+	return to_linear(textureLod(ground_textures, vec3(world_place * g, float(max(READ(ground_layers, i), 0))), step_height + tiers.x).rgb) * factors[i];
 }
 
 // Rock from the directions that really count here, usually it is only one.
 vec3 get_rock(int kind, vec3 p, vec3 ddx, vec3 ddy, vec3 n, float near, out vec3 steepness, inout float high) {
-	int pose = slope_layers[kind];
-	int depth = near > 0.0 ? slope_relief_layers[kind] : -1;
-	float g = 1.0 / (pose == -1 ? texture_sizes[3] : slope_tiles[kind]);
-	float plane = float(pose == -1 ? max(ground_layers[3], 0) : max(pose, 0));
+	int pose = READ(slope_layers, kind);
+	int depth = near > 0.0 ? READ(slope_relief_layers, kind) : -1;
+	float g = 1.0 / (pose == -1 ? READ(texture_sizes, 3) : READ(slope_tiles, kind));
+	float plane = float(pose == -1 ? max(READ(ground_layers, 3), 0) : max(pose, 0));
 	vec3 sides = rock_sides(n);
 	vec3 f = vec3(0.0);
 	float b = 0.0;
@@ -811,40 +1105,40 @@ vec3 get_rock(int kind, vec3 p, vec3 ddx, vec3 ddy, vec3 n, float near, out vec3
 	ddy *= g;
 	if (sides.y > 0.0) {
 		float step_height = tier_for(ddx.xz, ddy.xz);
-		f += to_linear(textureLod(slope_textures, vec3(p.xz, plane), step_height).rgb) * sides.y;
+		f += to_linear(textureLod(slope_textures, vec3(p.xz, plane), step_height + tiers.y).rgb) * sides.y;
 		if (depth >= 0) {
-			vec3 r = textureLod(relief, vec3(p.xz, float(depth)), step_height - 1.0).rgb;
+			vec3 r = textureLod(relief, vec3(p.xz, float(depth)), step_height + RELIEF_TIER).rgb;
 			steepness += vec3(r.r * 2.0 - 1.0, 0.0, 1.0 - r.g * 2.0) * sides.y;
 			b += r.b * sides.y;
 		}
 	}
 	if (sides.x > 0.0) {
 		float step_height = tier_for(ddx.zy, ddy.zy);
-		f += to_linear(textureLod(slope_textures, vec3(p.zy, plane), step_height).rgb) * sides.x;
+		f += to_linear(textureLod(slope_textures, vec3(p.zy, plane), step_height + tiers.y).rgb) * sides.x;
 		if (depth >= 0) {
-			vec3 r = textureLod(relief, vec3(p.zy, float(depth)), step_height - 1.0).rgb;
+			vec3 r = textureLod(relief, vec3(p.zy, float(depth)), step_height + RELIEF_TIER).rgb;
 			steepness += vec3(0.0, r.g * 2.0 - 1.0, r.r * 2.0 - 1.0) * sides.x;
 			b += r.b * sides.x;
 		}
 	}
 	if (sides.z > 0.0) {
 		float step_height = tier_for(ddx.xy, ddy.xy);
-		f += to_linear(textureLod(slope_textures, vec3(p.xy, plane), step_height).rgb) * sides.z;
+		f += to_linear(textureLod(slope_textures, vec3(p.xy, plane), step_height + tiers.y).rgb) * sides.z;
 		if (depth >= 0) {
-			vec3 r = textureLod(relief, vec3(p.xy, float(depth)), step_height - 1.0).rgb;
+			vec3 r = textureLod(relief, vec3(p.xy, float(depth)), step_height + RELIEF_TIER).rgb;
 			steepness += vec3(r.r * 2.0 - 1.0, r.g * 2.0 - 1.0, 0.0) * sides.z;
 			b += r.b * sides.z;
 		}
 	}
 	if (depth >= 0) {
-		steepness *= slope_relief_strengths[kind] * near;
+		steepness *= READ(slope_relief_strengths, kind) * near;
 		high = mix(high, b, 0.7 * near);
 	}
 	return pose == -2 ? to_linear(slope_colors[kind]) : f * (pose == -1 ? factors[3] : vec3(1.0));
 }
 
 void fragment() {
-	vec2 uv = (pos / cell + 0.5) / float(points);
+	vec2 uv = (ground_pos.xy / cell + 0.5) / float(points);
 	vec2 world_place = pos + offset;
 	vec3 n = normalize(incline);
 	float coarse = texture(noise, world_place * 0.013).r;
@@ -854,11 +1148,71 @@ void fragment() {
 	vec3 ddx = dFdx(pose);
 	vec3 ddy = dFdy(pose);
 
+	vec4 a = texture(ground_a, uv);
+	vec4 b = texture(ground_b, uv);
+	ivec2 index = ivec2(0);
+	vec2 w = vec2(0.0);
+	float occupied = dot(a, vec4(1.0)) + dot(b.rgb, vec3(1.0)); // The eight included grounds always exist.
+	float others = occupied - a.a; // Everything but meadow and forest floor.
+#if HARD == 1
+	// As in the full version: Beside a hard edge only the other grounds count.
+	float inside;
+	float soft;
+	float hard = 0.0;
+	float part = 0.0;
+	float curb = 0.0;
+	vec3 curb_color = vec3(0.0);
+	vec3 curb_tilted = vec3(0.0);
+	int next;
+	float next_inside;
+	vec4 foreign;
+	float next_part = 0.0;
+	int road = read_hard_edge(pos / cell, ddx.xz, ddy.xz, inside, soft, next, next_inside, foreign);
+	if (road > 0) {
+		part = clamp(inside + 0.5, 0.0, 1.0);
+		next_part = clamp(next_inside + 0.5, 0.0, 1.0);
+		hard = smoothstep(-soft, soft, inside);
+	}
+	float left = max(1.0 - part - next_part, 0.02);
+#define BESIDE(four, numbers) (max((four) - part * vec4(equal(numbers, ivec4(road))) - next_part * vec4(equal(numbers, ivec4(next))), 0.0) / left)
+#else
+	const float left = 1.0;
+#define BESIDE(four, numbers) (four)
+#endif
+	a = BESIDE(a, ivec4(1, 2, 3, 4));
+	b = BESIDE(b, ivec4(5, 6, 7, -1));
+	take(1, a.r, index, w);
+	take(2, a.g, index, w);
+	take(4, a.a, index, w);
+	take(5, b.r, index, w);
+	take(6, b.g, index, w);
+	take(7, b.b, index, w);
+	float stones = a.b;
+#if SLOTS > 8
+	// Layer by layer: Phones become much slower when they have to keep all the shares at the same time.
+	for (int k = 0; k < more_layers; k++) {
+		vec4 four = textureLod(ground_more, vec3(uv, float(k)), 0.0);
+		float there = dot(four, vec4(1.0));
+		if (there > 0.0) {
+			others += there;
+			four *= vec4(greaterThan(slots[k + 2], ivec4(0)));
+			occupied += dot(four, vec4(1.0));
+			four = BESIDE(four, slots[k + 2]);
+			take(k * 4 + 8, four.r, index, w);
+			take(k * 4 + 9, four.g, index, w);
+			take(k * 4 + 10, four.b, index, w);
+			take(k * 4 + 11, four.a, index, w);
+		}
+	}
+#endif
+	take(0, max(0.0, 1.0 - occupied) / left, index, w);
+	index = ivec2(READ(slots, index.x), READ(slots, index.y));
+
 	// Steep slopes become rock.
 	float steepness = n.y;
 	float cliff = n.y;
 	float fringe = 0.0;
-	if (n.y < 0.985) {
+	if (n.y < 0.985 && ground_pos.z < 0.0) { // The wall of a pond is rounded at both ends, there only its own direction counts.
 		measure_slope(pos / cell, steepness, cliff, fringe);
 	}
 	float unrest = (average - 0.5) * 0.12;
@@ -872,68 +1226,26 @@ void fragment() {
 		steep *= 1.0 - covers;
 	}
 #endif
+	if (ground_pos.z >= 0.0) {
+		float grown = read_overgrowth(others, world_place);
+		grown = max(grown, step(0.75, ground_pos.z) * smoothstep(0.25, 0.65, n.y + (average + fine - 1.0) * 0.5)); // At the foot the bed runs up the wall a little.
+		covers = max(covers, grown);
+		steep *= 1.0 - grown;
+	}
 	float mixes = smoothstep(0.0, 0.25, steep) * smoothstep(1.0, 0.75, steep);
 
-	vec4 a = texture(ground_a, uv);
-	vec4 b = texture(ground_b, uv);
-	ivec2 index = ivec2(0);
-	vec2 w = vec2(0.0);
-	float occupied = dot(a, vec4(1.0)) + dot(b.rgb, vec3(1.0)); // The eight included grounds always exist.
-	float way = dot(a, curb_a) + dot(b, curb_b);
 	float rest = 1.0 - steep;
-	float curb = 0.0;
-#if HARD == 1
-	// As in the full version: Beside a hard edge only the other grounds count.
-	float inside;
-	float soft;
-	float hard = 0.0;
-	float part = 0.0;
-	int road = read_hard_edge(pos / cell, ddx.xz, ddy.xz, inside, soft);
-	if (road > 0) {
-		part = clamp(inside + 0.5, 0.0, 1.0);
-		hard = smoothstep(-soft, soft, inside);
-	}
-	float left = max(1.0 - part, 0.02);
-#define BESIDE(i, share) (max((share) - ((i) == road ? part : 0.0), 0.0) / left)
-#else
-#define BESIDE(i, share) (share)
-#endif
-	take(1, BESIDE(1, a.r), index, w);
-	take(2, BESIDE(2, a.g), index, w);
-	take(4, BESIDE(4, a.a), index, w);
-	take(5, BESIDE(5, b.r), index, w);
-	take(6, BESIDE(6, b.g), index, w);
-	take(7, BESIDE(7, b.b), index, w);
-#if SLOTS > 8
-	vec4 c = texture(ground_c, uv);
-	vec4 d = texture(ground_d, uv);
-	vec4 e = with_more_grounds ? texture(ground_more, vec3(uv, 0.0)) : vec4(0.0);
-	vec4 f = with_more_grounds ? texture(ground_more, vec3(uv, 1.0)) : vec4(0.0);
-	// Usually none of them is here, then going through them one by one is not worth it.
-	bool further_items = dot(c + d + e + f, vec4(1.0)) > 0.0;
-	for (int i = 8; i < SLOTS && further_items; i++) {
-		int k = sources[i] - 8;
-		if (k >= 0 && present[i]) {
-			vec4 four = k < 4 ? c : (k < 8 ? d : (k < 12 ? e : f));
-			float share = dot(four, vec4(equal(ivec4(k % 4), ivec4(0, 1, 2, 3))));
-			occupied += share;
-			way += with_curb[i] ? share : 0.0;
-			take(i, BESIDE(i, share), index, w);
-		}
-	}
-#endif
-	take(0, BESIDE(0, max(0.0, 1.0 - occupied)), index, w);
-	float stones = BESIDE(3, a.b);
 #if HARD == 1
 	if (road > 0) {
-		way = max(way - (with_curb[road] ? part : 0.0), 0.0) / left;
-		curb = with_curb[road] ? hard * (1.0 - smoothstep(0.64, 0.67, part)) * (index.x == road ? 1.0 - smoothstep(0.3, 0.6, w.x) : 1.0) : 0.0;
+#if CURBS == 1
+		curb_color = read_curb(pos / cell, ddx.xz, ddy.xz, inside, soft, foreign, curb, curb_tilted);
+#endif
+		curb *= index.x == road ? 1.0 - smoothstep(0.3, 0.6, w.x) : 1.0; // Where the same ground goes on beside it, there is none.
 		hard = max(w.x, stones) < 0.05 ? 1.0 : hard;
 		if (hard >= 1.0) {
 			index = ivec2(road);
 			w = vec2(1.0, 0.0);
 			stones = 0.0;
-			way = 0.0;
 		}
 	}
 #endif
@@ -974,7 +1286,7 @@ void fragment() {
 		kind = int(round(texelFetch(slope_map, clamp(ivec2(round(p)), ivec2(0), ivec2(points - 1)), 0).r * 255.0));
 #endif
 		rock_color = get_rock(kind, vec3(world_place.x, -height, world_place.y), ddx * vec3(1.0, -1.0, 1.0), ddy * vec3(1.0, -1.0, 1.0), n, near, rock_bulge, rock_high);
-		rock_bed = slope_layers[kind] == -1 ? to_linear(colors[3]) : to_linear(slope_colors[kind]);
+		rock_bed = READ(slope_layers, kind) == -1 ? to_linear(colors[3]) : to_linear(slope_colors[kind]);
 	}
 	// Ground painted onto a slope lies on the wall, not projected from above, otherwise its texture would be drawn down it in streaks.
 	vec2 flat_amount = world_place;
@@ -1020,12 +1332,11 @@ void fragment() {
 	}
 	color *= mix(0.90, 1.09, smoothstep(0.3, 0.7, coarse));
 
-	float stone = smoothstep(0.49, 0.52, way) * (1.0 - smoothstep(0.64, 0.67, way));
 #if HARD == 1
-	stone = stone * (1.0 - hard) + curb;
+	curb *= rest;
+	color = mix(color, curb_color, curb);
+	bulge = mix(bulge, curb_tilted, curb);
 #endif
-	stone *= rest;
-	color = mix(color, vec3(0.42, 0.37, 0.29) * mix(0.88, 1.1, fine), stone);
 #if TINT == 1
 	vec4 tone = texture(tint, uv);
 	if (tone.a > 0.004) {
@@ -1039,7 +1350,7 @@ void fragment() {
 	color = paint_overlays(color, n, glowing);
 	EMISSION = for_image(glowing);
 #endif
-	vec3 bulged = mat3(MODEL_MATRIX) * normalize(n + bulge * (1.0 - stone));
+	vec3 bulged = mat3(MODEL_MATRIX) * normalize(n + bulge);
 #if LIGHTPROOF == 1
 	// 0.018 is the faint sheen of the sky that Godot otherwise adds to fully rough surfaces by itself.
 	EMISSION = (color + 0.018) * mix(sky_side, sky_top, clamp(bulged.y, 0.0, 1.0));

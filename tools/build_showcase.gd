@@ -15,7 +15,6 @@ func _build_everything() -> void:
 	_paint_ways()
 	_set_plants_and_walls()
 	_paint_growth()
-	_paint_zones()
 	_paint_tint()
 	_stick_details()
 	_save_map("showcase_map", d)
@@ -183,14 +182,6 @@ func _paint_growth() -> void:
 		strength = 0.35, scatter_types = [load("res://addons/terrain_editor/objects/7_flowers.tres"), load("res://addons/terrain_editor/objects/8_stones.tres")] as Array[TerrainObjectType] })
 
 
-func _paint_zones() -> void:
-	for z: Array in [["meadow", 40, [Vector2(-68, 16), Vector2(-20, 0), Vector2(4, 30), Vector2(60, 36)]], ["lake", 26, [Vector2(-18, 32)]]]:
-		var positions: Array[Vector2] = []
-		positions.assign(z[2])
-		for pos in positions:
-			_stroke(W.ZONE, z[1], [pos], { zone = load("res://example/zone_%s.tres" % z[0]) })
-
-
 func _paint_tint() -> void:
 	const TONE := { dry = Color(0.72, 0.62, 0.30), dark = Color(0.13, 0.20, 0.10), autumn = Color(0.70, 0.40, 0.16), snow = Color(0.93, 0.96, 1.0), moss = Color(0.28, 0.42, 0.14) }
 	_stroke(W.TINT, 16, [Vector2(-50, 56), Vector2(-20, 54), Vector2(10, 52), Vector2(60, 56)], { tint_color = TONE.dry, strength = 0.6 })
@@ -282,7 +273,6 @@ func _build_neighbors(first_item: TerrainData) -> void:
 	_foliage([1, 3], 30, 0.5, [Vector2(-60, -30), Vector2(0, -28), Vector2(50, -24)])
 	_stroke(W.SCATTER, 40, [Vector2(-60, 30), Vector2(0, 34), Vector2(60, 30)], {
 		strength = 0.35, scatter_types = [load("res://addons/terrain_editor/objects/8_stones.tres"), load("res://addons/terrain_editor/objects/5_bush.tres")] as Array[TerrainObjectType] })
-	_stroke(W.ZONE, 40, [Vector2(-60, 24), Vector2(-20, 28)], { zone = load("res://example/zone_meadow.tres") })
 
 
 func _build_appearance() -> TerrainAppearance:

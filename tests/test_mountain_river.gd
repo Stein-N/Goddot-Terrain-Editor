@@ -229,7 +229,7 @@ func _check_cloth() -> void:
 	var t := TerrainWorld.new()
 	t.data = d
 	root.add_child(t)
-	var f: Dictionary = t._fall_list[0]
+	var f: Dictionary = t._falls.list[0]
 	var deepest := INF
 	var positions: PackedVector3Array = (t._falls.mesh as ArrayMesh).surface_get_arrays(0)[Mesh.ARRAY_VERTEX]
 	for o in positions:
@@ -237,5 +237,5 @@ func _check_cloth() -> void:
 		if (pos - f.center).dot(f.front_side) < -0.8 and d.water_at(pos) > EMPTY and absf(pos.y) < 1.5:
 			deepest = minf(deepest, o.y - d.water_at(pos))
 	var gradient := d.water_at(f.center - f.front_side * 2.2) - f.top as float
-	_check(t._fall_list.size() == 1 and gradient > 0.4 and deepest > -0.12, "The sheet of water does not dip below the river (%.2f m, the river drops %.2f m there)" % [deepest, gradient])
+	_check(t._falls.list.size() == 1 and gradient > 0.4 and deepest > -0.12, "The sheet of water does not dip below the river (%.2f m, the river drops %.2f m there)" % [deepest, gradient])
 	t.free()

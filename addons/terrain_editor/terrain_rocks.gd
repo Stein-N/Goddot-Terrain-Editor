@@ -116,7 +116,7 @@ static func _cut(layers_mask: Array[Plane]) -> ArrayMesh:
 	return Template.with_lods(st.commit())
 
 
-## Puts together the boulders for a waterfall, see TerrainWorld._search_falls().
+## Puts together the boulders for a waterfall, see search() in terrain_waterfalls.gd.
 ## For each boulder: shape (number), transform (Transform3D), radius and tint (0 to 1).
 static func distribute(f: Dictionary, size: float, seed_value: int) -> Array[Dictionary]:
 	var randomness := RandomNumberGenerator.new()

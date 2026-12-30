@@ -9,8 +9,58 @@ func _run() -> void:
 	_check_stick()
 	_check_types()
 	_check_relief()
+	_check_ground_shape()
+	_check_fields()
 	print("%d of %d checks passed" % [_count - _error, _count])
 	quit(1 if _error else 0)
+
+
+## Each field in the table survives a stroke, undo and a new size, whether it was empty before or not.
+func _check_fields() -> void:
+	print("Fields of a map")
+	var r := Rect2i(3, 5, 7, 4)
+	for what: StringName in TerrainData.FIELDS:
+		var d := TerrainData.create_new(64)
+		var empty := d.read(r, TerrainData.Layer.EVERYTHING)
+		d._create_for(what)
+		var field: Variant = d.get(what)
+		for i in field.size():
+			field[i] = i * 7 % 101 + 1
+		d.set(what, field)
+		var full := d.snapshot()
+		var part := d.read(r, TerrainData.Layer.EVERYTHING)
+		d.write(empty)
+		var i := (6 * d.points() + 4) * int(TerrainData.FIELDS[what][1])
+		var cleared: bool = d.get(what)[i] != full.get(what)[i] and d.get(what)[0] == full.get(what)[0] and d.get(what)[-1] == full.get(what)[-1]
+		d.write(part)
+		var back: bool = d.get(what) == full.get(what) and d.is_valid()
+		d.write(d.in_size(128))
+		var larger: bool = d.is_valid() and d.get(what)[((64 + 6) * d.points() + 64 + 4) * int(TerrainData.FIELDS[what][1])] == full.get(what)[i]
+		d.write(d.in_size(64))
+		_check(cleared and back and larger and (what == &"ground_b" or d.get(what) == full.get(what)), "%s: cleared %s, back %s, larger %s" % [what, cleared, back, larger])
+
+
+## The collision of the ground is only updated where something changed.
+func _check_ground_shape() -> void:
+	print("Collision of the ground")
+	var t := TerrainWorld.new()
+	t.data = TerrainData.create_new(64)
+	root.add_child(t)
+	var fits := func() -> bool:
+		var heights := (t._shape.shape as HeightMapShape3D).map_data
+		return heights.size() == t.data.heights.size() and range(heights.size()).all(func(i: int) -> bool: return is_equal_approx(heights[i] * TerrainData.CELL, t.data.heights[i]))
+	var p := _brush(W.RAISE, 6.0)
+	p.begin(t.data, Vector2(-10, 5))
+	p.dab(Vector2(-10, 5), 0.5)
+	var stroke := p.finish()
+	t.refresh(p.region, p.layers_mask)
+	_check(t.data.height_at(Vector2(-10, 5)) > 0.1 and fits.call(), "Follows a stroke")
+	t.apply_state(stroke.previous)
+	_check(t.data.height_at(Vector2(-10, 5)) == 0.0 and fits.call(), "And undo")
+	t.apply_state(stroke.following)
+	t.apply_state(t.data.in_size(128))
+	_check(fits.call(), "And a new size")
+	t.free()
 
 
 func _point(d: TerrainData, pos: Vector2) -> int:
@@ -33,22 +83,19 @@ func _check_tint() -> void:
 	p.reverse = true
 	_paint(p, d, [Vector2.ZERO])
 	_check(d.tint[i + 3] == 0, "Shift takes the color back")
-	# Custom image as brush shape: bright on the left, dark on the right.
-	var image := Image.create_empty(32, 32, false, Image.FORMAT_RGBA8)
-	image.fill(Color.BLACK)
-	image.fill_rect(Rect2i(0, 0, 16, 32), Color.WHITE)
 	p.reverse = false
 	p.strength = 1.0
-	p.shape_image = image
 	d = TerrainData.create_new(64)
 	_paint(p, d, [Vector2.ZERO])
-	_check(d.tint[_point(d, Vector2(-3, 0)) + 3] > 250 and d.tint[_point(d, Vector2(3, 0)) + 3] == 0, "A custom image sets the brush shape")
 	d.write(d.in_size(128))
-	_check(d.is_valid() and d.tint[_point(d, Vector2(-3, 0)) + 3] > 250, "Resizing the map keeps it")
+	_check(d.is_valid() and d.tint[_point(d, Vector2(-1, 0)) + 3] > 250, "Resizing the map keeps it")
 	var t := TerrainWorld.new()
 	t.data = d
 	root.add_child(t)
 	_check(t._texture_tint != null and t._texture_tint.get_width() == d.points(), "Is displayed")
+	d.tint.fill(0)
+	t._load_tint(d.points())
+	_check(t._texture_tint == null, "Once everything is erased, it costs nothing any more")
 	t.free()
 
 
@@ -260,7 +307,7 @@ func _check_relief() -> void:
 	_check(t._material.get_shader_parameter(&"parallax_range") == 0.0 and t._material.get_shader_parameter(&"relief") != null, "Parallax can be switched off separately")
 	t.relief = false
 	_check(t._material.get_shader_parameter(&"relief_layers")[5] == -1, "Relief can be switched off entirely")
-	a.assign(5, &"textursatz", { texture_image = type.texture_image, normal_image = type.texture_image, height_image = null })
+	a.assign(5, &"texture_set", { texture_image = type.texture_image, normal_image = type.texture_image, height_image = null })
 	_check(a.read(5, &"texture_image") == type.texture_image and a.read(5, &"normal_image") == type.texture_image, "Texture and normal map can be set together")
 	t.free()
 	for name_: String in ["1_moss", "2_cracks", "3_leaves", "6_footprints"]:

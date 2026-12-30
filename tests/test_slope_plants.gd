@@ -112,7 +112,7 @@ func _check_direction() -> void:
 			t.data = _slope(incline, direction)
 			for rotation: float in [0.0, 1.0, 3.0, 5.0]:
 				for location: TerrainObjectType.Location in [S.SLOPE_UPRIGHT, S.SLOPE_CLINGING]:
-					var pose := t._pose_at_slope(Vector2.ZERO, rotation, 1.2, location)
+					var pose := t._objects.pose_at_slope(Vector2.ZERO, rotation, 1.2, location)
 					var b := pose.basis.orthonormalized()
 					var beyond := Vector3(direction.x, 0, direction.y)
 					good = good and pose.basis.determinant() > 0.0 and is_equal_approx(pose.basis.get_scale().x, 1.2) and absf(pose.origin.y - 5.0) < 0.35
@@ -125,8 +125,8 @@ func _check_direction() -> void:
 		_check(good, "Gradient %.1f in eight directions: the front faces away from the slope" % incline)
 	var t := TerrainWorld.new()
 	t.data = TerrainData.create_new(64)
-	var flat_amount := t._pose_at_slope(Vector2.ZERO, 1.0, 1.0, S.SLOPE_CLINGING).basis
-	var stands := t._pose_at_slope(Vector2.ZERO, 1.0, 1.0, S.SLOPE_UPRIGHT).basis
+	var flat_amount := t._objects.pose_at_slope(Vector2.ZERO, 1.0, 1.0, S.SLOPE_CLINGING).basis
+	var stands := t._objects.pose_at_slope(Vector2.ZERO, 1.0, 1.0, S.SLOPE_UPRIGHT).basis
 	_check(flat_amount.is_finite() and flat_amount.z.is_equal_approx(Vector3.UP) and stands.is_finite() and stands.y.is_equal_approx(Vector3.UP), "Valid on level ground too")
 	t.free()
 
@@ -146,11 +146,11 @@ func _check_world() -> void:
 	var ask := PhysicsRayQueryParameters3D.create(Vector3(0.75, 6.0, 5), Vector3(0.75, 6.0, -5))
 	var hit := space.intersect_ray(ask)
 	_check(not hit.is_empty() and absf(hit.position.z) < 0.6, "The trunk has its collision in front of the wall")
-	var previous := t._pose_at_slope(Vector2.ZERO, 0.0, 1.0, S.SLOPE_UPRIGHT)
+	var previous := t._objects.pose_at_slope(Vector2.ZERO, 0.0, 1.0, S.SLOPE_UPRIGHT)
 	t.apply_state(_paint(_brush(W.RAISE, 6.0), d, [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]).following)
-	var block: Node3D = t._objects.filter(func(o: Node3D) -> bool: return o != null)[0]
+	var block: Node3D = t._objects.nodes.filter(func(o: Node3D) -> bool: return o != null)[0]
 	var mm := (block.find_children("*", "MultiMeshInstance3D", true, false)[0] as MultiMeshInstance3D).multimesh
-	_check(mm.instance_count == 1 and t._pose_at_slope(Vector2.ZERO, 0.0, 1.0, S.SLOPE_UPRIGHT).origin.y > previous.origin.y + 0.2, "If the slope is reshaped, the tree moves with it")
+	_check(mm.instance_count == 1 and t._objects.pose_at_slope(Vector2.ZERO, 0.0, 1.0, S.SLOPE_UPRIGHT).origin.y > previous.origin.y + 0.2, "If the slope is reshaped, the tree moves with it")
 	t.free()
 	var path := "user://test_slope_plants.res"
 	ResourceSaver.save(d, path, ResourceSaver.FLAG_COMPRESS)

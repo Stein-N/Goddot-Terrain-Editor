@@ -138,14 +138,6 @@ func _check_paint() -> void:
 	for i in range(0, d.objects[0].size(), 6):
 		inside += int(Rect2(A, O - A).has_point(Vector2(d.objects[0][i], d.objects[0][i + 1])))
 	_check(inside == 0 and d.objects[0].size() < list.size() and not d.objects[0].is_empty() and not d.grass_at(CENTER) and d.foliage[0][d._nearest_point(CENTER)] == 0, "Erasing empties it, outside everything stays")
-	p = _patch_area(W.ZONE)
-	p.zone = TerrainSpawnZone.new()
-	_fill_up(p, d)
-	_check(d.zone_at(CENTER) == 1 and d.zone_at(Vector2(10, 0)) == 0, "Spawn-Zone")
-	p = _patch_area(W.AREA, false)
-	p.area = TerrainArea.new()
-	_fill_up(p, d)
-	_check(d.area_bits(CENTER) == 1 and d.area_bits(Vector2(7.5, 3.5)) == 0, "Area")
 
 
 func _check_water() -> void:

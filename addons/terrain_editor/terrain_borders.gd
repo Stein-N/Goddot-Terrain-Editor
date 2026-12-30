@@ -8,12 +8,14 @@ extends RefCounted
 const Data := preload("terrain_data.gd")
 const LAYERS_MASK := Data.Layer.HEIGHT | Data.Layer.GROUND | Data.Layer.GRASS | Data.Layer.WATER | Data.Layer.COLOR
 const GROUND_FROM := 8 ## Nobody sees smaller differences, the edge point alone evens those out.
-const FIELDS: Array[StringName] = [&"ground_a", &"ground_b", &"ground_c", &"ground_d", &"ground_e", &"ground_f", &"tint", &"grass_shape"]
+const FIELDS: Array[StringName] = [&"ground_a", &"ground_b", &"tint", &"grass_shape"]
+const CUSTOM_FIELDS: Array[StringName] = [&"ground_c", &"ground_d", &"ground_e", &"ground_f"] ## Compared by surface, each map has its own order.
 
 var maps: Array[TerrainData] = []
 
 var _height := PackedFloat32Array() ## How high each map lies in the scene.
 var _points: Array[PackedInt32Array] = [] ## For each spot where maps touch: map, grid point, map, grid point, ...
+var _foreign := {} ## Surfaces for which one of the maps has no room. They end at the border.
 var _partner: Array[Array] = [] ## For each map and side the number in _points for every edge point, or -1. Empty: nobody lies there.
 
 
@@ -82,6 +84,7 @@ func match_borders(transition: float, leads := PackedInt32Array(), before: Array
 	if maps.any(func(d: TerrainData) -> bool: return not d.grass_shape.is_empty()): # Otherwise "default" would be mixed in as 0.
 		for d in maps:
 			d.ensure_grass_shape()
+	_make_room()
 	var targets := {}
 	for p in _points.size():
 		if _fits(p, maps):
@@ -106,6 +109,86 @@ func match_borders(transition: float, leads := PackedInt32Array(), before: Array
 	return out
 
 
+## Each map has to know the custom surfaces that arrive at its borders.
+func _make_room() -> void:
+	_foreign.clear()
+	if maps.all(func(d: TerrainData) -> bool: return d.ground_c.is_empty()):
+		return
+	var arrive := {} ## Map -> surfaces next door.
+	for involved in _points:
+		var surfaces := {}
+		for b in range(0, involved.size(), 2):
+			surfaces.merge(maps[involved[b]].surfaces_at(involved[b + 1]))
+		if surfaces:
+			for b in range(0, involved.size(), 2):
+				arrive.get_or_add(involved[b], {}).merge(surfaces)
+	for k: int in arrive:
+		for surface: int in arrive[k]:
+			if maps[k].take_ground(surface) < 0:
+				break # Then there is no room for the others either.
+		for surface: int in arrive[k]:
+			if maps[k].ground_of(surface) < 0:
+				_foreign[surface] = true
+
+
+func _surfaces(d: TerrainData, i: int) -> Dictionary:
+	var out := d.surfaces_at(i)
+	for surface: int in _foreign:
+		out.erase(surface)
+	return out
+
+
+## The values a map should get, field -> four numbers. -1: this one stays as it is.
+func _wanted(d: TerrainData, target: Dictionary) -> Dictionary:
+	var out := {}
+	for field in FIELDS:
+		out[field] = PackedInt32Array(Array(target.fields[field]))
+	for f in CUSTOM_FIELDS.size():
+		var values := PackedInt32Array()
+		for c in 4:
+			var surface := d.surface_of(Data.CUSTOM_FROM + f * 4 + c)
+			values.append(-1 if _foreign.has(surface) else target.surfaces.get(surface, 0))
+		out[CUSTOM_FIELDS[f]] = values
+	return out
+
+
+## Matches one side of a map to a neighbor, everywhere and not only where it differs. Returns { region, previous, following }.
+static func connect_side(d: TerrainData, side: Data.MapSide, neighbor: TerrainData, transition: float, lengthwise := 0, height := 0.0) -> Dictionary:
+	if neighbor.water:
+		d.ensure_water()
+	var region := d.edge_strip(side, transition)
+	var previous := d.read(region, LAYERS_MASK)
+	previous.connected = d.connected
+	d.connect_side(side, neighbor, transition, lengthwise, height)
+	var following := d.read(region, LAYERS_MASK)
+	following.connected = d.connected
+	return { region = region, previous = previous, following = following }
+
+
+## A new, even map of the same size that lies on this side of the old one and already matches it there.
+static func new_neighbor(old: TerrainData, side: Data.MapSide, transition: float) -> TerrainData:
+	var d := TerrainData.create_new(old.size)
+	var edge := range(old.points()).map(func(i: int) -> int: return old._edge_point(side, i, 0))
+	# Without the bed of lakes and the sea. Otherwise the land would lie so low that their water runs along the whole border.
+	var dry := edge.filter(func(p: int) -> bool: return old.water.is_empty() or old.water[p] < old.heights[p])
+	var points: Array = dry if dry else edge
+	d.heights.fill(points.reduce(func(sum: float, p: int) -> float: return sum + old.heights[p], 0.0) / points.size())
+	d.connect_side(TerrainData.opposite(side), old, transition)
+	return d
+
+
+## The node for a map on this side of the old one, with the same settings. It still has to be added next to it.
+static func new_world(old: TerrainWorld, side: Data.MapSide, data: TerrainData) -> TerrainWorld:
+	var t := TerrainWorld.new()
+	t.name = "TerrainWorld"
+	t.data = data
+	for what: StringName in [&"appearance", &"player", &"grass_view_distance", &"grass_shadow", &"model_details", &"soft_transition", &"grid_size", &"ground_shader", &"hills_occlude", &"collision_layer", &"collision_mask", &"water_blocks"]:
+		t.set(what, old.get(what))
+	var way := TerrainData.outside(side)
+	t.position = old.position + Vector3(way.x, 0, way.y) * (old.data.size + data.size) * 0.5
+	return t
+
+
 static func _word_text(field: PackedByteArray, i: int) -> int:
 	return field.decode_u32(i * 4) if field else 0
 
@@ -126,8 +209,7 @@ func _fits(p: int, of: Array[TerrainData]) -> bool:
 		if (here > Data.NO_WATER) != (over_there > Data.NO_WATER) or (here > Data.NO_WATER and absf(here + dist - over_there) > 0.0005):
 			return false
 		if _word_text(a.ground_a, i) != _word_text(c.ground_a, j) or _word_text(a.ground_b, i) != _word_text(c.ground_b, j) or _word_text(a.tint, i) != _word_text(c.tint, j) or not a.grass_values(i).is_equal_approx(c.grass_values(j)) or a.grass_type_at(i) != c.grass_type_at(j) \
-				or _word_text(a.ground_c, i) != _word_text(c.ground_c, j) or _word_text(a.ground_d, i) != _word_text(c.ground_d, j) \
-				or _word_text(a.ground_e, i) != _word_text(c.ground_e, j) or _word_text(a.ground_f, i) != _word_text(c.ground_f, j):
+				or _surfaces(a, i) != _surfaces(c, j):
 			return false
 		if (a.slope_kind[i] if a.slope_kind else 0) != (c.slope_kind[j] if c.slope_kind else 0) or (a.slope_coverage[i] if a.slope_coverage else 0) != (c.slope_coverage[j] if c.slope_coverage else 0):
 			return false
@@ -143,7 +225,7 @@ func _target(p: int, leads: PackedInt32Array) -> Dictionary:
 			who.append(b)
 	if who.is_empty():
 		who = PackedInt32Array(range(0, involved.size(), 2))
-	var out := { height = 0.0, water = Data.NO_WATER, kind = 0, current = Vector2.ZERO, slope = 0, coverage = 0, grass = null, fields = {} }
+	var out := { height = 0.0, water = Data.NO_WATER, kind = 0, current = Vector2.ZERO, slope = 0, coverage = 0, grass = null, fields = {}, surfaces = {} }
 	var mirror := 0.0
 	var wet := 0
 	for b in who:
@@ -173,6 +255,14 @@ func _target(p: int, leads: PackedInt32Array) -> Dictionary:
 		for c in 4:
 			bytes[c] = roundi(sum_total[c] / float(who.size()))
 		out.fields[field] = bytes
+	for b in who:
+		var surfaces := _surfaces(maps[involved[b]], involved[b + 1])
+		for surface: int in surfaces:
+			out.surfaces[surface] = out.surfaces.get(surface, 0) + surfaces[surface]
+	for surface: int in out.surfaces.keys():
+		out.surfaces[surface] = roundi(out.surfaces[surface] / float(who.size()))
+		if out.surfaces[surface] == 0:
+			out.surfaces.erase(surface)
 	if who.size() > 1: # Tall grass is either there completely or not at all.
 		out.fields[&"ground_b"][3] = maps[involved[who[0]]].ground_b[involved[who[0] + 1] * 4 + 3]
 	# A model and its dimensions cannot be averaged, here one map dictates everything.
@@ -263,12 +353,13 @@ func _fit_to_ground(k: int, targets: Dictionary, depth: int) -> Dictionary:
 		if target.coverage: d.ensure_coverage()
 		if target.grass: d.ensure_grass_kind()
 		if target.fields[&"tint"].decode_u32(0): d.ensure_tint()
-		if target.fields[&"ground_c"].decode_u32(0) or target.fields[&"ground_d"].decode_u32(0): d.ensure_custom_grounds()
-		if target.fields[&"ground_e"].decode_u32(0) or target.fields[&"ground_f"].decode_u32(0): d.ensure_more_grounds()
+		for surface: int in target.surfaces:
+			if d.ground_of(surface) >= Data.CUSTOM_FROM + Data.CUSTOM_SLOTS / 2: d.ensure_more_grounds()
+			else: d.ensure_custom_grounds()
 	var previous := d.read(region, LAYERS_MASK)
 	previous.connected = d.connected
 	var fields := {}
-	for field in FIELDS:
+	for field in FIELDS + CUSTOM_FIELDS:
 		if d.get(field):
 			fields[field] = d.get(field)
 
@@ -279,7 +370,8 @@ func _fit_to_ground(k: int, targets: Dictionary, depth: int) -> Dictionary:
 			var sideways: float = columns[side][lengthwise][2]
 			var edge := d._edge_point(side, lengthwise, 0)
 			var free_slot: bool = _partner[k][side][lengthwise] < 0
-			var other_ground := _differs(fields, target, edge)
+			var wanted := _wanted(d, target)
+			var other_ground := _differs(fields, wanted, edge)
 			var other_slope: bool = d.slope_kind and d.slope_kind[edge] != target.slope
 			var other_coverage: bool = d.slope_coverage and d.slope_coverage[edge] != target.coverage
 			if absf(dist) < 0.0005 and not other_ground and not other_slope and not other_coverage:
@@ -294,9 +386,9 @@ func _fit_to_ground(k: int, targets: Dictionary, depth: int) -> Dictionary:
 				if other_ground:
 					var covers := clampf(share * 1.6, 0.0, 1.0)
 					for field: StringName in fields:
-						var target_value: PackedByteArray = target.fields[field]
+						var target_value: PackedInt32Array = wanted[field]
 						for c in 4:
-							if (field != &"ground_b" or c < 3) and not (field == &"grass_shape" and with_model): # Dimensions of models and blades do not mix.
+							if target_value[c] >= 0 and (field != &"ground_b" or c < 3) and not (field == &"grass_shape" and with_model): # Dimensions of models and blades do not mix.
 								fields[field][i * 4 + c] = roundi(lerpf(fields[field][i * 4 + c], target_value[c], covers))
 				if other_slope and share > 0.5:
 					d.slope_kind[i] = target.slope
@@ -310,9 +402,11 @@ func _fit_to_ground(k: int, targets: Dictionary, depth: int) -> Dictionary:
 			var target: Dictionary = columns[side][lengthwise][1]
 			var i := d._edge_point(side, lengthwise, 0)
 			d.heights[i] = target.height - _height[k]
+			var wanted := _wanted(d, target)
 			for field: StringName in fields:
 				for c in 4:
-					fields[field][i * 4 + c] = target.fields[field][c]
+					if wanted[field][c] >= 0:
+						fields[field][i * 4 + c] = wanted[field][c]
 			if d.slope_kind:
 				d.slope_kind[i] = target.slope
 			if d.slope_coverage:
@@ -343,13 +437,13 @@ func _reached(k: int, i: int, target: Dictionary) -> bool:
 			or (mirror > Data.NO_WATER and absf(mirror + _height[k] - target.water) > 0.0001) or (d.slope_kind[i] if d.slope_kind else 0) != target.slope \
 			or (d.slope_coverage[i] if d.slope_coverage else 0) != target.coverage:
 		return false
-	return FIELDS.all(func(field: StringName) -> bool: return _word_text(d.get(field), i) == target.fields[field].decode_u32(0))
+	return _surfaces(d, i) == target.surfaces and FIELDS.all(func(field: StringName) -> bool: return _word_text(d.get(field), i) == target.fields[field].decode_u32(0))
 
 
-static func _differs(fields: Dictionary, target: Dictionary, i: int) -> bool:
+static func _differs(fields: Dictionary, wanted: Dictionary, i: int) -> bool:
 	for field: StringName in fields:
 		for c in 4:
-			if absi(fields[field][i * 4 + c] - target.fields[field][c]) > GROUND_FROM and (field != &"ground_b" or c < 3):
+			if wanted[field][c] >= 0 and absi(fields[field][i * 4 + c] - wanted[field][c]) > GROUND_FROM and (field != &"ground_b" or c < 3):
 				return true
 	return false
 

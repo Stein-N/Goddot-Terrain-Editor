@@ -3,7 +3,7 @@
 class_name TerrainGrassType
 extends TerrainFoliageType
 ## A ready-made grass model for the grass brush, e.g. wheat or reeds. Unlike foliage it counts as grass in the game, and
-## the brush sets height, width and density for each spot. "Dichte" here is only the suggestion when it is selected.
+## the brush sets height, width and density for each spot. "Density" here is only the suggestion when it is selected.
 
 const Template := preload("terrain_template.gd")
 const CUSTOM_GRASS := "res://terrain_objects/grass"

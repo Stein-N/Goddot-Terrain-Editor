@@ -144,7 +144,7 @@ func _check_map() -> void:
 
 
 func _nets(t: TerrainWorld) -> Array:
-	return t._water.filter(func(m: MeshInstance3D) -> bool: return m.mesh != null).map(func(m: MeshInstance3D) -> Array: return m.mesh.surface_get_arrays(0))
+	return t._water.surfaces.filter(func(m: MeshInstance3D) -> bool: return m.mesh != null).map(func(m: MeshInstance3D) -> Array: return m.mesh.surface_get_arrays(0))
 
 
 func _patch_area(t: TerrainWorld) -> int:
@@ -171,13 +171,13 @@ func _check_two_maps() -> void:
 		t.position.z = k * 64.0
 		scene.add_child(t)
 		maps.append(t)
-	maps[1]._check_sea_at_borders() # Otherwise happens by itself at the end of the frame.
+	maps[1]._water.check_sea_at_borders() # Otherwise happens by itself at the end of the frame.
 	var broad := 0.0
 	for x in range(-30, 31, 3):
-		var a: Vector4 = maps[0]._sea.values_at(Vector2(x, 32))
-		var b: Vector4 = maps[1]._sea.values_at(Vector2(x, -32))
+		var a: Vector4 = maps[0]._water._sea.values_at(Vector2(x, 32))
+		var b: Vector4 = maps[1]._water._sea.values_at(Vector2(x, -32))
 		broad = maxf(broad, absf(a.x - b.x) + absf(a.y - b.y))
-	_check(maps[0]._sea_next_door == [maps[1]] and maps[1]._sea_next_door == [maps[0]], "Both know each other")
+	_check(maps[0]._water._sea_next_door == [maps[1]] and maps[1]._water._sea_next_door == [maps[0]], "Both know each other")
 	_check(broad < 0.35, "At the border the waves agree (%.2f)" % broad)
 	scene.free()
 
@@ -197,27 +197,27 @@ func _check_neighbors() -> void:
 			nb.data.water_kind.fill(TerrainData.WaterKind.LAKE)
 		nb.position = Vector3(pos.x, 0, pos.y)
 		scene.add_child(nb)
-	t._check_sea()
-	var fast: RefCounted = t._sea
-	var individual := Sea.search(t.data, t.sea_wave_height, t._ground_next_door.bind(t._sea_next_door))
-	_check(t._sea_next_door.size() == 3 and fast._has_mouth, "Three maps next to it, one with a lake")
+	t._water._check_sea()
+	var fast: RefCounted = t._water._sea
+	var individual := Sea.search(t.data, t.sea_wave_height, t._water._ground_next_door.bind(t._water._sea_next_door))
+	_check(t._water._sea_next_door.size() == 3 and fast._has_mouth, "Three maps next to it, one with a lake")
 	_check(fast._spacing == individual._spacing and fast._force == individual._force and fast.land_path == individual.land_path, "Both ways measure the same")
 	# Measured on the side while painting already continues.
 	t.sea_later = true
 	for rear: bool in [false, true]:
 		t.sea_in_background = rear
-		t._sea = null
-		t._whole_sea = true
+		t._water._sea = null
+		t._water._whole_sea = true
 		t.catch_up_sea()
-		_check(not t._sea_run.is_empty() and (t._sea_run.index >= 0) == rear, "Measuring runs %s" % ["in the background" if rear else "step by step"])
+		_check(not t._water._sea_run.is_empty() and (t._water._sea_run.index >= 0) == rear, "Measuring runs %s" % ["in the background" if rear else "step by step"])
 		var h := t.data.heights.duplicate()
 		t.data.heights.fill(5.0)
-		while t._sea_run:
+		while t._water._sea_run:
 			OS.delay_msec(1)
 			t.catch_up_sea()
 		t.data.heights = h
-		_check(t._sea._spacing == individual._spacing and t._sea._force == individual._force and t._sea.land_path == individual.land_path, "With the same result")
-	t._whole_sea = true
+		_check(t._water._sea._spacing == individual._spacing and t._water._sea._force == individual._force and t._water._sea.land_path == individual.land_path, "With the same result")
+	t._water._whole_sea = true
 	t.catch_up_sea()
 	scene.free()
 	_check(true, "A map may disappear in the meantime")

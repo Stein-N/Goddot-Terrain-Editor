@@ -4,6 +4,8 @@ extends RefCounted
 
 const Fade := preload("terrain_fade.gd")
 
+static var _with_lods := {} ## Number of a mesh -> weak reference to its copy with levels. Several maps share it.
+
 var meshes: Array[Mesh] = []
 var mesh_layers: Array[Transform3D] = []
 var shapes: Array[Shape3D] = []
@@ -36,28 +38,41 @@ func supplement_lods() -> void:
 func prepare_fades() -> void:
 	for mesh in meshes:
 		var out := []
-		var works: bool = mesh is ArrayMesh and mesh.get_blend_shape_count() == 0
-		var fields := []
-		var lods := []
-		var full_items := []
-		for i in mesh.get_surface_count() if works else 0:
-			works = works and mesh.surface_get_primitive_type(i) == Mesh.PRIMITIVE_TRIANGLES and Fade.works(mesh.surface_get_material(i))
-			fields.append(mesh.surface_get_arrays(i))
-			if fields[i][Mesh.ARRAY_INDEX] == null:
-				fields[i][Mesh.ARRAY_INDEX] = PackedInt32Array(range(fields[i][Mesh.ARRAY_VERTEX].size()))
-			lods.append(lod_tiers(mesh, i))
-			full_items.append(fields[i][Mesh.ARRAY_INDEX])
-		if works:
-			var thresholds := Fade.choose(lods, full_items)
-			for k in thresholds.size():
-				var part := ArrayMesh.new()
-				var of := thresholds[k] * Fade.PIXEL
-				var until := thresholds[k + 1] * Fade.PIXEL if k + 1 < thresholds.size() else 0.0
-				for i in fields.size():
-					part.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, Fade.only_used(fields[i], Fade.corners_at(lods[i], full_items[i], thresholds[k])))
-					part.surface_set_material(i, blend_material(mesh.surface_get_material(i), of, until))
-				out.append({ threshold = thresholds[k], mesh = part, of = of, until = until })
+		for level: Dictionary in _levels_of(mesh):
+			var part := ArrayMesh.new()
+			for i in level.surfaces.size():
+				part.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, level.surfaces[i])
+				part.surface_set_material(i, blend_material(mesh.surface_get_material(i), level.of, level.until))
+			out.append({ threshold = level.threshold, mesh = part, of = level.of, until = level.until })
 		tiers.append(out)
+
+
+## The levels of a mesh for cross-fading: { threshold, of, until, surfaces }. Empty if it is not possible. The mesh remembers
+## them, the materials differ from map to map.
+static func _levels_of(mesh: Mesh) -> Array:
+	if mesh.has_meta(&"levels"):
+		return mesh.get_meta(&"levels")
+	var out := []
+	var works: bool = mesh is ArrayMesh and mesh.get_blend_shape_count() == 0
+	var fields := []
+	var lods := []
+	var full_items := []
+	for i in mesh.get_surface_count() if works else 0:
+		works = works and mesh.surface_get_primitive_type(i) == Mesh.PRIMITIVE_TRIANGLES and Fade.works(mesh.surface_get_material(i))
+		fields.append(mesh.surface_get_arrays(i))
+		if fields[i][Mesh.ARRAY_INDEX] == null:
+			fields[i][Mesh.ARRAY_INDEX] = PackedInt32Array(range(fields[i][Mesh.ARRAY_VERTEX].size()))
+		lods.append(lod_tiers(mesh, i))
+		full_items.append(fields[i][Mesh.ARRAY_INDEX])
+	var thresholds := Fade.choose(lods, full_items) if works else []
+	for k in thresholds.size():
+		out.append({
+			threshold = thresholds[k], of = thresholds[k] * Fade.PIXEL, until = thresholds[k + 1] * Fade.PIXEL if k + 1 < thresholds.size() else 0.0,
+			surfaces = range(fields.size()).map(func(i: int) -> Array: return Fade.only_used(fields[i], Fade.corners_at(lods[i], full_items[i], thresholds[k]))),
+		})
+	if not Engine.is_editor_hint(): # There a model can change at any time.
+		mesh.set_meta(&"levels", out)
+	return out
 
 
 func blend_material(template_of: Material, of: float, until: float) -> ShaderMaterial:
@@ -76,6 +91,17 @@ func apply_fades(details: float, width: float) -> void:
 
 ## Copy of the mesh with simplified levels for the distance. If it already has some, for example from a .glb, it stays as it is.
 static func with_lods(mesh: Mesh) -> Mesh:
+	var known: WeakRef = _with_lods.get(mesh.get_instance_id())
+	if known and known.get_ref():
+		return known.get_ref()
+	var out := _build_lods(mesh)
+	if out != mesh and not Engine.is_editor_hint(): # There a model can change at any time.
+		out.set_meta(&"original", mesh) # As long as the copy exists, the number belongs to this mesh.
+		_with_lods[mesh.get_instance_id()] = weakref(out)
+	return out
+
+
+static func _build_lods(mesh: Mesh) -> Mesh:
 	if not mesh is ArrayMesh or mesh.get_blend_shape_count() > 0:
 		return mesh
 	for i in mesh.get_surface_count():

@@ -4,7 +4,6 @@
 [ext_resource type="Script" path="res://addons/terrain_editor/terrain_world.gd" id="2_gvwwj"]
 [ext_resource type="Resource" path="res://example/coast_map.res" id="3_d4m2d"]
 [ext_resource type="Script" path="res://example/player.gd" id="4_paoej"]
-[ext_resource type="Script" path="res://example/overview.gd" id="5_sicht"]
 [ext_resource type="Script" path="res://example/sun.gd" id="sonne_gl"]
 
 [sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_rjb0n"]
@@ -64,12 +63,10 @@ script = ExtResource("sonne_gl")
 [node name="Surroundings" type="WorldEnvironment" parent="." unique_id=2128606746]
 environment = SubResource("Environment_dk0tl")
 
-[node name="TerrainWorld" type="Node3D" parent="." unique_id=1841949041 node_paths=PackedStringArray("player", "visibility_camera")]
+[node name="TerrainWorld" type="Node3D" parent="." unique_id=1841949041 node_paths=PackedStringArray("player")]
 script = ExtResource("2_gvwwj")
 data = ExtResource("3_d4m2d")
 player = NodePath("../Player")
-only_visible = true
-visibility_camera = NodePath("../Player/Arm/Camera")
 
 [node name="Player" type="CharacterBody3D" parent="." unique_id=640317434 groups=["player"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10, 0.5, 4)
@@ -101,12 +98,6 @@ spring_length = 7.0
 [node name="Camera" type="Camera3D" parent="Player/Arm" unique_id=830468600]
 fov = 60.0
 
-[node name="Overview" type="Camera3D" parent="." unique_id=423946139 node_paths=PackedStringArray("game_camera")]
-transform = Transform3D(1, 0, 0, 0, 0.37139067, 0.92847669, 0, -0.92847669, 0.37139067, 0, 120, 48)
-fov = 60.0
-script = ExtResource("5_sicht")
-game_camera = NodePath("../Player/Arm/Camera")
-
 [node name="Surface" type="CanvasLayer" parent="." unique_id=669674419]
 
 [node name="Help" type="Label" parent="Surface" unique_id=1115995514]
@@ -117,7 +108,7 @@ offset_bottom = 12.0
 theme_override_font_sizes/font_size = 18
 theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7)
 theme_override_constants/outline_size = 6
-text = "WASD move · Shift run · Space jump · K overview · N culling off/on · Esc release mouse"
+text = "WASD move · Shift run · Space jump · H shader · Esc release mouse"
 
 [node name="Ground" type="Label" parent="Surface" unique_id=128561055]
 offset_left = 16.0

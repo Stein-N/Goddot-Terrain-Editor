@@ -101,11 +101,6 @@ func _init() -> void:
 		var w := deg_to_rad(110.0 + i * 10.0)
 		_foliage([4], 9, 0.7, [Vector2(cos(w), sin(w)) * 49.0])
 
-	# Spawn zones: meadows in the west and east, plus the lake.
-	_zone("meadow", "Meadow monsters", Color(0.95, 0.35, 0.55), 8, [_monster("knubbel", Color(0.95, 0.62, 0.25), false, 8.0), _monster("moosi", Color(0.35, 0.72, 0.42), false, 4.0)],
-		36, [Vector2(-18, 30), Vector2(-14, 8), Vector2(-14, -8)])
-	_zone("lake", "Lake monsters", Color(0.35, 0.65, 1.0), 3, [_monster("plitsch", Color(0.35, 0.62, 0.95), true, 5.0)], 22, [Vector2(31, 26)])
-
 	d.scene = "res://example/example.tscn"
 	ResourceSaver.save(d, "res://example/example_map.res", ResourceSaver.FLAG_COMPRESS)
 	d.take_over_path("res://example/example_map.res")
@@ -161,64 +156,6 @@ func _foliage(number_ids: Array[int], diameter: float, density: float, positions
 	for index in number_ids:
 		p.foliage_types.append(load("res://addons/terrain_editor/foliage/%s.tres" % NAMES[index]))
 	_dab(p, positions)
-
-
-func _zone(file: String, name_: String, color: Color, max_count: int, monster: Array[TerrainSpawnEntry], diameter: float, positions: Array[Vector2]) -> void:
-	var z := TerrainSpawnZone.new()
-	z.name = name_
-	z.color = color
-	z.max_count = max_count
-	z.monster = monster
-	ResourceSaver.save(z, "res://example/zone_%s.tres" % file)
-	var p := _create_new(W.ZONE, diameter)
-	p.zone = load("res://example/zone_%s.tres" % file)
-	_dab(p, positions)
-
-
-func _monster(name_: String, color: Color, floats: bool, frequency: float) -> TerrainSpawnEntry:
-	var k := CharacterBody3D.new()
-	k.name = name_.capitalize()
-	k.set_script(load("res://example/monster.gd"))
-	k.label = name_.capitalize()
-	k.floats = floats
-	k.collision_layer = 2
-	var shape := CollisionShape3D.new()
-	shape.name = "Shape"
-	shape.shape = SphereShape3D.new()
-	shape.shape.radius = 0.4
-	shape.position.y = 0.4
-	_slopes(k, shape)
-	var model := Node3D.new()
-	model.name = "Model"
-	_slopes(k, model)
-	_part(model, "Body", SphereMesh.new(), Vector3(0, 0.4 if not floats else 0.2, 0), Vector3(0.9, 0.8, 0.9), color)
-	for x: float in [-1.0, 1.0]:
-		var y := 0.5 if not floats else 0.3
-		_part(model, "Eye" + ("L" if x < 0 else "R"), SphereMesh.new(), Vector3(x * 0.16, y, -0.38), Vector3(0.12, 0.16, 0.08), Color(0.08, 0.08, 0.1))
-		_part(model, "Ohr" + ("L" if x < 0 else "R"), SphereMesh.new(), Vector3(x * 0.24, y + 0.36, 0), Vector3(0.16, 0.34, 0.12), color.darkened(0.15))
-	var proximity := Area3D.new()
-	proximity.name = "Proximity"
-	proximity.monitorable = false
-	_slopes(k, proximity)
-	var ball := CollisionShape3D.new()
-	ball.name = "Shape"
-	ball.shape = SphereShape3D.new()
-	ball.shape.radius = 0.95 if not floats else 1.6
-	ball.position.y = 0.5
-	_slopes(proximity, ball)
-	var scene := PackedScene.new()
-	scene.pack(k)
-	ResourceSaver.save(scene, "res://example/monster_%s.tscn" % name_)
-	k.free()
-	var e := TerrainSpawnEntry.new()
-	e.scene = load("res://example/monster_%s.tscn" % name_)
-	e.frequency = frequency
-	e.in_water = floats
-	e.slot = 2.0 if floats else 0.7
-	if name_ == "moosi":
-		e.group_min = 2
-		e.group_max = 3
-	return e
 
 
 func _create_new(w: Brush.Tool, diameter: float) -> Brush:
@@ -351,32 +288,13 @@ func _build_scene(file: String, start: Vector3, more := Callable()) -> void:
 	t.player = s
 	if more:
 		more.call(root_node, t)
-	# Only what the game camera sees is drawn. The second camera shows that from above.
-	for map in root_node.get_children():
-		if map is TerrainWorld:
-			map.only_visible = true
-			map.visibility_camera = camera
-	var overview := Camera3D.new()
-	overview.name = "Overview"
-	overview.set_script(load("res://example/overview.gd"))
-	overview.fov = 60
-	overview.position = Vector3(0, 120, 48)
-	overview.rotation.x = -atan2(120, 48)
-	overview.game_camera = camera
-	_slopes(root_node, overview)
-
 	var plane := CanvasLayer.new()
 	plane.name = "Surface"
 	_slopes(root_node, plane)
-	var help := _text(plane, "Help", "WASD move · Shift run · Space jump · K overview · N culling off/on · Esc release mouse", 18, Control.PRESET_TOP_LEFT)
+	var help := _text(plane, "Help", "WASD move · Shift run · Space jump · H shader · Esc release mouse", 18, Control.PRESET_TOP_LEFT)
 	help.position = Vector2(16, 12)
 	var ground := _text(plane, "Ground", "Ground: Meadow", 18, Control.PRESET_TOP_LEFT)
 	ground.position = Vector2(16, 40)
-	var message := _text(plane, "Message", "", 34, Control.PRESET_BOTTOM_WIDE)
-	message.offset_top = -110
-	message.offset_bottom = -50
-	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-
 	var scene := PackedScene.new()
 	scene.pack(root_node)
 	ResourceSaver.save(scene, "res://example/%s.tscn" % file)

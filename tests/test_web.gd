@@ -22,6 +22,7 @@ func _run() -> void:
 	_check_net_later()
 	await _check_sea_later()
 	await _check_shader()
+	await _check_tools()
 	await _check_editor()
 	print("%d of %d checks passed" % [_count - _error, _count])
 	quit(1 if _error else 0)
@@ -38,7 +39,6 @@ func _world(d: TerrainData) -> TerrainWorld:
 	var t := TerrainWorld.new()
 	t.remember_hittable = true
 	t.only_draw = true
-	t.spawn_monsters = false
 	t.data = d
 	root.add_child(t)
 	return t
@@ -73,8 +73,8 @@ func _image(t: TerrainWorld, b: Node3D) -> Dictionary:
 		groups.append([g[0].resource_path, g[1], g[2], _imprint(b._groups[g].node_ref)])
 	groups.sort_custom(func(x: Array, y: Array) -> bool: return str(x.slice(0, 3)) < str(y.slice(0, 3)))
 	return {
-		objects = t._objects.map(_imprint), layers_list = t._placed.values().map(func(g: Array) -> Array: return g[0].values() + g[1].values()),
-		falls = _imprint(t._falls), water = t._water.map(_imprint), decal = groups }
+		objects = t._objects.nodes.map(_imprint), layers_list = t._objects._placed.values().map(func(g: Array) -> Array: return g[0].values() + g[1].values()),
+		falls = _imprint(t._falls), water = t._water.surfaces.map(_imprint), decal = groups }
 
 
 func _check_object_places() -> void:
@@ -97,16 +97,16 @@ func _check_strokes() -> void:
 	var image := _decal(t)
 	await process_frame
 	var d := t.data
-	_check(t._blocker == null and t.find_children("*", "CollisionShape3D", true, false).all(func(f: Node) -> bool: return f == t._shape), "There is no collision on the tablet")
+	_check(t._water.walls == null and t.find_children("*", "CollisionShape3D", true, false).all(func(f: Node) -> bool: return f == t._shape), "There is no collision on the tablet")
 	_check(t._decal.get_child_count() == 0 and image._groups.size() > 3, "Decals are there as meshes, not as Decal nodes (%d groups)" % image._groups.size())
-	var drop: Vector2 = t._fall_list[0].center
+	var drop: Vector2 = t._falls.list[0].center
 	var sticks_to := Vector2(d.decal[0][0], d.decal[0][2])
 	var chain := d.types.filter(func(type: TerrainObjectType) -> bool: return type.kind == TerrainObjectType.Kind.CHAIN)
 	for drop_: Array in [
 			["Hill at a decal", W.RAISE, [sticks_to], false], ["Hill at the waterfall", W.RAISE, [drop], false],
 			["New row", W.ROW, [Vector2(-20, 30), Vector2(-5, 36)], false], ["Row through another", W.ROW, [sticks_to + Vector2(-6, 0), sticks_to + Vector2(6, 2)], false],
 			["Removing objects", W.SCATTER, [Vector2(d.objects[0][0], d.objects[0][1])], true], ["River", W.RIVER, [Vector2(-60, -60), Vector2(-40, -50)], false]]:
-		var previous := t._objects.duplicate()
+		var previous := t._objects.nodes.duplicate()
 		var p := Brush.new()
 		p.active_tool = drop_[1]
 		p.radius = 5.0 if drop_[1] != W.RIVER else 2.0
@@ -134,7 +134,7 @@ func _check_strokes() -> void:
 			var a := _image(t, image)
 			var b := _image(fresh_new, fresh_image)
 			var differs := a.keys().filter(func(what: String) -> bool: return a[what] != b[what])
-			var remained := range(previous.size()).filter(func(i: int) -> bool: return is_same(previous[i], t._objects[i])).size()
+			var remained := range(previous.size()).filter(func(i: int) -> bool: return is_same(previous[i], t._objects.nodes[i])).size()
 			_check(differs.is_empty(), "%s%s: as if freshly built, %d of %d blocks were kept %s" % [drop_[0], ", undone" if back else "", remained, previous.size(), differs])
 			if back == 0:
 				_check(remained >= previous.size() * 0.7, "%s: most of it is kept" % drop_[0])
@@ -200,7 +200,7 @@ func _check_sea_later() -> void:
 			OS.delay_msec(1) # Measured along the way.
 		return calls
 	var water := func(pair: Array[TerrainWorld]) -> Array:
-		return pair.map(func(t: TerrainWorld) -> Array: return t._water.map(func(m: MeshInstance3D) -> Array: return _imprint(m).slice(1)))
+		return pair.map(func(t: TerrainWorld) -> Array: return t._water.surfaces.map(func(m: MeshInstance3D) -> Array: return _imprint(m).slice(1)))
 	for step_size: Array in [
 			["New sea", 0, W.SEA, Vector2(-10, 10), Vector2(10, 12), 7.0],
 			["Sea at the border", 1, W.SEA, Vector2(-30, 10), Vector2(-15, 12), 6.0],
@@ -209,14 +209,14 @@ func _check_sea_later() -> void:
 			["Hill on the beach", 0, W.RAISE, Vector2(-14, 2), Vector2(-4, 2), 4.0]]:
 		for pair in pairs:
 			paint.call(pair[step_size[1]], step_size[2], step_size[3], step_size[4], step_size[5])
-		var before: RefCounted = pairs[1][step_size[1]]._sea
+		var before: RefCounted = pairs[1][step_size[1]]._water._sea
 		var calls: int = fetch.call(pairs[1])
-		_check(calls > 0 and calls < 500 and pairs[1][step_size[1]]._sea != before and water.call(pairs[0]) == water.call(pairs[1]), "%s: the same waves on both maps in the end" % step_size[0])
+		_check(calls > 0 and calls < 500 and pairs[1][step_size[1]]._water._sea != before and water.call(pairs[0]) == water.call(pairs[1]), "%s: the same waves on both maps in the end" % step_size[0])
 	_check(not pairs[1][0].catch_up_sea() and not pairs[1][1].catch_up_sea(), "After that nothing is pending anymore")
 	var t: TerrainWorld = pairs[1][0]
 	paint.call(t, W.SEA, Vector2(-20, -20), Vector2(-10, -20), 5.0)
 	t.data = TerrainData.create_new(32) # A smaller map arrives in the middle of the follow-up work.
-	_check(not t.catch_up_sea() and t._sea == null, "A new map forgets what was pending from the old one")
+	_check(not t.catch_up_sea() and t._water._sea == null, "A new map forgets what was pending from the old one")
 	for pair in pairs:
 		for w: TerrainWorld in pair:
 			w.free()
@@ -238,12 +238,80 @@ func _check_shader() -> void:
 	e.free()
 
 
+## The page only draws what terrain_options.gd lists, so it has to know every kind of control and every icon.
+func _check_tools() -> void:
+	print("Tools")
+	const Tools := preload("res://addons/terrain_editor/terrain_tools.gd")
+	var page := FileAccess.get_file_as_string("res://web/shell.html")
+	var e: Node = load("res://web/web_editor.tscn").instantiate()
+	e._web = Page.new()
+	root.add_child(e)
+	while e._is_loading or e._web.controls_json.is_empty():
+		await process_frame
+	var o: RefCounted = e._options
+	var unknown := {}
+	var pictures: Dictionary = e._web.pictures
+	for w: int in Tools.TOOLS:
+		for change: Array in [[], ["draw", "row"], ["draw", "outline"], ["draw", "brush"], ["draw", "single"], ["as_patch", true], ["panel", null], ["open", "pick"]]:
+			o.choose(w)
+			if change:
+				o.act(change[0], change[1])
+			e._process(0.016)
+			var shown: Dictionary = JSON.parse_string(e._web.controls_json)
+			for c: Dictionary in shown.strip + shown.pick + shown.panel + shown.menu + shown.groups + shown.groups[0].tools:
+				if c.has("t") and not RegEx.create_from_string("\\n\\t%s(,|:|\\()" % c.t).search(page):
+					unknown[c.t] = true
+				for item: Dictionary in c.get("items", []) + [c]:
+					if item.get("icon", "") and not FileAccess.file_exists("res://addons/terrain_editor/icons/%s.svg" % item.icon) or item.get("image", "") and not pictures.has(item.image):
+						unknown[str(c.get("id", c.get("name"))) + " " + str(item.get("text"))] = true
+			o.as_patch = false
+	_check(unknown.is_empty() and pictures.size() > 50, "The page knows every control and has %d images %s" % [pictures.size(), unknown.keys()])
+	var d: TerrainData = e._terrain.data
+	var tap := func(x: float) -> void:
+		for operation: String in ["down", "up"]:
+			e._handle_messages("z|%s|7|pen|%.3f|0.6|0.5|0|0|0" % [operation, x])
+			e._process(0.016)
+	for w: int in Tools.PLACED:
+		o.choose(w)
+		tap.call(0.5)
+		var placed: int = d.objects[-1].size() / TerrainData.STEP_SIZE
+		e._handle_messages("o|reverse|0|true")
+		tap.call(0.5)
+		_check(placed == 1 and d.objects[-1].is_empty(), "%s: a tap places one, reversed it removes it" % Tools.TOOLS[w][0])
+	o.choose(W.TREE)
+	e._handle_messages("o|draw|0|\"brush\"")
+	e._handle_messages("o|only_suitable|0|false")
+	e._handle_messages("o|strength|1|100")
+	_check(o.scatter_types == [o.type] and o.scatters(), "The brush takes over the chosen tree")
+	for x in 12:
+		e._handle_messages("z|%s|7|pen|%.3f|0.6|0.5|0|0|0" % ["down" if x == 0 else "move", 0.4 + x * 0.02])
+		e._process(0.05)
+	e._handle_messages("z|up|7|pen|0.62|0.6|0.5|0|0|0")
+	e._process(0.016)
+	var sown: int = d.objects[d.types.find(o.type)].size() / TerrainData.STEP_SIZE
+	_check(sown > 3, "And spreads it freely (%d)" % sown)
+	e._command("undo", "")
+	_check(not d.types.has(o.type) or d.objects[d.types.find(o.type)].is_empty(), "One undo takes all of them back")
+	e.free()
+
+
+## Takes the place of the page.
+class Page:
+	extends "res://app/app_web.gd"
+	var controls_json := ""
+	func _init() -> void: invocation = func(_js: String) -> void: pass
+	var pictures := {}
+	func controls(json: String) -> void:
+		controls_json = json
+		pictures.merge(JSON.parse_string(json).pictures)
+
+
 func _check_editor() -> void:
 	print("Operation")
 	var e: Node = load("res://web/web_editor.tscn").instantiate()
 	root.add_child(e)
 	await process_frame
-	e._apply_settings("active_tool", "river")
+	e._options.choose(W.RIVER)
 	var pen := func(operation: String, x: float) -> String: return "z|%s|7|pen|%.3f|0.6|0.5|0|0|0" % [operation, x]
 	e._backlog = PackedStringArray([pen.call("down", 0.4), pen.call("move", 0.45), pen.call("move", 0.5), pen.call("move", 0.55)])
 	_check(e._is_outdated(1) and not e._is_outdated(3) and not e._is_outdated(0), "Of a hovering pen only the last point counts")
@@ -256,11 +324,11 @@ func _check_editor() -> void:
 	var d: TerrainData = e._terrain.data
 	_check(e._line_finished and d.water.count(TerrainData.NO_WATER) == d.water.size(), "On release the trace appears first")
 	e._process(0.016)
-	_check(d.water.count(TerrainData.NO_WATER) < d.water.size() and e._terrain._water.any(func(m: MeshInstance3D) -> bool: return m.mesh != null) and e._back.is_empty(), "The water in the next frame")
+	_check(d.water.count(TerrainData.NO_WATER) < d.water.size() and e._terrain._water.surfaces.any(func(m: MeshInstance3D) -> bool: return m.mesh != null) and e._back.is_empty(), "The water in the next frame")
 	e._process(0.016)
 	_check(e._back.size() == 1 and e._painter == -1 and not e._line_finished, "Then the follow-up work")
 	e._command("undo", "")
-	_check(d.water.count(TerrainData.NO_WATER) == d.water.size() and e._terrain._water.all(func(m: MeshInstance3D) -> bool: return m.mesh == null), "Undo removes it completely")
+	_check(d.water.count(TerrainData.NO_WATER) == d.water.size() and e._terrain._water.surfaces.all(func(m: MeshInstance3D) -> bool: return m.mesh == null), "Undo removes it completely")
 	var image := root.get_viewport()
 	for drop: Array in [["Too slow: the picture gets coarser", 0.04, 0.02, true], ["If that does not help, it stays sharp", 0.04, 0.04, false]]:
 		image.scaling_3d_scale = 0.7

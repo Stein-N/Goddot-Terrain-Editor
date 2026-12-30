@@ -16,6 +16,7 @@ func _run() -> void:
 	_check_recognition()
 	_check_beside_rivers()
 	_check_trees()
+	_check_rules()
 	_check_grass()
 	_check_grass_across_borders()
 	print("%d of %d checks passed" % [_count - _error, _count])
@@ -154,9 +155,9 @@ func _check_beside_rivers() -> void:
 
 
 func _check_trees() -> void:
-	print("Trees by hand")
+	print("Placing by hand")
 	var d := TerrainData.create_new(64)
-	var p := _brush(W.TREE, 0.5)
+	var p := _brush(W.PLACE, 0.5)
 	p.type = _type("3_broadleaf_tree")
 	p.placed_rotation = 1.25
 	p.placed_scale = 1.7
@@ -166,16 +167,50 @@ func _check_trees() -> void:
 	_check(l.size() == S and Vector2(l[0], l[1]).is_equal_approx(Vector2(4.13, -2.71)) and is_equal_approx(l[2], 1.25) and is_equal_approx(l[3], 1.7) and l[5] == 3.0, "A tree stands exactly there, with the size and rotation that were set")
 	_paint(p, d, [Vector2(5.0, -2.7)])
 	_check(d.objects[0].size() == 2 * S, "Two may stand close together")
-	_check(Brush.nearest_tree(d, Vector2(5.2, -2.7)) == Vector2i(0, S) and Brush.nearest_tree(d, Vector2(20, 0)) == Vector2i(-1, -1), "The nearest one is found")
+	_check(Brush.nearest_object(d, Vector2(5.2, -2.7), p.type) == Vector2i(0, S) and Brush.nearest_object(d, Vector2(20, 0), p.type) == Vector2i(-1, -1), "The nearest one is found")
 	p.reverse = true
 	_paint(p, d, [Vector2(5.4, -2.7)])
 	_check(d.objects[0] == l, "Shift removes only this one")
 	_drag(_row(_type("8_stones"), 3.0), d, Vector2(-10, 10), Vector2(-10, 10))
 	_paint(p, d, [Vector2(-10, 10)])
 	_check(d.objects[1].size() == S, "Stones do not count as trees")
+	p.type = _type("8_stones")
+	_paint(p, d, [Vector2(-10.5, 10)])
+	_check(d.objects[1].is_empty() and d.objects[0] == l, "With stones chosen, Shift removes the stone")
+	_wall(d, [Vector2(-20, -20), Vector2(-10, -20)], "1_hedge")
+	var hedge := d.objects[d.types.find(_type("1_hedge"))].duplicate()
+	p.type = _type("5_bush")
+	_paint(p, d, [Vector2(-15, -20)])
+	_check(hedge.size() > S and d.objects[d.types.find(_type("1_hedge"))] == hedge, "A hedge is not a single bush, it stays")
 	d.write(stroke.previous)
 	_check(d.objects.is_empty(), "Undo")
 
+
+func _check_rules() -> void:
+	print("Rules")
+	var d := TerrainData.create_new(64)
+	for ground: int in [TerrainData.Ground.DIRT, TerrainData.Ground.PAVING, 9]:
+		var p := _brush(W.GROUND, 3.0)
+		p.ground = ground
+		_paint(p, d, [Vector2.ZERO])
+		p = _brush(W.GRASS, 6.0)
+		_paint(p, d, [Vector2.ZERO])
+		_check(not d.grass_at(Vector2.ZERO) and d.grass_at(Vector2(4.5, 0)), "Grass leaves out the path with ground %d" % ground)
+		p.only_suitable = false
+		_paint(p, d, [Vector2.ZERO])
+		_check(d.grass_at(Vector2.ZERO), "Unless it may grow everywhere")
+	var p := _brush(W.GRASS)
+	for i in TerrainData.GRASS_MAX:
+		d.grass_types.append(TerrainGrassType.new())
+	p.grass_type = d.grass_types[0]
+	var known := p.full_message(d)
+	p.grass_type = TerrainGrassType.new()
+	_check(known.is_empty() and p.full_message(d).contains(str(TerrainData.GRASS_MAX)), "Too many: %s" % p.full_message(d))
+	p.reverse = true
+	_check(p.full_message(d).is_empty(), "Removing always works")
+	d.grass_types.pop_back()
+	p.reverse = false
+	_check(p.full_message(d).is_empty(), "One more still fits")
 
 func _check_grass() -> void:
 	print("Grass")

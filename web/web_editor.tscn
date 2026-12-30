@@ -39,7 +39,5 @@ far = 1200.0
 
 [node name="TerrainWorld" type="Node3D" parent="."]
 script = ExtResource("2")
-spawn_monsters = false
-area_music = false
 parallax = false
 water_blocks = false

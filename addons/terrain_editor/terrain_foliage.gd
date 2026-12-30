@@ -145,7 +145,7 @@ func _process(_delta: float) -> void:
 			m.set_shader_parameter(&"player", terrain.player.global_position)
 	if _occupied.is_empty():
 		return
-	var camera := terrain.game_camera() if not Engine.is_editor_hint() else null
+	var camera := terrain.get_viewport().get_camera_3d() if not Engine.is_editor_hint() else null
 	if camera == null:
 		if _open and Engine.is_editor_hint():
 			_work_on(_open.keys())
@@ -231,8 +231,6 @@ func _continue_building(a: Job, end_point := INF) -> void:
 	_remove(a.index)
 	_blocks[a.index] = a.block
 	add_child(a.block)
-	if terrain._visibility:
-		terrain._visibility.supplement(a.block, _center(a.index))
 
 
 ## Places all plants of one kind in one grid row.
@@ -244,17 +242,12 @@ func _build_text_line(a: Job, type: TerrainFoliageType) -> void:
 	var h := d.heights
 	var w := d.water
 	var ground_a := d.ground_a
-	var ground_b := d.ground_b
-	var further_items: Array[PackedByteArray] = []
-	for shares: PackedByteArray in [d.ground_c, d.ground_d, d.ground_e, d.ground_f]:
-		if shares:
-			further_items.append(shares)
 	var per := roundi(_rim() / CELL)
 	var left := a.index % _per_side() * per
 	var z := a.index / _per_side() * per + a.text_row
 	var half := d.size * 0.5
 	var per_cell := type.density * CELL * CELL / 255.0
-	var under_water := type.where == TerrainFoliageType.Wo.UNDER_WATER
+	var under_water := type.where == TerrainFoliageType.Where.UNDER_WATER
 	var small := type.scale_min
 	var big := type.scale_max
 	var kinds := a.buffer.size()
@@ -270,17 +263,13 @@ func _build_text_line(a: Job, type: TerrainFoliageType) -> void:
 		var bottom := h[i + n] - here
 		if absf(right) > 0.45 or absf(bottom) > 0.45:
 			continue # Nothing grows on cliffs.
-		var m := i * 4
 		if not under_water:
-			if not type.on_sand and ground_a[m + 1] > 110:
+			if not type.on_sand and ground_a[i * 4 + 1] > 110:
 				continue
-			if not type.on_paths:
-				var way := ground_a[m] + ground_a[m + 2] + ground_b[m] + ground_b[m + 1] + ground_b[m + 2] # Dirt, rock, paving, asphalt, gravel.
-				for shares in further_items:
-					way += shares[m] + shares[m + 1] + shares[m + 2] + shares[m + 3]
-				if way > 100:
-					continue
+			if not type.on_paths and d.is_path(i):
+				continue
 		var beside_road := d.road_edge and d.road_edge[i] and not type.on_paths
+		var on_curbs := type.on_paths and d.road_curb and d.road_curb[i * 4]
 		# Fixed randomness per point so that nothing jumps while painting.
 		randomness.seed = hash(i * 31 + a.variety)
 		for plant in int(field[i] * per_cell + randomness.randf()):
@@ -302,6 +291,9 @@ func _build_text_line(a: Job, type: TerrainFoliageType) -> void:
 			b[k + 3] = (x + fx) * CELL - half
 			b[k + 5] = scaling
 			b[k + 7] = here + right * fx + bottom * fz - 0.02
+			if on_curbs:
+				var pos := Vector2(b[k + 3], (z + fz) * CELL - half)
+				b[k + 7] += d.standing_height(pos) - d.height_at(pos)
 			b[k + 8] = -si
 			b[k + 10] = co
 			b[k + 11] = (z + fz) * CELL - half

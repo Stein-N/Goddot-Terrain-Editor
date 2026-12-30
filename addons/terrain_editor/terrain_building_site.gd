@@ -118,7 +118,7 @@ static func _base_patch(terrain: TerrainWorld, building: Node3D) -> Slot:
 	var box := AABB()
 	for part: Node in [building] + building.find_children("*", "GeometryInstance3D", true, false):
 		var shape := part as GeometryInstance3D
-		if shape == null or not shape.is_visible_in_tree() or shape is GPUParticles3D or shape is CPUParticles3D or shape is Label3D:
+		if shape == null or not shape.is_visible_in_tree() or shape is GPUParticles3D or shape is CPUParticles3D or shape is Label3D or shape.get_parent() is TerrainConnector:
 			continue
 		var f := _triangles(shape)
 		if f.is_empty():

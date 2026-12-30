@@ -250,6 +250,14 @@ func _check_shader() -> void:
 	t.apply_state(_colorize(t.data, EDGE_A, 2).following)
 	var layers_mask: Texture2DArray = read.call(&"slope_textures")
 	_check(read.call(&"slope_layers")[3] == 0 and layers_mask.get_layers() == 1 and "#define SLOPE_MAP 1" in t._material.shader.code and t.rock_at(HERE) == &"Slate", "Selected slate is loaded on demand, nothing else")
+	var spot := 7 * t.data.points() + 5
+	var must_send := func() -> bool: return t._must_send(&"slopes", [t.data.slope_kind, t.data.slope_coverage, t.data.road_ground, t.data.road_edge, t.data.road_curb, t.data.curb_slots])
+	_check(not must_send.call(), "What has not changed is not sent again")
+	for kind: int in [3, 1]: # A brush changes the fields of the map itself, twice in a row.
+		t.data.slope_kind[spot] = kind
+		_check(must_send.call() and not must_send.call(), "A change in the middle of a stroke is")
+	t.data.slope_kind[spot] = 0
+	t.refresh(Rect2i(5, 7, 1, 1), TerrainData.Layer.GROUND)
 	a.default_slope = 1
 	_check(read.call(&"slope_layers")[0] >= 0 and read.call(&"slope_textures").get_layers() == 2 and t.rock_at(OVER_THERE) == &"Layered rock" and t.rock_at(HERE) == &"Slate", "A new default applies to all slopes without their own texture")
 	_check(read.call(&"slope_relief_layers")[0] >= 8 and read.call(&"slope_relief_layers")[3] >= 8 and read.call(&"slope_relief_layers")[0] != read.call(&"slope_relief_layers")[3], "Each with its own relief")
@@ -271,9 +279,9 @@ func _check_shader() -> void:
 	var p := Vector2i(((EDGE_A + Vector2.ONE * 32.0) * 2.0).round())
 	_check(map.get_format() == Image.FORMAT_RG8 and roundi(map.get_pixelv(p).r * 255.0) == 3 and map.get_pixelv(p).g > 0.99, "Texture and coverage arrive at the shader together")
 	t.show_outline(Slopes.new(t.data).outline(0))
-	_check(read.call(&"show_zones") and read.call(&"zone_map") != null, "The selected slope is outlined")
+	_check(read.call(&"show_outline") and read.call(&"outline_map") != null, "The selected slope is outlined")
 	t.show_outline(PackedByteArray())
-	_check(not read.call(&"show_zones"), "And no longer without a selection")
+	_check(not read.call(&"show_outline"), "And no longer without a selection")
 	var start := Time.get_ticks_usec()
 	t.preview(t.data.region_around(Vector2.ZERO, 5.0), TerrainData.Layer.GROUND)
 	print("  Preview of a dab: %.1f ms" % ((Time.get_ticks_usec() - start) / 1000.0))

@@ -21,6 +21,7 @@ func _run() -> void:
 	_check_water()
 	_check_offset()
 	_check_neighbors()
+	_check_new()
 	print("%d of %d checks passed" % [_count - _error, _count])
 	quit(1 if _error else 0)
 
@@ -171,3 +172,11 @@ func _check_neighbors() -> void:
 	worlds[1].data = worlds[0].data
 	_check(worlds[0].coherence().size() == 3, "A map counts only once, even if two nodes show it")
 	scene.free()
+
+
+func _check_new() -> void:
+	print("New map next to the sea")
+	var coast := load("res://example/coast_map.res") as TerrainData
+	var d := Borders.new_neighbor(coast, S.EAST, 10.0)
+	var n := d.points()
+	_check(d.heights[128 * n + 40] > -0.2 and d.heights[128 * n] == coast.heights[128 * n + n - 1], "Its land lies as high as the land next door, not as deep as the sea (%.2f m)" % d.heights[128 * n + 40])
